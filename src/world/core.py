@@ -1173,6 +1173,11 @@ class World:
         # write lock (journal_mode included): the Python default is
         # 5 s, see _BUSY_TIMEOUT_MS.
         cx.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+        # Zero deleted content instead of leaving it in freelist
+        # pages: redaction deletes wrapped key material, and the
+        # secure_delete default depends on SQLite compile options,
+        # so set it explicitly on every connection.
+        cx.execute("PRAGMA secure_delete = ON")
         # Switching a fresh database to WAL needs a moment of
         # exclusive access, and SQLite can report "database is
         # locked" for it at once, without honouring the busy timeout,
@@ -2802,7 +2807,14 @@ class World:
         Returns a receipt ``{"seq", "field", "key_id", "key_fp",
         "redacted_at"}``. Anyone with the receipt and DB access can
         verify the redaction: the envelope's key fingerprint matches the
-        receipt and no key row exists for the ``key_id``.
+        receipt and no key row exists for the ``key_id``. The WAL is
+        checkpointed and truncated before returning so the wrapped
+        key does not linger in WAL file bytes; if a reader pins the
+        WAL the receipt adds ``"wal_checkpoint": "deferred"`` and
+        byte residue remains until that reader closes. Redaction
+        does not erase copies outside this database, and a field
+        stored as plaintext in an earlier version stays plaintext
+        there: encrypt before the first write.
         """
         _require_str(field, "field")
         master = _require_master_key(master_key)
@@ -2852,6 +2864,20 @@ class World:
         sweep still destroyed key material. Here every present key
         is unwrapped (the authorization step) inside one write
         transaction before any delete runs.
+
+        After the delete commits, the WAL is checkpointed and
+        truncated: the frame that inserted the wrapped key can
+        otherwise stay in the WAL file bytes after redaction
+        returns, decryptable by anyone holding the master key and
+        a raw copy of the file. Connections run with
+        secure_delete on, so the deleted pages are zeroed rather
+        than left in the freelist. A reader pinning the WAL can
+        still defer the checkpoint; then each receipt carries
+        ``"wal_checkpoint": "deferred"`` and byte-level residue
+        remains in the database or WAL file until that reader
+        closes and a checkpoint runs. Copies outside this
+        database (backups, exports, snapshots, a wrapped key
+        copied earlier) are not erased by redaction.
         """
         receipts: list[dict[str, Any]] = []
         with closing(self._connect()) as cx:
@@ -2895,6 +2921,25 @@ class World:
                 raise
             else:
                 cx.commit()
+                if receipts:
+                    # Short busy timeout for the checkpoint only:
+                    # with the connection default a pinned reader
+                    # makes TRUNCATE wait the full 30 s before
+                    # reporting busy. Deferred is a valid outcome;
+                    # hanging redaction on a reader is not.
+                    cx.execute("PRAGMA busy_timeout = 250")
+                    try:
+                        row = cx.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    except sqlite3.Error:
+                        row = None
+                    # (busy, wal frames, checkpointed frames). A
+                    # pinned reader reports busy or a short
+                    # checkpoint; the delete is durable either
+                    # way, but residue cleanup is deferred and
+                    # the receipt must say so.
+                    if row is None or row[0] != 0 or row[2] < row[1]:
+                        for receipt in receipts:
+                            receipt["wal_checkpoint"] = "deferred"
         return receipts
 
     def redact_field(self, field: str, master_key: bytes) -> list[dict[str, Any]]:

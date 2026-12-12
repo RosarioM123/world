@@ -227,3 +227,105 @@ def test_unhashable_tx_id_squat_does_not_crash_saga_reads(world):
     assert [p["for_tx_id"] for p in plan["plan"]] == ["a"]
     assert plan["blocked"] == ["a"]
     assert sagas.saga_status(world, "s1")["overall"] == "needs_compensation"
+
+
+# --- 2. Redaction WAL residue ---------------------------------------
+
+import json
+import sqlite3
+import time
+from pathlib import Path
+
+MASTER = b"m" * 32
+SECRET = "SECRET-PLAINTEXT-9f27c1-do-not-leak"
+
+
+def _db_bytes(world):
+    out = {}
+    for path in sorted(Path(world.path.parent).glob(world.path.name + "*")):
+        out[path.name] = path.read_bytes()
+    return out
+
+
+def _assert_no_residue(world, wrapped):
+    ct = json.loads(wrapped)["ct"]
+    for name, data in _db_bytes(world).items():
+        assert SECRET.encode() not in data, name
+        assert wrapped.encode() not in data, name
+        assert ct.encode() not in data, name
+
+
+def test_redaction_leaves_no_wrapped_key_residue_with_idle_connection(world):
+    # An idle second connection stops the redaction connection's
+    # close from checkpointing the WAL, so without an explicit
+    # checkpoint the WAL keeps the frame that inserted the wrapped
+    # key: decryptable residue after redact returns.
+    idle = sqlite3.connect(world.path)
+    try:
+        # Pin the WAL while the wrapped key is inserted, then
+        # release the read transaction but stay connected: the
+        # insertion frame stays in the WAL file, and closing the
+        # redaction connection does not checkpoint it away.
+        idle.execute("BEGIN")
+        idle.execute("SELECT count(*) FROM versions").fetchone()
+        seq = world.update_encrypted(MASTER, {"note": SECRET}, ["note"], actor="a")
+        wrapped = world.field_keys()[0]["wrapped_key"]
+        idle.rollback()
+        receipt = world.redact(seq, "note", MASTER)
+        assert "wal_checkpoint" not in receipt
+        _assert_no_residue(world, wrapped)
+    finally:
+        idle.close()
+
+
+def test_redaction_checkpoint_deferred_while_reader_pins_wal(world):
+    seq = world.update_encrypted(MASTER, {"note": SECRET}, ["note"], actor="a")
+    wrapped = world.field_keys()[0]["wrapped_key"]
+    reader = sqlite3.connect(world.path)
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM versions").fetchone()
+        started = time.perf_counter()
+        receipt = world.redact(seq, "note", MASTER)
+        # Deferred must be reported promptly, not after the
+        # connection busy timeout.
+        assert time.perf_counter() - started < 10
+        # The key row is deleted and the field is logically
+        # redacted, but the checkpoint cannot complete while the
+        # reader pins the WAL, so the receipt must say residue
+        # cleanup is deferred instead of implying byte erasure.
+        assert receipt["wal_checkpoint"] == "deferred"
+        assert world.redaction_status(seq, "note") == "redacted"
+    finally:
+        reader.rollback()
+        reader.close()
+    _assert_no_residue(world, wrapped)
+
+
+def test_redact_field_leaves_no_wrapped_key_residue(world):
+    idle = sqlite3.connect(world.path)
+    try:
+        idle.execute("BEGIN")
+        idle.execute("SELECT count(*) FROM versions").fetchone()
+        wrapped_values = []
+        for i in range(5):
+            world.update_encrypted(
+                MASTER, {"note": SECRET, "i": i}, ["note"], actor="a"
+            )
+        wrapped_values = [k["wrapped_key"] for k in world.field_keys()]
+        idle.rollback()
+        receipts = world.redact_field("note", MASTER)
+        assert len(receipts) == 5
+        assert all("wal_checkpoint" not in r for r in receipts)
+        for wrapped in wrapped_values:
+            _assert_no_residue(world, wrapped)
+    finally:
+        idle.close()
+
+
+def test_connections_enable_secure_delete(world):
+    # Deleted key material must be zeroed, not left in freelist
+    # pages. The SQLite default depends on compile options, so
+    # the connection sets it explicitly.
+    with world._connect() as cx:
+        assert cx.execute("PRAGMA secure_delete").fetchone()[0] == 1
