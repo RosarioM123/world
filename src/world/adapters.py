@@ -185,10 +185,34 @@ def _thread_id(config: dict[str, Any]) -> str:
 def _validate_records(records: Any, thread_id: str) -> list[dict[str, Any]]:
     if not isinstance(records, list):
         raise TypeError(f"checkpoints for thread {thread_id!r} are not a list")
+    seen_ids: set[str] = set()
     for record in records:
         if not isinstance(record, dict) or not isinstance(
             record.get("checkpoint"), dict
         ):
+            raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
+        # Deeper shape: a record whose metadata, new_versions, or
+        # parent is mistyped, or whose checkpoint has no usable
+        # id, used to be served as-is (parent_config naming an
+        # int, metadata silently defaulted), so lineage readers
+        # trusted corrupt state. Legacy records may omit the
+        # optional fields; present fields must be well-typed.
+        checkpoint_id = record["checkpoint"].get("id")
+        if not isinstance(checkpoint_id, str) or not checkpoint_id:
+            raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
+        if checkpoint_id in seen_ids:
+            raise TypeError(
+                f"duplicate checkpoint id {checkpoint_id!r} "
+                f"in thread {thread_id!r}"
+            )
+        seen_ids.add(checkpoint_id)
+        for field in ("metadata", "new_versions"):
+            if field in record and not isinstance(record[field], dict):
+                raise TypeError(
+                    f"malformed checkpoint record in thread {thread_id!r}"
+                )
+        parent = record.get("parent_checkpoint_id")
+        if parent is not None and (not isinstance(parent, str) or not parent):
             raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
     return records
 
@@ -462,6 +486,25 @@ class LettaMemoryAdapter:
             raise TypeError(f"document key {_BLOCK_KEY!r} is not a mapping")
         for label, block in section.items():
             if not isinstance(block, dict):
+                raise TypeError(f"malformed memory block {label!r}")
+            # A block whose stored label disagrees with its key,
+            # whose value is not a string, or whose limit is not a
+            # nonnegative int used to be returned and exported
+            # as-is, so corrupt state round-tripped as fact.
+            limit = block.get("limit")
+            if (
+                block.get("label") != label
+                or not isinstance(block.get("value"), str)
+                or (
+                    limit is not None
+                    and (
+                        isinstance(limit, bool)
+                        or not isinstance(limit, int)
+                        or limit < 0
+                    )
+                )
+                or set(block) - {"label", "value", "limit"}
+            ):
                 raise TypeError(f"malformed memory block {label!r}")
         return section
 
