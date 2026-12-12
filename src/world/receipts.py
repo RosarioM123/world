@@ -257,6 +257,31 @@ class SqliteReceiptStore:
         # An incompatible pre-existing table makes CREATE a no-op
         # and every later operation fail late and confusingly.
         # Validate the schema now, at open.
+        # Shape alone is not the schema: a COLLATE NOCASE key
+        # merges distinct idempotency keys, nullable body columns
+        # admit evidence-free rows, a trigger can rewrite receipts
+        # on insert, and a view named receipts passes table_info
+        # while rejecting every write. Validate all of it at open.
+        problems: list[str] = []
+        master = self._conn.execute(
+            "SELECT type, sql FROM sqlite_master WHERE name = 'receipts'"
+        ).fetchall()
+        if len(master) != 1 or master[0][0] != "table":
+            problems.append("receipts is not a table")
+        table_sql = (master[0][1] or "") if master else ""
+        if "collate" in table_sql.lower():
+            problems.append("receipts table declares a collation")
+        triggers = self._conn.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = 'trigger' AND tbl_name = 'receipts'"
+        ).fetchall()
+        if triggers:
+            problems.append(f"receipts table has triggers {[t[0] for t in triggers]}")
+        foreign_keys = self._conn.execute(
+            "PRAGMA foreign_key_list(receipts)"
+        ).fetchall()
+        if foreign_keys:
+            problems.append("receipts table declares foreign keys")
         columns = self._conn.execute("PRAGMA table_info(receipts)").fetchall()
         shape = [(row[1], row[2].upper(), row[5]) for row in columns]
         expected = [
@@ -265,10 +290,36 @@ class SqliteReceiptStore:
             ("recorded_at", "REAL", 0),
         ]
         if shape != expected:
+            problems.append(f"column shape {shape!r} != {expected!r}")
+        else:
+            # receipt_json and recorded_at must be NOT NULL with no
+            # default that could fabricate a row. The primary key
+            # column reports notnull=0 in SQLite unless declared
+            # explicitly, and the key constraint itself rejects
+            # NULL keys in a rowid table, so it is not required.
+            for row in columns[1:]:
+                if row[3] != 1:
+                    problems.append(f"column {row[1]} is nullable")
+                if row[4] is not None:
+                    problems.append(f"column {row[1]} declares a default")
+        for index in self._conn.execute("PRAGMA index_list(receipts)").fetchall():
+            # index_list: seq, name, unique, origin, partial.
+            if index[3] != "pk":
+                problems.append(f"receipts table has extra index {index[1]}")
+                continue
+            for xinfo in self._conn.execute(
+                f"PRAGMA index_xinfo({index[1]!r})"
+            ).fetchall():
+                # index_xinfo: seqno, cid, name, desc, coll, key.
+                if xinfo[5] and xinfo[4].upper() != "BINARY":
+                    problems.append(
+                        f"primary key collation is {xinfo[4]}, not BINARY"
+                    )
+        if problems:
             self._conn.close()
             self._closed = True
             raise ValueError(
-                f"incompatible receipts table schema {shape!r}; expected {expected!r}"
+                "incompatible receipts table schema: " + "; ".join(problems)
             )
 
     def _require_open(self) -> None:
@@ -278,10 +329,14 @@ class SqliteReceiptStore:
     def record(self, receipt: dict[str, Any]) -> dict[str, Any]:
         import sqlite3
 
-        self._require_open()
         key = _validate_receipt(receipt)
         body = _canonical(receipt)
         with self._lock:
+            # Checked inside the lock: close() takes the same lock,
+            # so an operation queued behind a close sees the closed
+            # flag instead of leaking sqlite3.ProgrammingError from
+            # a closed connection.
+            self._require_open()
             try:
                 self._conn.execute(
                     "INSERT INTO receipts VALUES (?, ?, ?)",
@@ -306,9 +361,9 @@ class SqliteReceiptStore:
             return _deepcopy_state(receipt)
 
     def get(self, idempotency_key: str) -> dict[str, Any] | None:
-        self._require_open()
         _validate_lookup_key(idempotency_key)
         with self._lock:
+            self._require_open()
             row = self._conn.execute(
                 "SELECT receipt_json FROM receipts WHERE idempotency_key = ?",
                 (idempotency_key,),
@@ -352,9 +407,9 @@ class SqliteReceiptStore:
 
     def prune_before(self, timestamp: float) -> int:
         """Delete receipts recorded before ``timestamp``; return count."""
-        self._require_open()
         timestamp = _validate_prune_timestamp(timestamp)
         with self._lock:
+            self._require_open()
             cur = self._conn.execute(
                 "DELETE FROM receipts WHERE recorded_at < ?", (timestamp,)
             )
@@ -362,8 +417,8 @@ class SqliteReceiptStore:
             return cur.rowcount
 
     def __len__(self) -> int:
-        self._require_open()
         with self._lock:
+            self._require_open()
             row = self._conn.execute("SELECT COUNT(*) FROM receipts").fetchone()
         return int(row[0])
 
