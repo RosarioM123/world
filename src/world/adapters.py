@@ -476,10 +476,9 @@ class LettaMemoryAdapter:
 
     @staticmethod
     def _validate_block(label: Any, value: Any, limit: Any) -> dict[str, Any]:
-        if not isinstance(label, str):
-            raise TypeError("block label must be a string")
-        if not label:
-            raise ValueError("block label must be nonempty")
+        # Same id rules as delete_block: a NUL label used to be
+        # creatable and importable but never deletable.
+        _require_id(label, "block label")
         if not isinstance(value, str):
             raise TypeError("block value must be a string")
         for text, label_name in ((label, "block label"), (value, "block value")):
