@@ -653,6 +653,29 @@ def _require_optional_str(value: Any, label: str) -> str | None:
     return value
 
 
+def _validate_kid(value: Any, label: str) -> str | None:
+    """A kid label at issuance: nonempty, surrogate-free string.
+
+    An empty kid produced tips and rotation certs that their own
+    verification rejected, and a surrogate kid crashed message
+    encoding or JSON serialization downstream.
+    """
+    _require_optional_str(value, label)
+    if value is not None:
+        if not value:
+            raise ValueError(f"{label} must not be empty")
+        _reject_surrogates(value, label)
+    return value
+
+
+def _has_surrogate(value: str) -> bool:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
 def _require_str(value: Any, label: str) -> str:
     if not isinstance(value, str):
         raise TypeError(f"{label} must be a string, got {type(value).__name__}")
@@ -750,9 +773,17 @@ def _parse_tip_fields(
         return None
     if not isinstance(sig, str) or type(seq) is not int:
         return None
-    if kid is not None and not isinstance(kid, str):
+    if kid is not None and (not isinstance(kid, str) or not kid):
         return None
-    if seq < _SQLITE_INT_MIN or seq > _SQLITE_INT_MAX:
+    if seq < 1 or seq > _SQLITE_INT_MAX:
+        return None
+    if not _is_hex_hash(tip_hash):
+        return None
+    # Surrogate fields crashed the message encoding in verify
+    # instead of returning False for a malformed tip.
+    if any(_has_surrogate(v) for v in (name, tip_hash, sig) if v is not None):
+        return None
+    if kid is not None and _has_surrogate(kid):
         return None
     return name, seq, tip_hash, sig, kid
 
@@ -1629,7 +1660,7 @@ class World:
         raw = _coerce_key_bytes(key)
         if not raw:
             raise ValueError("signing key must not be empty")
-        _require_optional_str(kid, "kid")
+        _validate_kid(kid, "kid")
         with closing(self._connect()) as cx:
             row = cx.execute(
                 "SELECT seq, hash FROM versions ORDER BY seq DESC LIMIT 1"
@@ -1713,7 +1744,7 @@ class World:
         public-key fingerprint; see :meth:`rotate_ed25519` for rotation.
         """
         private_key = _require_bytes_like(private_key, "private_key")
-        _require_optional_str(kid, "kid")
+        _validate_kid(kid, "kid")
         if len(private_key) != 32:
             raise ValueError("Ed25519 private key must be 32 bytes")
         with closing(self._connect()) as cx:
@@ -1790,6 +1821,33 @@ class World:
             ).fetchone()
         return row is not None and str(row["hash"]) == tip_hash
 
+    @staticmethod
+    def _rotation_message(
+        name: str, seq: int, tip_hash: str, old_kid: str, new_kid: str,
+        new_pub_hex: str,
+    ) -> bytes:
+        """Length-prefixed rotation statement (v2).
+
+        The v1 colon-joined form made kid boundaries ambiguous:
+        old_kid "a:b" with new_kid "c" and old_kid "a" with
+        new_kid "b:c" signed the identical message, so a cert
+        could be relabeled across the boundary.
+        """
+        out = bytearray(b"world-rotate-v2")
+        for field in (name, str(seq), tip_hash, old_kid, new_kid, new_pub_hex):
+            raw = field.encode("utf-8")
+            out += len(raw).to_bytes(8, "big") + raw
+        return bytes(out)
+
+    @staticmethod
+    def _rotation_message_legacy(
+        name: str, seq: int, tip_hash: str, old_kid: str, new_kid: str,
+        new_pub_hex: str,
+    ) -> bytes:
+        return (
+            f"rotate:{name}:{seq}:{tip_hash}:{old_kid}:{new_kid}:{new_pub_hex}"
+        ).encode()
+
     def rotate_ed25519(
         self,
         old_private_key: bytes,
@@ -1814,8 +1872,8 @@ class World:
         """
         old_sk = _require_bytes_like(old_private_key, "old private_key")
         new_sk = _require_bytes_like(new_private_key, "new private_key")
-        _require_optional_str(old_kid, "old_kid")
-        _require_optional_str(new_kid, "new_kid")
+        _validate_kid(old_kid, "old_kid")
+        _validate_kid(new_kid, "new_kid")
         if len(old_sk) != 32 or len(new_sk) != 32:
             raise ValueError("Ed25519 private keys must be 32 bytes")
         old_pub = _ed25519.publickey(old_sk)
@@ -1829,9 +1887,9 @@ class World:
             if row is None:
                 raise ValueError("cannot rotate on an empty world")
             seq, tip_hash = int(row["seq"]), str(row["hash"])
-        msg = (
-            f"rotate:{self._name}:{seq}:{tip_hash}:{old_fp}:{new_fp}:{new_pub.hex()}"
-        ).encode()
+        msg = self._rotation_message(
+            self._name, seq, tip_hash, old_fp, new_fp, new_pub.hex()
+        )
         sig = _ed25519.signature(msg, old_sk, old_pub)
         return {
             "name": self._name,
@@ -1884,9 +1942,20 @@ class World:
             return False
         if not old_kid or not new_kid:
             return False
+        if any(
+            _has_surrogate(v)
+            for v in (name, tip_hash, old_kid, new_kid, cert["new_pub"], cert["sig"])
+        ):
+            return False
+        if not _is_hex_hash(tip_hash):
+            return False
         if len(new_pub) != 32 or len(sig) != 64:
             return False
-        if seq < _SQLITE_INT_MIN or seq > _SQLITE_INT_MAX:
+        if seq < 1 or seq > _SQLITE_INT_MAX:
+            return False
+        if not _ed25519.is_valid_public_key(new_pub):
+            # A small-order successor key is forgeable by anyone,
+            # even when the old key signed the rotation to it.
             return False
         # Kids are labels the rotation signature covers, not
         # fingerprints the verifier re-derives: rotate_ed25519
@@ -1897,11 +1966,22 @@ class World:
         # label breaks it. Key substitution is still impossible
         # without the old private key.
         old_pub = old_public_key
-        msg = (
-            f"rotate:{name}:{seq}:{tip_hash}:{old_kid}:{new_kid}:{new_pub.hex()}"
-        ).encode()
+        msg = self._rotation_message(
+            name, seq, tip_hash, old_kid, new_kid, new_pub.hex()
+        )
         if not _ed25519.checkvalid(sig, msg, old_pub):
-            return False
+            # Certs issued before the length-prefixed message use
+            # the colon-joined form. Accept it only when neither
+            # kid contains a colon, so the boundary is unambiguous;
+            # a legacy cert with colon kids cannot be told apart
+            # from its relabeling and must be reissued.
+            if ":" in old_kid or ":" in new_kid:
+                return False
+            legacy = self._rotation_message_legacy(
+                name, seq, tip_hash, old_kid, new_kid, new_pub.hex()
+            )
+            if not _ed25519.checkvalid(sig, legacy, old_pub):
+                return False
         with closing(self._connect()) as cx:
             row = cx.execute(
                 "SELECT hash FROM versions WHERE seq = ?", (seq,)
