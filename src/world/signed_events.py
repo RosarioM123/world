@@ -379,8 +379,18 @@ class SignedEvent:
             signature_hex=data["signature_hex"],
         )
         claimed = data.get("event_hash")
-        if claimed is not None and claimed != event.event_hash:
-            raise ValueError("signed event hash does not match its contents")
+        if claimed is not None:
+            # prev_hash accepts uppercase and normalizes; the
+            # claimed hash spelling gets the same treatment
+            # instead of failing as a content mismatch.
+            try:
+                claimed = _require_hash("event_hash", claimed)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    "signed event hash does not match its contents"
+                ) from None
+            if claimed != event.event_hash:
+                raise ValueError("signed event hash does not match its contents")
         return event
 
 
@@ -393,7 +403,7 @@ def sign_event(
     prev_hash: str,
     timestamp: str,
 ) -> SignedEvent:
-    if not isinstance(secret_key, (bytes, bytearray)) or len(secret_key) != 32:
+    if not isinstance(secret_key, (bytes, bytearray, memoryview)) or len(secret_key) != 32:
         raise ValueError("secret_key must be 32 bytes")
     # Normalize before signing: SignedEvent lowercases prev_hash,
     # so signing the raw uppercase form produced an event that
@@ -601,7 +611,7 @@ def make_rotation_certificate(
     """
     _require_str("actor_id", actor_id)
     _require_str("timestamp", timestamp)
-    if not isinstance(old_secret_key, (bytes, bytearray)) or len(old_secret_key) != 32:
+    if not isinstance(old_secret_key, (bytes, bytearray, memoryview)) or len(old_secret_key) != 32:
         raise ValueError("old_secret_key must be 32 bytes")
     if not isinstance(new_public_key_hex, str):
         raise TypeError("new_public_key_hex must be a string")
@@ -726,6 +736,9 @@ def append_event(
     """
     from .core import ConflictError
 
+    # Validate before the registry lookup: an unhashable actor
+    # id leaked a raw TypeError from dict.get there.
+    _require_str("actor_id", actor_id)
     last_error: ConflictError | None = None
     for _ in range(8):
         doc, version = world.read()
@@ -742,7 +755,7 @@ def append_event(
                 )
             if actor_record.revoked:
                 raise PermissionDenied(f"actor {actor_id!r} is revoked; event refused")
-            if not isinstance(secret_key, (bytes, bytearray)) or len(secret_key) != 32:
+            if not isinstance(secret_key, (bytes, bytearray, memoryview)) or len(secret_key) != 32:
                 raise ValueError("secret_key must be 32 bytes")
             if actor_record.public_key_hex is None or (
                 ed25519.publickey(bytes(secret_key)).hex()
