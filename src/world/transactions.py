@@ -470,7 +470,14 @@ def _mutate(
         _validate_record(current, tx_id)
         updated = change(_deepcopy_state(current))
         updated["updated_at"] = time.time()
-        if updated["status"] != current["status"]:
+        # Same-status moves (needs_review to needs_review on a
+        # repeated flag or failed re-verification) are real
+        # transitions: transitions increments, so history must
+        # record who did it and when, not silently drop the event.
+        if (
+            updated["status"] != current["status"]
+            or updated["transitions"] != current["transitions"]
+        ):
             history = list(updated.get("history") or [])
             history.append(
                 {
@@ -955,7 +962,10 @@ def flag_for_review(
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
         record = _move(record, NEEDS_REVIEW)
-        record["review_reason"] = reason
+        # An empty reason must not erase the specific reason an
+        # earlier flag recorded; that evidence is why it is here.
+        if reason:
+            record["review_reason"] = reason
         return record
 
     return _mutate(w, tx_id, actor, f"flag transaction {tx_id}", change)
