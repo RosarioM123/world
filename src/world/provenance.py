@@ -45,7 +45,6 @@ from typing import Any
 from .core import World
 from .handoff import (
     AgentState,
-    Assumption,
     Decision,
     Evidence,
     load_state,
