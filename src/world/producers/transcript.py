@@ -67,6 +67,20 @@ def _merge_items(state: dict[str, Any], items: list[dict[str, Any]]) -> dict[str
                 f"existing transcript bucket entry {kind_key!r} must "
                 "be a list of item dicts: refusing to discard it"
             )
+        for entry in entries:
+            # An entry whose speaker or text is not a string never
+            # matches a parsed item, so every re-import appended
+            # another copy instead of reading as already present;
+            # a missing field counted as an empty item and could
+            # suppress a real one.
+            if not isinstance(entry.get("speaker"), str) or not isinstance(
+                entry.get("text"), str
+            ):
+                raise ValueError(
+                    f"existing transcript bucket entry {kind_key!r} items "
+                    "must carry string speaker and text: refusing to "
+                    "discard or duplicate them"
+                )
     for item in items:
         kind_key = _KIND_KEYS.get(item.get("kind", ""), "notes")
         bucket.setdefault(kind_key, []).append(
