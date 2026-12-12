@@ -914,6 +914,9 @@ def validate_state(state: AgentState) -> None:
       to a task in the same state, is not the task itself, and parent
       chains have no cycles; every ``depends_on`` entry resolves, is
       not the task itself, and the dependency graph has no cycles;
+      parent and ``depends_on`` links together have no cycle either
+      (a parent that depends on its own subtask deadlocks even though
+      each link kind alone is acyclic);
       every ``serves`` entry resolves to a decision, assumption, or
       claim id, and unambiguously: a served id present in more than
       one of those sections is rejected, because the link cannot say
@@ -1261,6 +1264,28 @@ def validate_state(state: AgentState) -> None:
             d_nxt = by_task_id.get(d_cur)
             if d_nxt is not None:
                 d_stack.extend(d_nxt.depends_on)
+    # Combined parent and dependency cycle: each graph alone can be
+    # acyclic while together they deadlock (a parent task that
+    # depends on its own subtask can never start or finish).
+    for t in state.tasks:
+        if not t.id:
+            continue
+        c_seen: set[str] = set()
+        c_stack = list(t.depends_on) + ([t.parent_id] if t.parent_id else [])
+        while c_stack:
+            c_cur = c_stack.pop()
+            if c_cur == t.id:
+                raise ValueError(
+                    f"task parent and dependency cycle through task id {c_cur!r}"
+                )
+            if c_cur in c_seen:
+                continue
+            c_seen.add(c_cur)
+            c_nxt = by_task_id.get(c_cur)
+            if c_nxt is not None:
+                c_stack.extend(c_nxt.depends_on)
+                if c_nxt.parent_id:
+                    c_stack.append(c_nxt.parent_id)
 
 
 def _coerce_world(world: World | str) -> World:
