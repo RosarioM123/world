@@ -225,6 +225,25 @@ class LangGraphCheckpointer:
                     f"parent checkpoint {config_parent!r} does not exist "
                     f"in thread {thread_id!r}"
                 )
+            if config_parent is not None:
+                # Re-putting an ancestor with a descendant as its
+                # parent creates a lineage cycle (a -> b -> a);
+                # only the direct self-parent case was refused.
+                parents = {
+                    existing["checkpoint"].get("id"): existing.get(
+                        "parent_checkpoint_id"
+                    )
+                    for existing in records
+                }
+                seen: set[Any] = set()
+                cursor: Any = config_parent
+                while cursor is not None:
+                    if cursor == checkpoint_id or cursor in seen:
+                        raise ValueError(
+                            "parent checkpoint would create a lineage cycle"
+                        )
+                    seen.add(cursor)
+                    cursor = parents.get(cursor)
             for index, existing in enumerate(records):
                 if existing["checkpoint"].get("id") == checkpoint_id:
                     # Re-put of an existing id updates in place.
