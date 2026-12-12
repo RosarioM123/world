@@ -842,7 +842,12 @@ def _coerce_key_bytes(value: Any, label: str = "key") -> bytes:
     objects.
     """
     if isinstance(value, str):
-        return value.encode("utf-8")
+        try:
+            return value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError(
+                f"{label} must not contain lone surrogates"
+            ) from None
     if isinstance(value, (bytes, bytearray, memoryview)):
         return bytes(value)
     raise TypeError(f"{label} must be bytes or str, got {type(value).__name__}")
@@ -968,7 +973,17 @@ class World:
         self._name = name
         if dir is None:
             dir = os.environ.get(_DIR_ENV_VAR, str(Path.home() / _DEFAULT_DIRNAME))
-        base = Path(dir).expanduser()
+        if isinstance(dir, (bytes, bytearray)) or not isinstance(
+            dir, (str, os.PathLike)
+        ):
+            raise TypeError(
+                f"dir must be a string or path, got {type(dir).__name__}"
+            )
+        raw_dir = os.fspath(dir)
+        if not isinstance(raw_dir, str):
+            raise TypeError("dir must be a string or path returning a string")
+        _reject_surrogates(raw_dir, "dir")
+        base = Path(raw_dir).expanduser()
         try:
             base.mkdir(parents=True, exist_ok=True)
         except OSError as e:
@@ -1056,6 +1071,10 @@ class World:
             version = _require_lookup_seq(version, "version")
         if checkpoint is not None:
             _require_str(checkpoint, "checkpoint")
+            # Binding a surrogate name in sqlite raised a raw
+            # UnicodeEncodeError instead of the clean ValueError
+            # every other name check raises.
+            _reject_surrogates(checkpoint, "checkpoint")
         with closing(self._connect()) as cx:
             if checkpoint is not None:
                 hit = cx.execute(
