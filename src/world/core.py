@@ -251,8 +251,30 @@ def _loads_state(text: str) -> dict[str, Any]:
     raw RecursionError escaping a read path (Day 27 19:00). Every
     stored-state parse in this module goes through here.
     """
+    if not isinstance(text, str):
+        # A BLOB or numeric state column is stored-data corruption;
+        # json.loads would accept bytes and crash on numbers.
+        raise ValueError(
+            f"stored state is not text, got {type(text).__name__}"
+        )
+
+    def reject_duplicates(pairs):
+        out = {}
+        for key, item in pairs:
+            if key in out:
+                raise ValueError(f"duplicate key {key!r} in stored state")
+            out[key] = item
+        return out
+
+    def reject_constant(name: str):
+        raise ValueError(f"non-JSON constant {name} in stored state")
+
     try:
-        parsed = json.loads(text)
+        parsed = json.loads(
+            text,
+            object_pairs_hook=reject_duplicates,
+            parse_constant=reject_constant,
+        )
     except RecursionError as e:
         raise ValueError(
             "stored state nested too deeply to parse on this interpreter"
@@ -278,6 +300,23 @@ def _loads_state(text: str) -> dict[str, Any]:
         elif isinstance(node, str):
             _reject_surrogates(node, "stored state string")
     return parsed
+
+
+def _require_stored_text(value: Any, label: str, *, nullable: bool = False) -> Any:
+    """Validate a text column read back from storage.
+
+    A tampered row can hold BLOBs in text columns; serving them
+    crashed JSON serialization in the HTTP layer with a 500
+    instead of a clean stored-data error.
+    """
+    if value is None and nullable:
+        return value
+    if not isinstance(value, str):
+        raise ValueError(
+            f"stored {label} is not text, got {type(value).__name__}"
+        )
+    _reject_surrogates(value, f"stored {label}")
+    return value
 
 
 def _deepcopy_state(value: Any) -> Any:
@@ -1002,6 +1041,12 @@ class World:
                 ).fetchone()
                 if hit is None:
                     raise KeyError(f"unknown checkpoint: {checkpoint!r}")
+                if type(hit["seq"]) is not int:
+                    raise ValueError("stored checkpoint seq is not an integer")
+                if hit["pinned_hash"] is not None and not isinstance(
+                    hit["pinned_hash"], str
+                ):
+                    raise ValueError("stored pinned hash is not text")
                 version = int(hit["seq"])
                 self._verify_checkpoint_pin(cx, checkpoint, version, hit["pinned_hash"])
             if version is None:
@@ -1467,7 +1512,16 @@ class World:
             rows = cx.execute(
                 "SELECT name, seq, timestamp FROM checkpoints ORDER BY rowid"
             ).fetchall()
-            return [dict(r) for r in rows]
+            out = [dict(r) for r in rows]
+        for row in out:
+            _require_stored_text(row["name"], "checkpoint name")
+            _require_stored_text(row["timestamp"], "timestamp")
+            if type(row["seq"]) is not int:
+                raise ValueError(
+                    f"stored checkpoint seq is not an integer, "
+                    f"got {type(row['seq']).__name__}"
+                )
+        return out
 
     def resume(
         self,
@@ -1520,6 +1574,10 @@ class World:
             if row is None:
                 raise KeyError(f"unknown version: {seq}")
             out = dict(row)
+            _require_stored_text(out["timestamp"], "timestamp")
+            _require_stored_text(out["actor"], "actor", nullable=True)
+            _require_stored_text(out["note"], "note")
+            _require_stored_text(out["status"], "status")
             out["state"] = _loads_state(out["state"])
             return out
 
@@ -1545,7 +1603,13 @@ class World:
             query += " LIMIT ?"
             params = (limit,)
         with closing(self._connect()) as cx:
-            return [dict(r) for r in cx.execute(query, params).fetchall()]
+            rows = [dict(r) for r in cx.execute(query, params).fetchall()]
+        for row in rows:
+            _require_stored_text(row["timestamp"], "timestamp")
+            _require_stored_text(row["actor"], "actor", nullable=True)
+            _require_stored_text(row["note"], "note")
+            _require_stored_text(row["status"], "status")
+        return rows
 
     def blame(self, path: str, *, version: int | None = None) -> dict[str, Any] | None:
         """Who last changed the value at ``path`` (dot-separated;
@@ -2240,13 +2304,19 @@ class World:
         ``world export``) and carry the master key separately.
         """
         with closing(self._connect()) as cx:
-            return [
+            rows = [
                 dict(r)
                 for r in cx.execute(
                     "SELECT key_id, seq, field, wrapped_key, key_fp,"
                     " created_at FROM field_keys ORDER BY rowid"
                 ).fetchall()
             ]
+        for row in rows:
+            for name in ("key_id", "field", "wrapped_key", "key_fp", "created_at"):
+                _require_stored_text(row[name], name)
+            if row["seq"] is not None and type(row["seq"]) is not int:
+                raise ValueError("stored field key seq is not an integer")
+        return rows
 
     def update_encrypted(
         self,

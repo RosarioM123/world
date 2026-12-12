@@ -116,10 +116,29 @@ async def _read_body(
             )
         chunks.append(chunk)
     raw = b"".join(chunks)
+
+    def reject_duplicates(pairs):
+        out = {}
+        for key, item in pairs:
+            if key in out:
+                raise ValueError(f"duplicate key {key!r}")
+            out[key] = item
+        return out
+
+    def reject_constant(name: str):
+        raise ValueError(f"non-JSON constant {name}")
+
     try:
-        body = json.loads(raw)
+        # Duplicate keys used to resolve last-wins silently, so the
+        # judged state could differ from what a client (or a proxy
+        # logging the first value) believed was sent.
+        body = json.loads(
+            raw,
+            object_pairs_hook=reject_duplicates,
+            parse_constant=reject_constant,
+        )
     except ValueError:
-        return _bad_request("body must be valid JSON")
+        return _bad_request("body must be valid JSON without duplicate keys")
     except RecursionError:
         return _bad_request("body is nested too deeply")
     if not isinstance(body, dict):
@@ -401,7 +420,11 @@ def create_app(
         unknown = _unknown_query(request, set())
         if unknown is not None:
             return unknown
-        return {"ok": True, "world": work.name, "version": work.version}
+        try:
+            version = work.version
+        except ValueError as e:
+            return _bad_request(str(e))
+        return {"ok": True, "world": work.name, "version": version}
 
     @app.get("/v1/state")
     def get_state(
@@ -448,7 +471,15 @@ def create_app(
                         "detail": str(e),
                     },
                 )
-            seq = next(c["seq"] for c in work.checkpoints() if c["name"] == checkpoint)
+            seq = next(
+                (c["seq"] for c in work.checkpoints() if c["name"] == checkpoint),
+                None,
+            )
+            if seq is None:
+                return JSONResponse(
+                    status_code=404,
+                    content={"error": "not_found", "detail": "unknown checkpoint"},
+                )
             return JSONResponse(
                 status_code=200, content={"version": seq, "state": state}
             )
@@ -643,7 +674,12 @@ def create_app(
             # unvalidated negative limit silently returns the whole
             # log (Prompt 8).
             return _bad_request("limit must be zero or more")
-        return {"history": work.history(limit=limit_int)}
+        try:
+            return {"history": work.history(limit=limit_int)}
+        except ValueError as e:
+            # BLOB or otherwise corrupt stored columns are a clean
+            # error in the app shape, not a serialization 500.
+            return _bad_request(str(e))
 
     @app.get("/v1/proposals/{seq}")
     def get_proposal(request: Request, seq: str) -> JSONResponse:
@@ -682,7 +718,10 @@ def create_app(
         unknown = _unknown_query(request, set())
         if unknown is not None:
             return unknown
-        return {"checkpoints": work.checkpoints()}
+        try:
+            return {"checkpoints": work.checkpoints()}
+        except ValueError as e:
+            return _bad_request(str(e))
 
     @app.get("/v1/verify")
     def get_verify(request: Request) -> Any:
@@ -692,6 +731,9 @@ def create_app(
         unknown = _unknown_query(request, set())
         if unknown is not None:
             return unknown
-        return {"ok": work.verify()}
+        try:
+            return {"ok": work.verify()}
+        except ValueError as e:
+            return _bad_request(str(e))
 
     return app
