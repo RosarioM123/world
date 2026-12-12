@@ -189,6 +189,16 @@ def reconstruct_provenance(
     """
     _require_version_arg(version)
     w = _coerce_world(world)
+    if version is not None:
+        committed = {
+            int(row["seq"]) for row in w.history() if row["status"] == "COMMITTED"
+        }
+        if version not in committed:
+            # Pinning to a version that never committed used to
+            # return empty provenance (past) or latest provenance
+            # (future), both reading as a real answer for a version
+            # that does not exist. load_state raises KeyError here.
+            raise KeyError(f"unknown version: {version}")
     sections = (
         "decisions",
         "assumptions",
