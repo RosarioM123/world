@@ -155,6 +155,7 @@ def _parse_json(text: str) -> Any:
     CLI reports that as a ValueError (a clean one-line error) rather
     than a traceback, matching the server's 400 for the same input.
     """
+
     def reject_duplicates(pairs):
         out = {}
         for key, item in pairs:
@@ -624,8 +625,7 @@ def cmd_import(args: argparse.Namespace) -> int:
         seq = row.get("seq")
         if type(seq) is not int or seq < 1:
             raise ValueError(
-                f"malformed export row: 'seq' must be a positive integer, "
-                f"got {seq!r}"
+                f"malformed export row: 'seq' must be a positive integer, got {seq!r}"
             )
         if previous_seq is not None and seq <= previous_seq:
             raise ValueError(
@@ -702,10 +702,13 @@ def cmd_import(args: argparse.Namespace) -> int:
         if existing is None:
             continue
         remapped_seq = predicted.get(record["key_id"], record.get("seq"))
-        if any(
-            existing[name] != record[name]
-            for name in ("field", "wrapped_key", "key_fp", "created_at")
-        ) or existing["seq"] != remapped_seq:
+        if (
+            any(
+                existing[name] != record[name]
+                for name in ("field", "wrapped_key", "key_fp", "created_at")
+            )
+            or existing["seq"] != remapped_seq
+        ):
             raise ValueError(
                 f"field key {record['key_id']!r} already exists in this "
                 "world with different content; refusing to import"

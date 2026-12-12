@@ -12,8 +12,13 @@ from fastapi.testclient import TestClient
 from world import fieldcrypto
 from world.adapters import LangGraphCheckpointer
 from world.cli import main as cli_main
-from world.core import ConflictError, InvariantViolation, World
-from world.core import _genesis_prev_hash, _row_hash, _row_hash_legacy
+from world.core import (
+    ConflictError,
+    InvariantViolation,
+    World,
+    _row_hash,
+    _row_hash_legacy,
+)
 from world.ed25519 import create_keypair
 from world.invariants import all_of, monotonic, respect_locks, type_stable
 from world.server import create_app
@@ -100,12 +105,8 @@ def test_v2_row_after_legacy_prefix_still_verifies(tmp_path):
 
 def _two_envelopes_same_field(tmp_path):
     w = _world(tmp_path)
-    state, records = w.encrypt_fields(
-        MASTER, {"a": {"b": "nested-secret"}}, ["a.b"]
-    )
-    flat, flat_records = w.encrypt_fields(
-        MASTER, {"a": {"b": "flat-secret"}}, ["a.b"]
-    )
+    state, records = w.encrypt_fields(MASTER, {"a": {"b": "nested-secret"}}, ["a.b"])
+    flat, flat_records = w.encrypt_fields(MASTER, {"a": {"b": "flat-secret"}}, ["a.b"])
     state["a.b"] = flat["a"]["b"]
     w.store_field_keys(records + flat_records)
     seq = w.update(state)
@@ -117,7 +118,7 @@ def test_redact_shreds_second_envelope_at_same_field(tmp_path):
     w.redact(seq, "a.b", MASTER)
     assert w.redaction_status(seq, "a.b") == "redacted"
     assert w.field_keys() == []
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="no decryption key"):
         w.decrypt_fields(MASTER, w.state())
 
 
@@ -283,9 +284,7 @@ def test_cli_export_refuses_world_db_under_innocent_name(tmp_path):
     foreign_dir.mkdir()
     foreign = World("foreign", dir=str(foreign_dir))
     foreign.update({"secret": True})
-    rc = cli_main(
-        ["--dir", str(tmp_path), "export", "w", "--file", str(foreign.path)]
-    )
+    rc = cli_main(["--dir", str(tmp_path), "export", "w", "--file", str(foreign.path)])
     assert rc != 0
     assert foreign.state() == {"secret": True}
 
@@ -316,8 +315,11 @@ def test_idempotency_key_reuse_different_payload_in_batch(tmp_path):
 
 def _client(tmp_path):
     app = create_app(
-        "w", dir=str(tmp_path), allow_unauthenticated_writes=True,
-        write_limit_per_min=0, read_limit_per_min=0,
+        "w",
+        dir=str(tmp_path),
+        allow_unauthenticated_writes=True,
+        write_limit_per_min=0,
+        read_limit_per_min=0,
     )
     return TestClient(app, raise_server_exceptions=False)
 
@@ -491,9 +493,7 @@ def _escrow_record(**over):
         "key_id": "k1",
         "seq": 1,
         "field": "s",
-        "wrapped_key": json.dumps(
-            fieldcrypto.encrypt(MASTER, b"d" * 32, b"wrap:k1")
-        ),
+        "wrapped_key": json.dumps(fieldcrypto.encrypt(MASTER, b"d" * 32, b"wrap:k1")),
         "key_fp": fieldcrypto.key_fingerprint(b"d" * 32),
         "created_at": "2026-01-01T00:00:00+00:00",
     }

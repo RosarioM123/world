@@ -254,7 +254,7 @@ def _loads_state(text: str) -> dict[str, Any]:
     if not isinstance(text, str):
         # A BLOB or numeric state column is stored-data corruption;
         # json.loads would accept bytes and crash on numbers.
-        raise ValueError(
+        raise ValueError(  # noqa: TRY004
             f"stored state is not text, got {type(text).__name__}"
         )
 
@@ -312,7 +312,7 @@ def _require_stored_text(value: Any, label: str, *, nullable: bool = False) -> A
     if value is None and nullable:
         return value
     if not isinstance(value, str):
-        raise ValueError(
+        raise ValueError(  # noqa: TRY004
             f"stored {label} is not text, got {type(value).__name__}"
         )
     _reject_surrogates(value, f"stored {label}")
@@ -1738,15 +1738,15 @@ class World:
                 matched = False
                 if fields_ok:
                     try:
-                        kwargs = dict(
-                            prev_hash=r["prev_hash"],
-                            seq=int(r["seq"]),
-                            timestamp=r["timestamp"],
-                            actor=r["actor"],
-                            note=r["note"],
-                            status=r["status"],
-                            state_text=r["state"],
-                        )
+                        kwargs = {
+                            "prev_hash": r["prev_hash"],
+                            "seq": int(r["seq"]),
+                            "timestamp": r["timestamp"],
+                            "actor": r["actor"],
+                            "note": r["note"],
+                            "status": r["status"],
+                            "state_text": r["state"],
+                        }
                         if r["hash"] == _row_hash(**kwargs):
                             matched = True
                             seen_v2_only = True
@@ -1967,7 +1967,11 @@ class World:
 
     @staticmethod
     def _rotation_message(
-        name: str, seq: int, tip_hash: str, old_kid: str, new_kid: str,
+        name: str,
+        seq: int,
+        tip_hash: str,
+        old_kid: str,
+        new_kid: str,
         new_pub_hex: str,
     ) -> bytes:
         """Length-prefixed rotation statement (v2).
@@ -1985,7 +1989,11 @@ class World:
 
     @staticmethod
     def _rotation_message_legacy(
-        name: str, seq: int, tip_hash: str, old_kid: str, new_kid: str,
+        name: str,
+        seq: int,
+        tip_hash: str,
+        old_kid: str,
+        new_kid: str,
         new_pub_hex: str,
     ) -> bytes:
         return (
@@ -2255,8 +2263,7 @@ class World:
             if prior is not None:
                 if prior != row:
                     raise ValueError(
-                        f"conflicting key records for key_id "
-                        f"{row[0]!r} in one batch"
+                        f"conflicting key records for key_id {row[0]!r} in one batch"
                     )
                 continue
             seen[row[0]] = row
@@ -2557,16 +2564,14 @@ class World:
                 present: list[tuple[int, str, str, Any]] = []
                 for seq, field, key_id in items:
                     row = cx.execute(
-                        "SELECT wrapped_key, key_fp FROM field_keys"
-                        " WHERE key_id = ?",
+                        "SELECT wrapped_key, key_fp FROM field_keys WHERE key_id = ?",
                         (key_id,),
                     ).fetchone()
                     if row is None:
                         if skip_missing:
                             continue
                         raise RedactedError(
-                            f"field {field!r} at version {seq} is "
-                            "already redacted",
+                            f"field {field!r} at version {seq} is already redacted",
                             key_id=key_id,
                             field=field,
                         )
@@ -2579,9 +2584,7 @@ class World:
                             f"redaction refused (wrong master key): {e}"
                         ) from e
                 for seq, field, key_id, row in present:
-                    cx.execute(
-                        "DELETE FROM field_keys WHERE key_id = ?", (key_id,)
-                    )
+                    cx.execute("DELETE FROM field_keys WHERE key_id = ?", (key_id,))
                     receipts.append(
                         {
                             "seq": seq,
