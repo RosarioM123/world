@@ -2115,9 +2115,13 @@ def render_packet_text(packet: dict[str, Any]) -> str:
             f" [{e['stance']}]" if e.get("stance", "supports") != "supports" else ""
         )
         challenges = f" (challenges: {e['challenges']})" if e.get("challenges") else ""
+        # The source_id link exists only in the JSON packet unless
+        # rendered here: without it the text successor cannot tie
+        # evidence to the hashed Source record it rests on.
+        source_link = f" (source_id: {e['source_id']})" if e.get("source_id") else ""
         lines.append(
             f"  - [{e.get('id', '')}, {e.get('kind', '')}] {e.get('claim', '')} "
-            f"(source: {e.get('source', '')}){stance}{challenges}"
+            f"(source: {e.get('source', '')}){source_link}{stance}{challenges}"
         )
     lines.append("Claims:")
     if not items("claims"):
@@ -2142,9 +2146,10 @@ def render_packet_text(packet: dict[str, Any]) -> str:
             if src.get("content_hash")
             else ""
         )
+        title = f" -- {src['title']}" if src.get("title") else ""
         lines.append(
             f"  - [{src.get('id', '')}, {src.get('kind', '')}] "
-            f"{src.get('reference', '')}{digest}"
+            f"{src.get('reference', '')}{title}{digest}"
         )
     if items("verifications"):
         lines.append("Verifications:")
@@ -2181,8 +2186,13 @@ def render_packet_text(packet: dict[str, Any]) -> str:
                 f"(evidence: {', '.join(a.get('evidence_ids', []))})"
             )
         else:
+            title = f" -- {a['title']}" if a.get("title") else ""
+            produced = (
+                f" (produced by: {a['produced_by']})" if a.get("produced_by") else ""
+            )
             lines.append(
-                f"  - [{a.get('id', '')}, {a.get('kind', '')}] {a.get('location', '')}"
+                f"  - [{a.get('id', '')}, {a.get('kind', '')}] "
+                f"{a.get('location', '')}{title}{produced}"
             )
     dependencies = packet.get("dependencies")
     if dependencies is None:
