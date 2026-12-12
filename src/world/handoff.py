@@ -2118,24 +2118,94 @@ def render_packet_text(packet: dict[str, Any]) -> str:
             lines.append(
                 f"  - [{a.get('id', '')}, {a.get('kind', '')}] {a.get('location', '')}"
             )
-    dependencies = packet.get("dependencies") or {}
-    if not isinstance(dependencies, dict):
+    dependencies = packet.get("dependencies")
+    if dependencies is None:
         dependencies = {}
+    if not isinstance(dependencies, dict):
+        raise TypeError(
+            "packet dependencies must be a dict, "
+            f"got {type(dependencies).__name__}"
+        )
+
+    def dep_map(name: str) -> dict[str, Any]:
+        value = dependencies.get(name)
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise TypeError(
+                f"packet dependencies {name!r} must be a dict, "
+                f"got {type(value).__name__}"
+            )
+        return value
+
+    def dep_list(name: str, owner: str, value: Any) -> list[str]:
+        if not isinstance(value, list) or not all(
+            isinstance(v, str) for v in value
+        ):
+            raise TypeError(
+                f"packet dependencies {name!r} entry {owner!r} must "
+                "be a list of strings"
+            )
+        return value
+
+    def dep_link(name: str, owner: str, value: Any) -> dict[str, Any]:
+        if not isinstance(value, dict):
+            raise TypeError(
+                f"packet dependencies {name!r} entry {owner!r} must "
+                f"be a dict, got {type(value).__name__}"
+            )
+        return value
+
+    # Validate every known section shape, rendered or not: a
+    # malformed section used to crash raw or iterate a string
+    # character by character into fabricated dependency lines.
+    for _name in (
+        "decision_evidence",
+        "claim_evidence",
+    ):
+        for _owner, _value in dep_map(_name).items():
+            dep_list(_name, _owner, _value)
+    for _name in (
+        "claim_supersession",
+        "assumption_validation",
+        "evidence_challenges",
+        "evidence_sources",
+    ):
+        for _owner, _value in dep_map(_name).items():
+            if _value is not None and not isinstance(_value, str):
+                raise TypeError(
+                    f"packet dependencies {_name!r} entry {_owner!r} "
+                    "must be a string or None"
+                )
     dep_lines: list[str] = []
-    for tid, link in (dependencies.get("tasks") or {}).items():
+    for tid, raw_link in dep_map("tasks").items():
+        link = dep_link("tasks", tid, raw_link)
         if link.get("parent_id") is not None:
+            if not isinstance(link["parent_id"], str):
+                raise TypeError(
+                    f"packet dependencies 'tasks' entry {tid!r} "
+                    "parent_id must be a string or None"
+                )
             dep_lines.append(f"  - task {tid} is a subtask of {link['parent_id']}")
-        for dep in link.get("depends_on", []):
+        for dep in dep_list("tasks", tid, link.get("depends_on", [])):
             dep_lines.append(f"  - task {tid} depends on {dep}")
-    for tid, served in (dependencies.get("task_serves") or {}).items():
-        for target in served:
+    for tid, served in dep_map("task_serves").items():
+        for target in dep_list("task_serves", tid, served):
             dep_lines.append(f"  - task {tid} serves {target}")
-    for did, link in (dependencies.get("decisions") or {}).items():
+    for did, raw_link in dep_map("decisions").items():
+        link = dep_link("decisions", did, raw_link)
+        if link.get("supersedes") is not None and not isinstance(
+            link["supersedes"], str
+        ):
+            raise TypeError(
+                f"packet dependencies 'decisions' entry {did!r} "
+                "supersedes must be a string or None"
+            )
         dep_lines.append(f"  - decision {did} supersedes {link.get('supersedes')}")
-    for did, claim_ids in (dependencies.get("decision_claims") or {}).items():
-        for cid in claim_ids:
+    for did, claim_ids in dep_map("decision_claims").items():
+        for cid in dep_list("decision_claims", did, claim_ids):
             dep_lines.append(f"  - decision {did} rests on claim {cid}")
-    for cid, predecessor in (dependencies.get("claim_supersession") or {}).items():
+    for cid, predecessor in dep_map("claim_supersession").items():
         dep_lines.append(f"  - claim {cid} supersedes {predecessor}")
     lines.append("Dependencies:")
     lines.extend(dep_lines or ["  (none)"])
@@ -2152,10 +2222,18 @@ def render_packet_text(packet: dict[str, Any]) -> str:
                 f"  - [invalidated assumption {err.get('id', '')}] "
                 f"{err.get('text', '')}"
             )
-        else:
+        elif err.get("kind") == "rejected_proposal":
             lines.append(
                 f"  - [rejected proposal seq {err.get('seq', '?')} "
                 f"by {err.get('actor', '')}] {err.get('note', '')}"
+            )
+        else:
+            # Unknown kinds render under their own name; the old
+            # fallthrough mislabeled every one a rejected proposal.
+            detail = err.get("text") or err.get("title") or err.get("note") or ""
+            lines.append(
+                f"  - [{err.get('kind', 'unknown_error')} "
+                f"{err.get('id', '')}] {detail}"
             )
     if items("stale_evidence"):
         lines.append("Stale evidence:")
@@ -2173,9 +2251,26 @@ def render_packet_text(packet: dict[str, Any]) -> str:
         if not items("transactions"):
             lines.append("  (none)")
         for tx in items("transactions"):
+            # Payload, idempotency key, and receipt are what a
+            # successor needs to reconcile instead of re-executing;
+            # rendering only id, kind, and status dropped exactly
+            # those. JSON with sorted keys keeps it deterministic.
+            import json as _json
+
+            extras = ""
+            if tx.get("payload") is not None:
+                extras += " payload " + _json.dumps(
+                    tx["payload"], sort_keys=True, default=str
+                )
+            if tx.get("idempotency_key"):
+                extras += f" idempotency_key {tx['idempotency_key']}"
+            if tx.get("receipt") is not None:
+                extras += " receipt " + _json.dumps(
+                    tx["receipt"], sort_keys=True, default=str
+                )
             lines.append(
                 f"  - [{tx.get('tx_id', tx.get('id', ''))}, "
-                f"{tx.get('kind', '')}, {tx.get('status', '')}]"
+                f"{tx.get('kind', '')}, {tx.get('status', '')}]{extras}"
             )
     if items("next_actions"):
         lines.append("Next actions:")
