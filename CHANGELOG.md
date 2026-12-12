@@ -6,6 +6,25 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Super hard mode kickoff (2026-12-12, T7/T8, suite 1752 to
+  1782): benchmark seed tasks expanded 12 to 24 (six per bench,
+  six domains); bootstrap percentile confidence intervals and
+  Wilson score intervals in `world.benchmarks`, reported per arm
+  and per bench with a degenerate-interval flag; dataset
+  fingerprint pinned in `docs/benchmarks/PREREGISTRATION.md`
+  with a reproducible simulated runner
+  (`tools/bench_simulated.py`, simulated only, no model ran);
+  `docs/SECURITY_FINDINGS.md` with STRIDE per surface, a
+  constant-time comparison audit, and a findings index.
+
+### Fixed
+- Simulated benchmark arm could score a rigged perfect 1.0:
+  drop-every-Nth never fired for truth sets smaller than N.
+  Drop decisions now hash (arm, task, id) at a per-arm percent.
+- HTTP API key comparison hashed on both sides, closing the
+  key-length timing oracle from raw `compare_digest`.
+
 ### Fixed
 - Fifth adversarial hardening pass (2026-12-12, Mission Day 31,
   13:00 ramp session, suite 1657 to 1752): LangGraph

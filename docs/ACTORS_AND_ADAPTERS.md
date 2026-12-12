@@ -67,7 +67,7 @@ packages; that limitation is the headline, not a footnote.
 
 ## Benchmark design: `world.benchmarks`
 
-Preregistered instrument, no results: task schema, 12 seed tasks
+Preregistered instrument, no results: task schema, 24 seed tasks
 (HandoffBench, RecoveryBench, EvidenceBench, DriftBench across
 research, finance, software), fair-baseline arms (full history,
 summary, structured state, Mem0, Letta, LangGraph checkpointing,

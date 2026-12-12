@@ -2716,3 +2716,21 @@ changed files. Daily total so far: 07:00 33 + 10:00 40 +
 13:00 53 = 126; shortfall against 200 reported, not padded.
 Next: adapter conformance against real frameworks when
 installable, live benchmark runs when credentials exist.
+
+## Day 31 super hard kickoff (16:00 session, run early) - 2026-12-12
+
+Primary tracks T7 security depth and T8 benchmark rigor.
+Baseline 1752 passed. Built: seed tasks 12 to 24; bootstrap and
+Wilson confidence intervals with per-arm and per-bench reporting
+and a degenerate-interval flag; dataset fingerprint and
+preregistration doc; reproducible simulated runner (simulated
+only); security findings log with STRIDE per surface and a
+constant-time audit. Bugs found and fixed: rigged-perfect
+simulated arm (drop-every-Nth degenerate on small truth sets),
+API key length timing oracle, bootstrap resample DoS cap,
+whitespace-padded truth ids evading duplicate checks. Three
+parallel probes mostly returned claims that did not survive
+verification against the current tree; only verified findings
+were acted on, recorded in docs/SECURITY_FINDINGS.md. Suite
+1752 to 1782. Daily total so far: 126 + this session; shortfall
+against 200 reported, not padded.
