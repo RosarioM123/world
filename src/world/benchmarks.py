@@ -215,6 +215,11 @@ def _require_id_set(name: str, value: Any) -> set[str]:
         raise TypeError(f"{name} must be a set of id strings")
     if not all(isinstance(item, str) for item in value):
         raise TypeError(f"{name} must contain only id strings")
+    if any(not item.strip() for item in value):
+        # Blank truth ids are already rejected in datasets; a blank
+        # id in a scored set matched itself for a perfect score
+        # over an entity that was never named.
+        raise ValueError(f"{name} must not contain blank ids")
     return set(value)
 
 
