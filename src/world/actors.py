@@ -78,6 +78,11 @@ class PermissionDenied(Exception):
 def _normalize_key(value: Any) -> str:
     if not isinstance(value, str):
         raise TypeError("public key hex must be a string")
+    if any(char.isspace() for char in value):
+        # bytes.fromhex silently ignores whitespace, so a spaced
+        # key and the canonical key were two spellings of one
+        # identity. Only the canonical spelling is accepted.
+        raise ValueError("public key hex must not contain whitespace")
     try:
         raw = bytes.fromhex(value)
     except ValueError as exc:
@@ -114,6 +119,8 @@ class Actor:
         if self.actor_id != self.actor_id.strip():
             # " alice" and "alice" must not be two identities.
             raise ValueError("actor_id must not have surrounding whitespace")
+        if any(0xD800 <= ord(char) <= 0xDFFF for char in self.actor_id):
+            raise ValueError("actor_id must not contain lone surrogates")
         roles = frozenset(self.roles)
         for role in roles:
             if not isinstance(role, Role):
@@ -323,6 +330,9 @@ class ActorRegistry:
     def from_dict(cls, data: dict[str, Any]) -> ActorRegistry:
         if not isinstance(data, dict) or not isinstance(data.get("actors"), list):
             raise TypeError("registry record must be {'actors': [...]}")
+        unknown = set(data) - {"actors"}
+        if unknown:
+            raise ValueError(f"registry record has unknown keys {sorted(unknown)}")
         registry = cls()
         for entry in data["actors"]:
             registry.register(Actor.from_dict(entry))
@@ -353,6 +363,8 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
         raise TypeError(
             "actor must be a nonempty string without surrounding whitespace"
         )
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in actor):
+        raise ValueError("actor must not contain lone surrogates")
     doc, version = world.read()
     raw_existing = doc.get(REGISTRY_KEY)
     if raw_existing is not None:
