@@ -1882,8 +1882,11 @@ def packet_from_state(
                 "note": str(row.get("note", "")),
             }
         )
-    if state.next_actions:
-        next_action: str | None = state.next_actions[0]
+    # A blank entry names no action: naming it sends the successor
+    # at an empty instruction while real entries sit behind it.
+    recorded = [action for action in state.next_actions if action.strip()]
+    if recorded:
+        next_action: str | None = recorded[0]
     else:
         done_ids = {t.id for t in state.tasks if t.status == "done" and t.id}
         actionable = [
