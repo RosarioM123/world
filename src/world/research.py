@@ -41,7 +41,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from .handoff import AgentState, Assumption, Decision, Evidence, Task
+from .handoff import AgentState, Assumption, Decision, Evidence, Task, validate_state
 
 __all__ = [
     "affected_by_evidence",
@@ -150,6 +150,8 @@ def new_research_project(
                     "research_questions entries must be strings, "
                     f"got {type(question).__name__}"
                 )
+            if not question.strip():
+                raise ValueError("research_questions entries must not be empty")
     evidence: list[Evidence] = []
     if valuation is not None:
         if isinstance(valuation, (str, bytes)) or not isinstance(
@@ -171,7 +173,7 @@ def new_research_project(
         evidence.append(
             Evidence(claim=claim, source=source, id=VALUATION_ID, kind="valuation")
         )
-    return AgentState(
+    state = AgentState(
         objective=f"Research {company}: {objective}",
         decisions=[
             Decision(
@@ -195,6 +197,11 @@ def new_research_project(
         ],
         tasks=deepcopy(list(tasks or [])),
     )
+    # The builder must not hand back a state save_state would
+    # reject: a task serving or depending on an unknown id (or in
+    # a parent cycle) used to build fine and fail only at save.
+    validate_state(state)
+    return state
 
 
 def approve_decision(state: AgentState, decision_id: str) -> AgentState:
