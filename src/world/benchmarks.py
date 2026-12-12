@@ -192,6 +192,12 @@ def validate_dataset(tasks: list[BenchTask]) -> list[str]:
                     f"for bench {task.bench.value!r}"
                 )
         for key, ids in task.ground_truth.items():
+            if any(not item.strip() for item in ids):
+                problems.append(
+                    f"{task.task_id}: ground_truth {key!r} carries an "
+                    "empty id: blank truth can never be recovered and "
+                    "silently caps every score"
+                )
             duplicates = sorted({item for item in ids if ids.count(item) > 1})
             for item in duplicates:
                 problems.append(
@@ -421,6 +427,10 @@ def _truth_ids(task: BenchTask) -> set[str]:
         raise ValueError(
             f"{task.task_id}: ground_truth must carry nonempty {key!r} "
             f"for bench {task.bench.value!r}"
+        )
+    if any(not item.strip() for item in ids):
+        raise ValueError(
+            f"{task.task_id}: ground_truth {key!r} carries an empty id"
         )
     return set(ids)
 
