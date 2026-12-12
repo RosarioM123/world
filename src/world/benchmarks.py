@@ -478,6 +478,12 @@ def run_simulated(
     """
     if not tasks:
         raise ValueError("tasks must not be empty")
+    if isinstance(arms, (str, bytes)) or not isinstance(arms, (list, tuple)):
+        # A bare string iterated character by character and
+        # reported each letter as an unknown arm.
+        raise TypeError(f"arms must be a tuple of arm names, got {type(arms).__name__}")
+    if not all(isinstance(arm, str) for arm in arms):
+        raise TypeError("arms entries must be strings")
     if not arms:
         raise ValueError("arms must not be empty")
     if len(set(arms)) != len(arms):
