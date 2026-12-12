@@ -482,7 +482,9 @@ def _envelope_key_ids(state: Any, prefix: str = "") -> list[tuple[str, str]]:
             ]
         elif isinstance(node, list):
             items = [
-                (value, str(i) if path is None else f"{path}.{i}")
+                # A top-level list keeps its pinned ".0" path
+                # quirk; only dict keys get the bare-key root.
+                (value, f".{i}" if path is None else f"{path}.{i}")
                 for i, value in enumerate(node)
             ]
         else:
