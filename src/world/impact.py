@@ -14,7 +14,9 @@ state already records (see :func:`dependency_graph`): evidence is
 cited by claims and decisions and validates assumptions; claims
 are rested on by decisions; claims, decisions, and assumptions
 are served by tasks; tasks depend on and contain other tasks;
-superseded entities propagate to their successors. Propagation is
+tasks produce artifacts; verifications check claims, evidence,
+sources, artifacts, and decisions; superseded entities propagate
+to their successors. Propagation is
 a transitive closure over that graph, in state order, with no
 model in the loop.
 
@@ -69,7 +71,9 @@ def dependency_graph(state: AgentState) -> dict[str, list[str]]:
       parent task;
     - a successor decision or claim depends on the entity it
       supersedes, so an effect on an old revision reaches the
-      current one.
+      current one;
+    - an artifact depends on the task that produced it, and a
+      verification depends on the entity it checked.
 
     Entities without ids cannot be linked and do not appear.
     """
@@ -103,6 +107,10 @@ def dependency_graph(state: AgentState) -> dict[str, list[str]]:
         for dep in t.depends_on:
             add(dep, t.id)
         add(t.parent_id, t.id)
+    for art in state.artifacts:
+        add(art.produced_by, art.id)
+    for v in state.verifications:
+        add(v.subject_id, v.id)
     return dependents
 
 
@@ -159,6 +167,12 @@ def _typed_graph(state: AgentState) -> dict[tuple[str, str], list[tuple[str, str
         for dep in task.depends_on:
             add(("task", dep), ("task", task.id))
         add(("task", task.parent_id), ("task", task.id))
+    for art in state.artifacts:
+        add(("task", art.produced_by), ("artifact", art.id))
+    for v in state.verifications:
+        # subject_kind names the section, so a verification of an
+        # evidence item is not confused with a same-id claim.
+        add((v.subject_kind, v.subject_id), ("verification", v.id))
     return dependents
 
 
@@ -189,6 +203,14 @@ def _impact_from(state: AgentState, start: tuple[str, str]) -> dict[str, list[An
         "tasks": [
             deepcopy(task) for task in state.tasks if ("task", task.id) in reached
         ],
+        "artifacts": [
+            deepcopy(a) for a in state.artifacts if ("artifact", a.id) in reached
+        ],
+        "verifications": [
+            deepcopy(v)
+            for v in state.verifications
+            if ("verification", v.id) in reached
+        ],
     }
 
 
@@ -198,8 +220,10 @@ def impact_of_evidence(state: AgentState, evidence_id: str) -> dict[str, list[An
     The blast radius of the item being challenged or superseded:
     the claims citing it, the decisions citing it directly or
     resting on an affected claim (or superseding an affected
-    decision), the assumptions it validated, and the tasks serving
-    or depending on any of those. Each list is in state order.
+    decision), the assumptions it validated, the tasks serving
+    or depending on any of those, the artifacts those tasks
+    produced, and the verifications of any reached entity. Each
+    list is in state order.
     Raises KeyError when no evidence item carries the id: an
     impact report for an unknown item would silently read as
     "nothing affected".
