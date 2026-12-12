@@ -78,7 +78,7 @@ def _records(doc: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
-def _validate_steps(steps: Any) -> list[dict[str, Any]]:
+def _validate_steps(steps: Any, *, stored: bool = False) -> list[dict[str, Any]]:
     if not isinstance(steps, list) or not steps:
         raise ValueError("steps must be a non-empty list")
     seen: set[str] = set()
@@ -104,7 +104,13 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
         # compensation, before create_saga proposes anything: an
         # invalid max_attempts on step 3 used to orphan steps 1-2.
         tx._validate_payload_semantics(payload)
+        # compensates is the compensation marker: a step payload
+        # carrying it could masquerade as another step's
+        # compensation. Stored legacy sagas keep loading (the
+        # matcher excludes own steps), new sagas may not declare it.
         reserved = {"saga_id", "step_index"} & set(payload)
+        if not stored:
+            reserved |= {"compensates"} & set(payload)
         if reserved:
             raise ValueError(
                 f"step {i} payload uses reserved keys {sorted(reserved)}; "
@@ -130,6 +136,11 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
             }
             tx._validate_payload_semantics(compensation["payload"])
             reserved = {"saga_id", "compensates"} & set(compensation["payload"])
+            if not stored:
+                # step_index is stamped on step transactions; a
+                # compensation payload declaring it is how a step
+                # record was made to match a declared compensation.
+                reserved |= {"step_index"} & set(compensation["payload"])
             if reserved:
                 raise ValueError(
                     f"step {i} compensation payload uses reserved keys "
@@ -249,7 +260,7 @@ def _validate_saga_record(record: Any, saga_id: str) -> dict[str, Any]:
         problems.append("steps must be a non-empty list")
     else:
         try:
-            _validate_steps(steps)
+            _validate_steps(steps, stored=True)
         except (TypeError, ValueError) as exc:
             problems.append(f"steps are malformed: {exc}")
     if problems:
@@ -372,8 +383,15 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
     }
 
 
+def _step_tx_ids(saga: dict[str, Any]) -> frozenset[str]:
+    return frozenset(step["tx_id"] for step in saga["steps"])
+
+
 def _compensation_records(
-    world: World, saga_id: str, step: dict[str, Any]
+    world: World,
+    saga_id: str,
+    step: dict[str, Any],
+    exclude_tx_ids: frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     """Valid compensations for one step: markers AND declared kind.
 
@@ -392,6 +410,10 @@ def _compensation_records(
     }
     out = []
     for record in _marker_records(world, saga_id, step["tx_id"]):
+        if record.get("tx_id") in exclude_tx_ids:
+            # The saga's own step transaction is never its
+            # compensation, however its payload is shaped.
+            continue
         if record.get("kind") != compensation.get("kind"):
             continue
         payload = record.get("payload")
@@ -431,18 +453,23 @@ def _marker_records(
 
 
 def _squatted_compensations(
-    world: World, saga_id: str, step: dict[str, Any]
+    world: World,
+    saga_id: str,
+    step: dict[str, Any],
+    exclude_tx_ids: frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     compensation = step.get("compensation")
     if compensation is None:
         return []
     valid_tx_ids = {
-        record.get("tx_id") for record in _compensation_records(world, saga_id, step)
+        record.get("tx_id")
+        for record in _compensation_records(world, saga_id, step, exclude_tx_ids)
     }
     return [
         record
         for record in _marker_records(world, saga_id, step["tx_id"])
         if record.get("tx_id") not in valid_tx_ids
+        and record.get("tx_id") not in exclude_tx_ids
     ]
 
 
@@ -451,7 +478,7 @@ def _compensation_activity(world: World, saga: dict[str, Any]) -> tuple[bool, bo
     inflight = False
     committed = False
     for step in saga["steps"]:
-        for record in _compensation_records(world, saga["saga_id"], step):
+        for record in _compensation_records(world, saga["saga_id"], step, _step_tx_ids(saga)):
             if record.get("status") == tx.COMMITTED:
                 committed = True
             elif record.get("status") != tx.ABORTED:
@@ -499,7 +526,7 @@ def _recovered_after_compensation(
     for other in saga["steps"]:
         if other["tx_id"] == step["tx_id"]:
             continue
-        for comp in _compensation_records(world, saga["saga_id"], other):
+        for comp in _compensation_records(world, saga["saga_id"], other, _step_tx_ids(saga)):
             if comp.get("status") != tx.COMMITTED:
                 continue
             comp_at = _commit_time(comp)
@@ -513,7 +540,7 @@ def _live_compensations(
 ) -> list[dict[str, Any]]:
     return [
         record
-        for record in _compensation_records(world, saga["saga_id"], step)
+        for record in _compensation_records(world, saga["saga_id"], step, _step_tx_ids(saga))
         if record.get("status") not in (tx.ABORTED, tx.COMMITTED)
     ]
 
@@ -552,7 +579,7 @@ def _compensation_blocked(
         if any(
             record.get("status") == tx.NEEDS_REVIEW
             and record.get("receipt") is not None
-            for record in _compensation_records(world, saga["saga_id"], step)
+            for record in _compensation_records(world, saga["saga_id"], step, _step_tx_ids(saga))
         ):
             return True
     return False
@@ -579,7 +606,7 @@ def _compensation_done(
             continue
         if step.get("compensation") is None:
             return False
-        comps = _compensation_records(world, saga["saga_id"], step)
+        comps = _compensation_records(world, saga["saga_id"], step, _step_tx_ids(saga))
         if _live_compensations(world, saga, step):
             return False
         if not any(c.get("status") == tx.COMMITTED for c in comps):
@@ -626,7 +653,7 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
     records = _step_records(w, saga)
     failed = any(record.get("status") in _FAILED for record in records.values())
     under_way = bool(saga.get("compensating")) or any(
-        _compensation_records(w, saga_id, step) for step in saga["steps"]
+        _compensation_records(w, saga_id, step, _step_tx_ids(saga)) for step in saga["steps"]
     )
     if not failed and not under_way:
         return {"plan": [], "uncompensatable": [], "blocked": []}
@@ -666,11 +693,11 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
         if compensation is None:
             uncompensatable.append(step["tx_id"])
             continue
-        comps = _compensation_records(w, saga_id, step)
+        comps = _compensation_records(w, saga_id, step, _step_tx_ids(saga))
         live = _live_compensations(w, saga, step)
         committed = any(c.get("status") == tx.COMMITTED for c in comps)
         review = any(c.get("status") == tx.NEEDS_REVIEW for c in comps)
-        if _squatted_compensations(w, saga_id, step):
+        if _squatted_compensations(w, saga_id, step, _step_tx_ids(saga)):
             # Marker squat by an unrelated transaction: name it
             # blocked and still plan the real compensation under
             # a fresh id below.
@@ -715,7 +742,7 @@ def begin_compensation(
     records = _step_records(w, saga)
     failed = any(record.get("status") in _FAILED for record in records.values())
     under_way = bool(saga.get("compensating")) or any(
-        _compensation_records(w, saga_id, step) for step in saga["steps"]
+        _compensation_records(w, saga_id, step, _step_tx_ids(saga)) for step in saga["steps"]
     )
     if not failed and not under_way:
         raise SagaError(f"saga {saga_id!r} has no failed step; nothing to compensate")
@@ -738,7 +765,7 @@ def begin_compensation(
     # exist (crash after proposing, before the flag write): a
     # second begin proposes nothing, but the flag must still land.
     has_activity = any(
-        _compensation_records(w, saga_id, step) for step in saga["steps"]
+        _compensation_records(w, saga_id, step, _step_tx_ids(saga)) for step in saga["steps"]
     )
     if created or has_activity:
         key_override = None
