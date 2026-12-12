@@ -121,7 +121,12 @@ class Actor:
             raise ValueError("actor_id must not have surrounding whitespace")
         if any(0xD800 <= ord(char) <= 0xDFFF for char in self.actor_id):
             raise ValueError("actor_id must not contain lone surrogates")
-        roles = frozenset(self.roles)
+        if isinstance(self.roles, (str, bytes)) or self.roles is None:
+            raise TypeError("roles must be an iterable of Role values")
+        try:
+            roles = frozenset(self.roles)
+        except TypeError:
+            raise TypeError("roles must be an iterable of Role values") from None
         for role in roles:
             if not isinstance(role, Role):
                 raise TypeError(f"roles must be Role values, got {role!r}")
@@ -132,7 +137,16 @@ class Actor:
             object.__setattr__(
                 self, "public_key_hex", _normalize_key(self.public_key_hex)
             )
-        previous = tuple(self.previous_public_key_hexes)
+        if isinstance(self.previous_public_key_hexes, (str, bytes)) or (
+            self.previous_public_key_hexes is None
+        ):
+            raise TypeError("previous_public_key_hexes must be an iterable of keys")
+        try:
+            previous = tuple(self.previous_public_key_hexes)
+        except TypeError:
+            raise TypeError(
+                "previous_public_key_hexes must be an iterable of keys"
+            ) from None
         normalized = tuple(_normalize_key(key) for key in previous)
         if len(set(normalized)) != len(normalized):
             raise ValueError("previous_public_key_hexes must not repeat a key")
@@ -184,6 +198,8 @@ class Actor:
             isinstance(value, str) for value in roles_raw
         ):
             raise TypeError("actor roles must be a list of role names")
+        if len(set(roles_raw)) != len(roles_raw):
+            raise ValueError("actor roles must not contain duplicates")
         previous_raw = data.get("previous_public_key_hexes", [])
         if not isinstance(previous_raw, list):
             raise TypeError("previous_public_key_hexes must be a list")
@@ -232,10 +248,14 @@ class ActorRegistry:
         return actor
 
     def get(self, actor_id: str) -> Actor | None:
+        # A non-string id is simply not registered; dict lookup
+        # on an unhashable id leaked a raw TypeError instead.
+        if not isinstance(actor_id, str):
+            return None
         return self._actors.get(actor_id)
 
     def revoke(self, actor_id: str) -> Actor:
-        actor = self._actors.get(actor_id)
+        actor = self.get(actor_id)
         if actor is None:
             raise ValueError(f"unknown actor {actor_id!r}")
         revoked = Actor(
@@ -260,7 +280,7 @@ class ActorRegistry:
         third party must check the rotation was authorized by the
         old key holder rather than merely asserted by the registry.
         """
-        actor = self._actors.get(actor_id)
+        actor = self.get(actor_id)
         if actor is None:
             raise ValueError(f"unknown actor {actor_id!r}")
         if actor.revoked:
@@ -292,7 +312,7 @@ class ActorRegistry:
     def can(self, actor_id: str, permission: Permission) -> bool:
         if not isinstance(permission, Permission):
             raise TypeError("permission must be a Permission")
-        actor = self._actors.get(actor_id)
+        actor = self.get(actor_id)
         if actor is None:
             return False
         return permission in actor.permissions
@@ -300,7 +320,7 @@ class ActorRegistry:
     def require(self, actor_id: str, permission: Permission) -> Actor:
         if not isinstance(permission, Permission):
             raise TypeError("permission must be a Permission")
-        actor = self._actors.get(actor_id)
+        actor = self.get(actor_id)
         if actor is None:
             raise PermissionDenied(
                 f"actor {actor_id!r} is not registered; "
