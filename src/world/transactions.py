@@ -1065,7 +1065,16 @@ def reconcile(
         get = getattr(receipt_store, "get", None)
         if not callable(get):
             raise TypeError("receipt_store must provide get() and record()")
-        receipt = get(str(current["idempotency_key"]))
+        try:
+            receipt = get(str(current["idempotency_key"]))
+        except (TypeError, ValueError) as exc:
+            # A corrupt store row is not proof of absence and not
+            # a raw store error either: same TransactionError the
+            # conflict check raises, transaction left executing.
+            raise TransactionError(
+                "receipt store holds a malformed receipt for this "
+                "idempotency key; original preserved"
+            ) from exc
     if receipt is not None:
         try:
             receipt = _strict_json_copy(receipt, "receipt")
