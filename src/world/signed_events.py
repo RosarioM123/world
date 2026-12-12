@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import ed25519
-from .actors import REGISTRY_KEY, ActorRegistry, PermissionDenied
+from .actors import REGISTRY_KEY, ActorRegistry, Permission, PermissionDenied
 
 __all__ = [
     "GENESIS_PREV_HASH",
@@ -762,6 +762,9 @@ def append_event(
                 )
             if actor_record.revoked:
                 raise PermissionDenied(f"actor {actor_id!r} is revoked; event refused")
+            # Appending is a write: a VIEWER (or zero-role) actor
+            # must not mint signed events, however valid the key.
+            registry.require(actor_id, Permission.PROPOSE)
             if (
                 not isinstance(secret_key, (bytes, bytearray, memoryview))
                 or len(secret_key) != 32

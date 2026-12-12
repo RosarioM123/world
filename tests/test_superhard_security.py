@@ -7,6 +7,7 @@ both sides first makes the compared values fixed-length.
 
 import inspect
 
+import pytest
 from fastapi.testclient import TestClient
 
 from world import server
@@ -40,3 +41,38 @@ def test_api_key_gate_still_exact(tmp_path):
         ).status_code
         == 200
     )
+
+
+def test_fastapi_docs_routes_are_disabled(tmp_path):
+    app = create_app("docworld", dir=str(tmp_path), api_key="correct-key")
+    client = TestClient(app)
+    for path in ("/docs", "/openapi.json", "/redoc"):
+        assert client.get(path).status_code == 404, path
+
+
+def test_viewer_cannot_append_signed_event(tmp_path):
+    from world import ed25519
+    from world.actors import Actor, ActorRegistry, PermissionDenied, Role, save_registry
+    from world.core import World
+    from world.signed_events import append_event
+
+    world = World("viewer-world", dir=tmp_path)
+    secret = bytes(range(32))
+    registry = ActorRegistry()
+    registry.register(
+        Actor(
+            "vera",
+            roles={Role.VIEWER},
+            public_key_hex=ed25519.publickey(secret).hex(),
+        )
+    )
+    save_registry(world, registry, actor="vera")
+    with pytest.raises(PermissionDenied):
+        append_event(
+            world,
+            actor_id="vera",
+            secret_key=secret,
+            event_type="admin.grant",
+            payload={},
+            timestamp="2026-12-12T00:00:00Z",
+        )

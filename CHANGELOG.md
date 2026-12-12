@@ -8,7 +8,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 - Super hard mode kickoff (2026-12-12, T7/T8, suite 1752 to
-  1782): benchmark seed tasks expanded 12 to 24 (six per bench,
+  1788): benchmark seed tasks expanded 12 to 24 (six per bench,
   six domains); bootstrap percentile confidence intervals and
   Wilson score intervals in `world.benchmarks`, reported per arm
   and per bench with a degenerate-interval flag; dataset

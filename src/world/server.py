@@ -281,7 +281,15 @@ def create_app(
             # metadata check; name it at configuration time.
             raise ValueError("actor must not contain lone surrogates") from None
     work = World(name, dir=dir, invariants=invariants)
-    app = FastAPI(title="world", version="0.2.0")
+    # No docs/openapi routes: they were unauthenticated and
+    # un-rate-limited surface area describing the API to anyone.
+    app = FastAPI(
+        title="world",
+        version="0.2.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
 
     @app.exception_handler(sqlite3.Error)
     async def _storage_error_handler(
