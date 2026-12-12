@@ -108,6 +108,10 @@ def import_transcript(work: World, text: str, *, actor: str | None = None) -> in
         raise TypeError(f"work must be a World, got {type(work).__name__}")
     if not isinstance(text, str):
         raise TypeError(f"text must be a string, got {type(text).__name__}")
+    if actor is not None and not isinstance(actor, str):
+        # Validated here, not only inside update(): an empty
+        # transcript returns early and used to accept any actor.
+        raise TypeError(f"actor must be a string or None, got {type(actor).__name__}")
     from world_engine.ingestion.transcript import parse_transcript
 
     items = parse_transcript(text)
