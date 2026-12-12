@@ -680,13 +680,19 @@ def authorize(
             raise TransactionError(
                 "stored requires_approval is not a bool; refusing to guess"
             )
-        if declared:
-            if approver is None:
-                raise TransactionError(f"transaction {tx_id!r} requires an approver")
+        if declared and approver is None:
+            raise TransactionError(f"transaction {tx_id!r} requires an approver")
+        if approver is not None:
+            # A named approver is evidence, recorded whether or
+            # not policy required one; silently dropping it left
+            # callers believing approval was on record. Naming
+            # the proposer is never approval separation.
             if approver == record["actor"]:
                 raise TransactionError("approver must differ from the proposing actor")
             record["approver"] = approver
-        return _move(record, AUTHORIZED)
+        record = _move(record, AUTHORIZED)
+        record.pop("review_reason", None)
+        return record
 
     return _mutate(w, tx_id, actor, f"authorize transaction {tx_id}", change)
 
