@@ -630,6 +630,7 @@ def authorize(
     distinct from the proposing actor is required. This is a recorded
     policy check, not authentication.
     """
+    _require_str(tx_id, "tx_id")
     _require_str(actor, "actor")
     if approver is not None:
         _require_str(approver, "approver")
@@ -695,6 +696,7 @@ def begin_execution(
     The caller performs the external action itself, presenting this key
     to the external system. This function never performs the action.
     """
+    _require_str(tx_id, "tx_id")
     _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.EXECUTE)
@@ -722,6 +724,11 @@ def begin_execution(
         )
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
+        if record["status"] != AUTHORIZED:
+            raise TransactionError(
+                f"transaction {tx_id!r} cannot move from "
+                f"{record['status']} to {EXECUTING}"
+            )
         if record.get("receipt") is not None:
             raise TransactionError(
                 f"transaction {tx_id!r} already has a receipt; "
@@ -761,6 +768,7 @@ def record_observation(
     store (conflict raises, absence records); without it, keeping
     the two records in agreement is the caller's responsibility.
     """
+    _require_str(tx_id, "tx_id")
     _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.EXECUTE)
@@ -828,6 +836,7 @@ def verify(
     verification. A needs_review transaction carrying a receipt
     can be re-verified, which is how a failed check resolves.
     """
+    _require_str(tx_id, "tx_id")
     _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.VERIFY)
@@ -879,6 +888,7 @@ def commit(
     registry: ActorRegistry | None = None,
 ) -> dict[str, Any]:
     """Move verified to committed: the outcome enters durable history."""
+    _require_str(tx_id, "tx_id")
     _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.EXECUTE)
@@ -905,6 +915,7 @@ def abort(
     external action happened, and aborting would record that it
     did not. Compensate it instead.
     """
+    _require_str(tx_id, "tx_id")
     _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.APPROVE)
@@ -934,6 +945,7 @@ def flag_for_review(
     registry: ActorRegistry | None = None,
 ) -> dict[str, Any]:
     """Move an in-flight transaction to needs_review."""
+    _require_str(tx_id, "tx_id")
     _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.VERIFY)
@@ -977,6 +989,7 @@ def reconcile(
     fail closed: PermissionDenied propagates and the transaction
     stays executing.
     """
+    _require_str(tx_id, "tx_id")
     _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.EXECUTE)
