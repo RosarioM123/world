@@ -23,6 +23,8 @@ from .core import (
     Invariant,
     InvariantViolation,
     World,
+    _canonical,
+    _validate_field_key_record,
 )
 
 #: Largest CLI input file accepted in bytes (``--max-input-bytes``).
@@ -153,8 +155,23 @@ def _parse_json(text: str) -> Any:
     CLI reports that as a ValueError (a clean one-line error) rather
     than a traceback, matching the server's 400 for the same input.
     """
+    def reject_duplicates(pairs):
+        out = {}
+        for key, item in pairs:
+            if key in out:
+                raise ValueError(f"duplicate key {key!r} in input")
+            out[key] = item
+        return out
+
+    def reject_constant(name: str):
+        raise ValueError(f"non-JSON constant {name} in input")
+
     try:
-        return json.loads(text)
+        return json.loads(
+            text,
+            object_pairs_hook=reject_duplicates,
+            parse_constant=reject_constant,
+        )
     except RecursionError as e:
         raise ValueError("input nested too deeply to parse") from e
 
@@ -499,16 +516,20 @@ def cmd_export(args: argparse.Namespace) -> int:
         # storage dir, and any file sharing an inode with a world
         # database or its wal/shm sidecars.
         storage = w.path.parent.resolve()
-        if target.suffix == ".db" and target.parent == storage:
+        if target.suffix.lower() == ".db" and target.parent == storage:
             raise ValueError(
                 f"refusing to export over a database file in the storage dir {target}"
             )
         if target.exists():
-            if target.suffix == ".db" and _is_world_db(target):
+            # Any existing world database, whatever its name: an
+            # uppercase .DB suffix or a hardlink under an innocent
+            # name is still the same database file, and writing
+            # the export over it destroys that world.
+            if _is_world_db(target):
                 raise ValueError(f"refusing to export over a world database {target}")
             protected = list(own)
-            for db in storage.glob("*.db"):
-                if _is_world_db(db):
+            for db in storage.iterdir():
+                if db.suffix.lower() == ".db" and _is_world_db(db):
                     protected.append(db.resolve())
                     protected.extend(
                         Path(str(db) + suffix).resolve() for suffix in ("-wal", "-shm")
@@ -601,9 +622,10 @@ def cmd_import(args: argparse.Namespace) -> int:
     previous_seq: int | None = None
     for row in rows:
         seq = row.get("seq")
-        if type(seq) is not int:
+        if type(seq) is not int or seq < 1:
             raise ValueError(
-                f"malformed export row: 'seq' must be an integer, got {seq!r}"
+                f"malformed export row: 'seq' must be a positive integer, "
+                f"got {seq!r}"
             )
         if previous_seq is not None and seq <= previous_seq:
             raise ValueError(
@@ -616,11 +638,19 @@ def cmd_import(args: argparse.Namespace) -> int:
                 f"malformed export row seq {seq}: 'status' must be "
                 f"COMMITTED or REJECTED, got {row.get('status')!r}"
             )
-        for name in ("note", "actor"):
+        for name in ("note", "actor", "timestamp"):
             if row.get(name) is not None and not isinstance(row.get(name), str):
                 raise ValueError(
                     f"malformed export row seq {seq}: {name!r} must be a string"
                 )
+            if isinstance(row.get(name), str):
+                try:
+                    row[name].encode("utf-8")
+                except UnicodeEncodeError:
+                    raise ValueError(
+                        f"malformed export row seq {seq}: {name!r} must "
+                        "not contain lone surrogates"
+                    ) from None
         if row.get("status") != "COMMITTED":
             continue
         if "state" not in row:
@@ -631,35 +661,51 @@ def cmd_import(args: argparse.Namespace) -> int:
             raise TypeError(
                 f"malformed export row seq {row.get('seq')}: 'state' must be an object"
             )
+        # Canonicalize now: a surrogate string, non-finite number,
+        # or too-deep state must abort before row 1 lands, not
+        # midway through the replay.
+        try:
+            _canonical(row["state"])
+        except (TypeError, ValueError) as e:
+            raise ValueError(
+                f"malformed export row seq {seq}: state is not storable: {e}"
+            ) from e
     # Field-key records get the same up-front treatment: an empty
     # key_id, a surrogate string, or conflicting duplicates used to
     # fail in store_field_keys only after versions were imported.
     seen_keys: dict[str, dict[str, Any]] = {}
     for record in key_records:
-        if not record["key_id"]:
-            raise ValueError("malformed field_key record: 'key_id' must not be empty")
-        for name in ("key_id", "field", "wrapped_key", "key_fp", "created_at"):
-            try:
-                record[name].encode("utf-8")
-            except UnicodeEncodeError:
-                raise ValueError(
-                    f"malformed field_key record: {name!r} must not "
-                    "contain lone surrogates"
-                ) from None
+        _validate_field_key_record(record)
         prior = seen_keys.get(record["key_id"])
         if prior is not None and prior != record:
             raise ValueError(
                 f"conflicting field_key records for key_id {record['key_id']!r}"
             )
         seen_keys[record["key_id"]] = record
+    key_records = list(seen_keys.values())
     w = _world(args)
     existing_keys = {record["key_id"]: record for record in w.field_keys()}
+    # Predict the seq each imported envelope will land at, so an
+    # existing key whose remapped seq would differ is refused
+    # before any version imports instead of after.
+    history = w.history()
+    next_seq = (history[-1]["seq"] + 1) if history else 1
+    predicted: dict[str, int] = {}
+    for row in rows:
+        if row.get("status") != "COMMITTED":
+            continue
+        for _path, key_id in _envelope_key_ids(row["state"]):
+            predicted.setdefault(key_id, next_seq)
+        next_seq += 1
     for record in key_records:
         existing = existing_keys.get(record["key_id"])
-        if existing is not None and any(
+        if existing is None:
+            continue
+        remapped_seq = predicted.get(record["key_id"], record.get("seq"))
+        if any(
             existing[name] != record[name]
             for name in ("field", "wrapped_key", "key_fp", "created_at")
-        ):
+        ) or existing["seq"] != remapped_seq:
             raise ValueError(
                 f"field key {record['key_id']!r} already exists in this "
                 "world with different content; refusing to import"

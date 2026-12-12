@@ -233,7 +233,7 @@ def test_cli_import_malformed_later_row_imports_nothing(tmp_path, capsys):
     # update time today, after row 1 has already landed.
     bad = _export_line(seq=2, actor="\ud800", state={"n": 2})
     src.write_text(_export_line() + "\n" + bad + "\n")
-    rc = cli_main(["--dir", str(tmp_path), "import", "w", str(src)])
+    rc = cli_main(["--dir", str(tmp_path), "import", "w", "--file", str(src)])
     assert rc != 0
     assert _world(tmp_path).history() == []
 
@@ -246,7 +246,7 @@ def test_cli_import_nan_state_imports_nothing(tmp_path):
         + '{"seq": 2, "actor": "a", "note": "", "state": {"n": NaN},'
         + ' "status": "COMMITTED"}\n'
     )
-    rc = cli_main(["--dir", str(tmp_path), "import", "w", str(src)])
+    rc = cli_main(["--dir", str(tmp_path), "import", "w", "--file", str(src)])
     assert rc != 0
     assert _world(tmp_path).history() == []
 
@@ -256,7 +256,7 @@ def test_cli_export_refuses_uppercase_db_in_storage(tmp_path):
     w.update({"n": 1})
     target = tmp_path / "other.DB"
     target.write_bytes(b"precious")
-    rc = cli_main(["--dir", str(tmp_path), "export", "w", str(target)])
+    rc = cli_main(["--dir", str(tmp_path), "export", "w", "--file", str(target)])
     assert rc != 0
     assert target.read_bytes() == b"precious"
 
@@ -271,7 +271,7 @@ def test_cli_export_refuses_hardlink_to_foreign_world_db(tmp_path):
     link = tmp_path / "innocent.json"
     os.link(foreign.path, link)
     before = foreign.path.read_bytes()
-    rc = cli_main(["--dir", str(tmp_path), "export", "w", str(link)])
+    rc = cli_main(["--dir", str(tmp_path), "export", "w", "--file", str(link)])
     assert rc != 0
     assert foreign.path.read_bytes() == before
 
@@ -284,7 +284,7 @@ def test_cli_export_refuses_world_db_under_innocent_name(tmp_path):
     foreign = World("foreign", dir=str(foreign_dir))
     foreign.update({"secret": True})
     rc = cli_main(
-        ["--dir", str(tmp_path), "export", "w", str(foreign.path)]
+        ["--dir", str(tmp_path), "export", "w", "--file", str(foreign.path)]
     )
     assert rc != 0
     assert foreign.state() == {"secret": True}
@@ -364,7 +364,7 @@ def test_server_duplicate_json_keys_rejected(tmp_path):
 def test_cli_duplicate_json_keys_rejected(tmp_path):
     src = tmp_path / "state.json"
     src.write_text('{"n": 1, "n": 2}')
-    rc = cli_main(["--dir", str(tmp_path), "update", "w", str(src)])
+    rc = cli_main(["--dir", str(tmp_path), "update", "w", "--file", str(src)])
     assert rc != 0
     assert _world(tmp_path).history() == []
 
