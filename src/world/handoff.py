@@ -1889,11 +1889,23 @@ def packet_from_state(
         next_action: str | None = recorded[0]
     else:
         done_ids = {t.id for t in state.tasks if t.status == "done" and t.id}
+        by_task_id = {t.id: t for t in state.tasks if t.id}
+
+        def parent_settled(task: Task) -> bool:
+            # A subtask listed before its parent must not jump the
+            # queue: the parent container is unfinished work, and a
+            # missing parent is an unknown dependency, not a free pass.
+            if task.parent_id is None:
+                return True
+            parent = by_task_id.get(task.parent_id)
+            return parent is not None and parent.status in ("done", "dropped")
+
         actionable = [
             t
             for t in state.tasks
             if t.status in ("proposed", "in_progress")
             and all(dep in done_ids for dep in t.depends_on)
+            and parent_settled(t)
         ]
         next_action = actionable[0].title if actionable else None
     packet: dict[str, Any] = {
