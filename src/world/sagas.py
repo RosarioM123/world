@@ -27,6 +27,7 @@ under a new saga_id after aborting the orphaned steps.
 
 from __future__ import annotations
 
+import math
 import time
 import uuid
 from typing import Any
@@ -237,8 +238,7 @@ def _validate_saga_record(record: Any, saga_id: str) -> dict[str, Any]:
     if created is not None and (
         isinstance(created, bool)
         or not isinstance(created, (int, float))
-        or created != created
-        or created in (float("inf"), float("-inf"))
+        or not math.isfinite(created)
     ):
         problems.append("created_at must be a finite number")
     steps = record.get("steps")
@@ -250,9 +250,7 @@ def _validate_saga_record(record: Any, saga_id: str) -> dict[str, Any]:
         except (TypeError, ValueError) as exc:
             problems.append(f"steps are malformed: {exc}")
     if problems:
-        raise SagaError(
-            f"saga {saga_id!r} record is malformed: " + "; ".join(problems)
-        )
+        raise SagaError(f"saga {saga_id!r} record is malformed: " + "; ".join(problems))
     return record
 
 
@@ -268,9 +266,7 @@ def get_saga(world: World | str, saga_id: str) -> dict[str, Any]:
     return _deepcopy_state(_validate_saga_record(record, saga_id))
 
 
-def _step_records(
-    world: World, saga: dict[str, Any]
-) -> dict[str, dict[str, Any]]:
+def _step_records(world: World, saga: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Live step transaction records by tx_id; missing is SagaError."""
     records: dict[str, dict[str, Any]] = {}
     for step in saga["steps"]:
@@ -341,8 +337,10 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
         # compensating forever. Re-verifying the compensation or
         # resolving the step is the human path out.
         overall = "compensation_blocked"
-    elif failed and needs_undo and (
-        saga.get("compensating") or inflight or committed_comp
+    elif (
+        failed
+        and needs_undo
+        and (saga.get("compensating") or inflight or committed_comp)
     ):
         overall = "compensating"
     elif failed and needs_undo:
@@ -558,9 +556,7 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
     w = world if isinstance(world, World) else World(world)
     saga = get_saga(w, saga_id)
     records = _step_records(w, saga)
-    failed = any(
-        record.get("status") in _FAILED for record in records.values()
-    )
+    failed = any(record.get("status") in _FAILED for record in records.values())
     under_way = bool(saga.get("compensating")) or any(
         _compensation_records(w, saga_id, step) for step in saga["steps"]
     )

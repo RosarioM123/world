@@ -360,9 +360,7 @@ class SignedEvent:
         if isinstance(signature, str) and (
             any(char.isspace() for char in signature) or signature != signature.lower()
         ):
-            raise ValueError(
-                "signed event signature_hex is not in canonical form"
-            )
+            raise ValueError("signed event signature_hex is not in canonical form")
         event = cls(
             actor_id=data["actor_id"],
             event_type=data["event_type"],

@@ -395,8 +395,12 @@ def _registry_with(world, actor_id="alice", seed=b"\x01" * 32):
 def test_append_event_refuses_signature_invalid_existing_log(world):
     secret, _public = _registry_with(world)
     se.append_event(
-        world, actor_id="alice", secret_key=secret, event_type="e",
-        payload={}, timestamp="t1",
+        world,
+        actor_id="alice",
+        secret_key=secret,
+        event_type="e",
+        payload={},
+        timestamp="t1",
     )
     doc, version = world.read()
     events = [dict(e) for e in doc["signed_events"]]
@@ -407,8 +411,12 @@ def test_append_event_refuses_signature_invalid_existing_log(world):
     world.update(doc, actor="tamper", expected_version=version)
     with pytest.raises(ValueError, match="corrupt|signature"):
         se.append_event(
-            world, actor_id="alice", secret_key=secret, event_type="e",
-            payload={}, timestamp="t2",
+            world,
+            actor_id="alice",
+            secret_key=secret,
+            event_type="e",
+            payload={},
+            timestamp="t2",
         )
     assert len(se.load_events(world)) == 1
 
@@ -416,8 +424,12 @@ def test_append_event_refuses_signature_invalid_existing_log(world):
 def test_append_event_refuses_malformed_signature_without_registry(world):
     secret, _public = ed25519.create_keypair(b"\x02" * 32)
     se.append_event(
-        world, actor_id="alice", secret_key=secret, event_type="e",
-        payload={}, timestamp="t1",
+        world,
+        actor_id="alice",
+        secret_key=secret,
+        event_type="e",
+        payload={},
+        timestamp="t1",
     )
     doc, version = world.read()
     events = [dict(e) for e in doc["signed_events"]]
@@ -426,8 +438,12 @@ def test_append_event_refuses_malformed_signature_without_registry(world):
     world.update(doc, actor="tamper", expected_version=version)
     with pytest.raises(ValueError, match="corrupt|signature"):
         se.append_event(
-            world, actor_id="alice", secret_key=secret, event_type="e",
-            payload={}, timestamp="t2",
+            world,
+            actor_id="alice",
+            secret_key=secret,
+            event_type="e",
+            payload={},
+            timestamp="t2",
         )
 
 
@@ -592,9 +608,7 @@ def test_malformed_saga_record_raises_saga_error(world, record):
 def test_saga_with_missing_step_transaction_raises_saga_error(world):
     _saga(world)
     doc, version = world.read()
-    doc["transactions"] = {
-        k: v for k, v in doc["transactions"].items() if k != "step0"
-    }
+    doc["transactions"] = {k: v for k, v in doc["transactions"].items() if k != "step0"}
     world.update(doc, actor="tamper", expected_version=version)
     with pytest.raises(sagas.SagaError, match="step0"):
         sagas.saga_status(world, "s1")
@@ -613,8 +627,12 @@ def test_actor_key_with_whitespace_rejected():
 def test_signed_event_unknown_field_rejected():
     secret, _public = ed25519.create_keypair(b"\x04" * 32)
     event = se.sign_event(
-        actor_id="alice", secret_key=secret, event_type="e", payload={},
-        prev_hash=se.GENESIS_PREV_HASH, timestamp="t1",
+        actor_id="alice",
+        secret_key=secret,
+        event_type="e",
+        payload={},
+        prev_hash=se.GENESIS_PREV_HASH,
+        timestamp="t1",
     )
     record = event.to_dict()
     record["smuggled"] = True
@@ -625,13 +643,21 @@ def test_signed_event_unknown_field_rejected():
 def test_signature_whitespace_never_verifies_and_never_loads():
     secret, public = ed25519.create_keypair(b"\x05" * 32)
     event = se.sign_event(
-        actor_id="alice", secret_key=secret, event_type="e", payload={},
-        prev_hash=se.GENESIS_PREV_HASH, timestamp="t1",
+        actor_id="alice",
+        secret_key=secret,
+        event_type="e",
+        payload={},
+        prev_hash=se.GENESIS_PREV_HASH,
+        timestamp="t1",
     )
     spaced = " ".join(event.signature_hex[i : i + 2] for i in range(0, 128, 2))
     forged = se.SignedEvent(
-        actor_id="alice", event_type="e", payload={},
-        prev_hash=se.GENESIS_PREV_HASH, timestamp="t1", signature_hex=spaced,
+        actor_id="alice",
+        event_type="e",
+        payload={},
+        prev_hash=se.GENESIS_PREV_HASH,
+        timestamp="t1",
+        signature_hex=spaced,
     )
     assert se.verify_event(forged, public) is False
     record = event.to_dict()
@@ -647,8 +673,10 @@ def test_rotation_certificate_whitespace_signature_rejected():
     old_secret, old_public = ed25519.create_keypair(b"\x06" * 32)
     _new_secret, new_public = ed25519.create_keypair(b"\x07" * 32)
     cert = se.make_rotation_certificate(
-        actor_id="alice", old_secret_key=old_secret,
-        new_public_key_hex=new_public.hex(), timestamp="t1",
+        actor_id="alice",
+        old_secret_key=old_secret,
+        new_public_key_hex=new_public.hex(),
+        timestamp="t1",
     )
     assert se.verify_rotation_certificate(cert, old_public.hex()) is True
     spaced = dict(cert)
@@ -686,8 +714,11 @@ def test_signed_payload_rejects_surrogate_and_huge_int(bad):
     secret, _public = ed25519.create_keypair(b"\x08" * 32)
     with pytest.raises(ValueError):
         se.sign_event(
-            actor_id="alice", secret_key=secret, event_type="e",
-            payload={"value": bad}, prev_hash=se.GENESIS_PREV_HASH,
+            actor_id="alice",
+            secret_key=secret,
+            event_type="e",
+            payload={"value": bad},
+            prev_hash=se.GENESIS_PREV_HASH,
             timestamp="t1",
         )
 

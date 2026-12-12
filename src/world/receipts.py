@@ -166,7 +166,7 @@ def _parse_receipt_json(raw: str) -> Any:
 
     def parse_scalar() -> Any:
         nonlocal index
-        if index >= length or raw[index] not in '\"-0123456789tfnNI':
+        if index >= length or raw[index] not in '"-0123456789tfnNI':
             raise ValueError(f"unexpected character at offset {index}")
         value, end = decoder.raw_decode(raw, index)
         index = end
@@ -432,9 +432,7 @@ class SqliteReceiptStore:
             ).fetchall():
                 # index_xinfo: seqno, cid, name, desc, coll, key.
                 if xinfo[5] and xinfo[4].upper() != "BINARY":
-                    problems.append(
-                        f"primary key collation is {xinfo[4]}, not BINARY"
-                    )
+                    problems.append(f"primary key collation is {xinfo[4]}, not BINARY")
         if problems:
             self._conn.close()
             self._closed = True
