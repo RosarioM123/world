@@ -703,6 +703,11 @@ def authorize(
             if approver == record["actor"]:
                 raise TransactionError("approver must differ from the proposing actor")
             record["approver"] = approver
+        else:
+            # Re-authorization without an approver must not keep
+            # a stale approver from an earlier authorization:
+            # this field is the only approval evidence on record.
+            record.pop("approver", None)
         record = _move(record, AUTHORIZED)
         record.pop("review_reason", None)
         return record
