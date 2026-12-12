@@ -49,6 +49,12 @@ def _validate_receipt(receipt: Any) -> str:
         raise ValueError(
             "receipt idempotency_key must not be empty or padded with whitespace"
         )
+    if set(receipt) <= {"idempotency_key"}:
+        # An outcome-less receipt recorded first poisons the key:
+        # the real receipt later conflicts with the empty one and
+        # can never be stored. Transactions already refuse these;
+        # the store must too, since it is also written directly.
+        raise ValueError("receipt carries no outcome beyond its idempotency key")
     _require_strict_json(receipt)
     return key
 
@@ -75,11 +81,19 @@ def _require_strict_json(receipt: dict[str, Any]) -> None:
                     raise TypeError(
                         f"receipt keys must be strings, got {type(key).__name__}"
                     )
+                if any(0xD800 <= ord(char) <= 0xDFFF for char in key):
+                    raise ValueError("receipt key must not contain lone surrogates")
                 stack.append(value)
         elif isinstance(node, list):
             stack.extend(node)
-        elif isinstance(node, (bool, int, str)) or node is None:
+        elif isinstance(node, bool) or node is None:
             pass
+        elif isinstance(node, int):
+            if node.bit_length() > 4096:
+                raise ValueError("receipt integer is too large to represent")
+        elif isinstance(node, str):
+            if any(0xD800 <= ord(char) <= 0xDFFF for char in node):
+                raise ValueError("receipt string must not contain lone surrogates")
         elif isinstance(node, float):
             if not math.isfinite(node):
                 raise ValueError("receipt numbers must be finite")
@@ -142,6 +156,8 @@ def _validate_lookup_key(idempotency_key: Any) -> str:
         raise TypeError("idempotency_key must be a string")
     if not idempotency_key.strip() or idempotency_key != idempotency_key.strip():
         raise ValueError("idempotency_key must not be empty or padded with whitespace")
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in idempotency_key):
+        raise ValueError("idempotency_key must not contain lone surrogates")
     return idempotency_key
 
 
