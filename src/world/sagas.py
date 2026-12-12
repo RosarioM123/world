@@ -328,6 +328,11 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
             overall = "needs_compensation"
         else:
             overall = "completed"
+    elif failed and needs_undo and done and pending:
+        # Every executed step is undone, but a step is still
+        # live: it may yet execute and need undoing itself, so
+        # compensated would be a claim the saga cannot make yet.
+        overall = "compensating"
     elif failed and needs_undo and done:
         # Derive from the compensation transactions themselves: a
         # correct compensation committed manually (flag never set,
@@ -625,6 +630,30 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
     )
     if not failed and not under_way:
         return {"plan": [], "uncompensatable": [], "blocked": []}
+    executing = [
+        step["tx_id"]
+        for step in saga["steps"]
+        if records[step["tx_id"]].get("status") == tx.EXECUTING
+    ]
+    if executing:
+        # An executing step's outcome is unknown and it sits
+        # later in reverse order than the steps before it:
+        # compensating now could undo in the wrong order and
+        # miss the executing step entirely if it lands. Wait
+        # for reconciliation; name the blocker.
+        return {
+            "plan": [],
+            "uncompensatable": [
+                step["tx_id"]
+                for step in saga["steps"]
+                if _executed(records[step["tx_id"]])
+                and step.get("compensation") is None
+                and not _recovered_after_compensation(
+                    w, saga, step, records[step["tx_id"]]
+                )
+            ],
+            "blocked": executing,
+        }
     plan: list[dict[str, Any]] = []
     uncompensatable: list[str] = []
     blocked: list[str] = []
