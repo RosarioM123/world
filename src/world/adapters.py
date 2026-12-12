@@ -92,6 +92,33 @@ def _require_id(value: Any, label: str) -> str:
         raise TypeError(f"{label} must be a string")
     if not value:
         raise ValueError(f"{label} must be nonempty")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        # A surrogate id cannot be stored; it used to surface as a
+        # misleading "note must not contain lone surrogates" from
+        # the ledger write, naming the wrong field.
+        raise ValueError(f"{label} must not contain lone surrogates") from None
+    if "\x00" in value:
+        raise ValueError(f"{label} must not contain NUL")
+    return value
+
+
+def _require_actor(value: Any) -> str:
+    """Adapter actor label: validated once, at construction.
+
+    An int or empty actor used to pass construction and either
+    fail at the first real write or, on a no-op delete, never
+    fail at all, so the misconfiguration stayed invisible.
+    """
+    if not isinstance(value, str):
+        raise TypeError(f"actor must be a string, got {type(value).__name__}")
+    if not value:
+        raise ValueError("actor must be nonempty")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("actor must not contain lone surrogates") from None
     return value
 
 
@@ -152,7 +179,7 @@ def _thread_id(config: dict[str, Any]) -> str:
     thread_id = _configurable(config).get("thread_id")
     if not isinstance(thread_id, str) or not thread_id:
         raise ValueError("config must carry configurable.thread_id")
-    return thread_id
+    return _require_id(thread_id, "thread_id")
 
 
 def _validate_records(records: Any, thread_id: str) -> list[dict[str, Any]]:
@@ -171,7 +198,7 @@ class LangGraphCheckpointer:
 
     def __init__(self, world: World | str, *, actor: str = "langgraph-adapter"):
         self._world = _coerce_world(world)
-        self._actor = actor
+        self._actor = _require_actor(actor)
 
     def put(
         self,
@@ -198,8 +225,8 @@ class LangGraphCheckpointer:
             _require_id(config_parent, "config checkpoint_id")
         stored = _strict_json_copy(checkpoint, "checkpoint")
         raw_id = stored.get("id")
-        if raw_id is not None and (not isinstance(raw_id, str) or not raw_id):
-            raise TypeError("checkpoint id must be a nonempty string")
+        if raw_id is not None:
+            _require_id(raw_id, "checkpoint id")
         checkpoint_id = raw_id or uuid.uuid4().hex
         if config_parent is not None and config_parent == checkpoint_id:
             raise ValueError("checkpoint cannot be its own parent")
@@ -386,7 +413,7 @@ class LettaMemoryAdapter:
 
     def __init__(self, world: World | str, *, actor: str = "letta-adapter"):
         self._world = _coerce_world(world)
-        self._actor = actor
+        self._actor = _require_actor(actor)
 
     @staticmethod
     def _validate_block(label: Any, value: Any, limit: Any) -> dict[str, Any]:
@@ -396,6 +423,13 @@ class LettaMemoryAdapter:
             raise ValueError("block label must be nonempty")
         if not isinstance(value, str):
             raise TypeError("block value must be a string")
+        for text, label_name in ((label, "block label"), (value, "block value")):
+            try:
+                text.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError(
+                    f"{label_name} must not contain lone surrogates"
+                ) from None
         if limit is not None:
             if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
                 raise TypeError("block limit must be a nonnegative int or None")
@@ -432,6 +466,12 @@ class LettaMemoryAdapter:
         return section
 
     def get_block(self, label: str) -> dict[str, Any] | None:
+        if not isinstance(label, str):
+            # An unhashable label crashed with a raw TypeError from
+            # dict.get, and an int label silently read as absent.
+            raise TypeError(
+                f"block label must be a string, got {type(label).__name__}"
+            )
         block = self._section().get(label)
         return dict(block) if block is not None else None
 
@@ -462,7 +502,10 @@ class LettaMemoryAdapter:
         for block in blocks:
             unknown = set(block) - {"label", "value", "limit"}
             if unknown:
-                raise ValueError(f"block record has unknown keys {sorted(unknown)}")
+                # sorted() on mixed-type keys crashed with a raw
+                # TypeError instead of naming the unknown keys.
+                names = sorted(str(key) for key in unknown)
+                raise ValueError(f"block record has unknown keys {names}")
         # A missing limit preserves the existing block's limit
         # instead of overwriting it with None; an explicit limit
         # (including None) replaces it.
