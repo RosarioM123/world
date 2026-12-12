@@ -414,6 +414,34 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
                             f"of revoked actor {existing_id!r}; "
                             "revocation is terminal"
                         )
+            # Actors named in the signed-event log: dropping one
+            # or rebinding its keys makes its historical events
+            # unverifiable and freezes append_event for everyone,
+            # because the log no longer verifies. Rotation is
+            # fine (old keys stay in previous_public_key_hexes);
+            # erasure is not. The events key is read by name to
+            # avoid a circular import with signed_events.
+            raw_events = doc.get("signed_events")
+            if isinstance(raw_events, list):
+                signed_actor_ids = {
+                    entry["actor_id"]
+                    for entry in raw_events
+                    if isinstance(entry, dict)
+                    and isinstance(entry.get("actor_id"), str)
+                }
+                for signed_id in signed_actor_ids:
+                    existing_actor = existing.get(signed_id)
+                    if existing_actor is None:
+                        continue
+                    replacement = registry.get(signed_id)
+                    if replacement is None or not set(
+                        existing_actor.all_public_key_hexes
+                    ) <= set(replacement.all_public_key_hexes):
+                        raise PermissionDenied(
+                            f"replacement registry would erase signed "
+                            f"event attribution for actor {signed_id!r}; "
+                            "its keys must stay on record"
+                        )
     new_doc = dict(doc)
     new_doc[REGISTRY_KEY] = registry.to_dict()
     return world.update(
