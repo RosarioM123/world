@@ -149,3 +149,50 @@ def test_whitespace_padded_ids_are_flagged():
     padded = replace(tasks[0], ground_truth={"decisions": ["d-1", " d-1"]})
     problems = validate_dataset([padded, *tasks[1:]])
     assert any("whitespace" in p for p in problems)
+
+
+def test_validate_dataset_flags_relabeled_duplicate_recovery_task():
+    from dataclasses import replace
+
+    from world.benchmarks import Bench
+
+    tasks = seed_tasks()
+    recovery = next(t for t in tasks if t.bench is Bench.RECOVERY)
+    clone = replace(recovery, task_id="recovery-clone-1", domain="other")
+    problems = validate_dataset([*tasks, clone])
+    assert any("duplicate scenario" in p and "recovery-clone-1" in p for p in problems)
+    with pytest.raises(ValueError, match="duplicate scenario"):
+        run_simulated([*tasks, clone], arms=("world",))
+
+
+def test_validate_dataset_flags_duplicate_truth_set_under_new_prompt():
+    from dataclasses import replace
+
+    from world.benchmarks import Bench
+
+    tasks = seed_tasks()
+    recovery = next(t for t in tasks if t.bench is Bench.RECOVERY)
+    clone = replace(
+        recovery,
+        task_id="recovery-clone-2",
+        prompt="A differently worded recovery prompt.",
+        stages=("start", "crash", "finish"),
+        failure_injection="a different failure story",
+    )
+    problems = validate_dataset([*tasks, clone])
+    assert any(
+        "duplicate ground-truth set" in p and "recovery-clone-2" in p for p in problems
+    )
+
+
+def test_same_prompt_distinct_truth_is_not_a_duplicate():
+    from world.benchmarks import Bench, BenchTask
+
+    first = BenchTask(
+        "h-1", Bench.HANDOFF, "research", "Continue.", ("a",), {"decisions": ["d1"]}
+    )
+    second = BenchTask(
+        "h-2", Bench.HANDOFF, "research", "Continue.", ("a",), {"decisions": ["d2"]}
+    )
+    problems = validate_dataset([first, second])
+    assert not any("duplicate" in p for p in problems)

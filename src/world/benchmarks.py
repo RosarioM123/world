@@ -161,12 +161,18 @@ def validate_dataset(tasks: list[BenchTask]) -> list[str]:
     Non-BenchTask entries and duplicate ground-truth ids are
     reported as problems: duplicate truth ids used to inflate
     simulated scores, and a dict entry used to raise
-    AttributeError instead of naming the problem.
+    AttributeError instead of naming the problem. Duplicate
+    representation is also a problem: the same scenario relabeled
+    with a new task_id or domain, or the same ground-truth set
+    under a reworded prompt, double-weights one scenario in every
+    mean and interval while reading as a larger dataset.
     """
     if not isinstance(tasks, (list, tuple)):
         raise TypeError("tasks must be a list of BenchTask")
     problems: list[str] = []
     seen: set[str] = set()
+    seen_scenarios: dict[tuple[Any, ...], str] = {}
+    seen_truth_sets: dict[tuple[Any, ...], str] = {}
     for index, task in enumerate(tasks):
         if not isinstance(task, BenchTask):
             problems.append(f"entry {index} is not a BenchTask: {type(task).__name__}")
@@ -174,6 +180,40 @@ def validate_dataset(tasks: list[BenchTask]) -> list[str]:
         if task.task_id in seen:
             problems.append(f"duplicate task_id {task.task_id!r}")
         seen.add(task.task_id)
+        # Scenario identity ignores task_id and domain: relabeling
+        # either one does not make a second task.
+        scenario = (
+            task.bench,
+            " ".join(task.prompt.lower().split()),
+            task.stages,
+            tuple(
+                sorted(
+                    (key, tuple(sorted(ids))) for key, ids in task.ground_truth.items()
+                )
+            ),
+            task.failure_injection,
+        )
+        duplicate_scenario = scenario in seen_scenarios
+        if duplicate_scenario:
+            problems.append(
+                f"{task.task_id}: duplicate scenario of "
+                f"{seen_scenarios[scenario]!r}: same bench, prompt, stages, "
+                "ground truth, and failure injection under a new label"
+            )
+        else:
+            seen_scenarios[scenario] = task.task_id
+        truth_key = _TRUTH_KEYS[task.bench]
+        truth_ids = task.ground_truth.get(truth_key)
+        if truth_ids:
+            truth_set = (task.bench, truth_key, frozenset(truth_ids))
+            if truth_set in seen_truth_sets and not duplicate_scenario:
+                problems.append(
+                    f"{task.task_id}: duplicate ground-truth set of "
+                    f"{seen_truth_sets[truth_set]!r} for bench "
+                    f"{task.bench.value!r}: the same scored ids under a "
+                    "reworded prompt double-weight one scenario"
+                )
+            seen_truth_sets.setdefault(truth_set, task.task_id)
         if not task.stages:
             problems.append(f"{task.task_id}: stages must not be empty")
         if not task.prompt.strip():
