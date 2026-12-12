@@ -22,7 +22,9 @@ support. Decisions trigger on their combined support (direct
 citations plus live claim citations), so fresh claim-mediated
 support covers a stale direct citation, and a decision resting
 only on a dead claim (retracted, superseded, or refuted) triggers
-instead of reading as covered by history. Assumptions validated
+instead of reading as covered by history. Challenged supporting
+evidence triggers claims and decisions too, however fresh it is:
+freshness never made a contradiction settle. Assumptions validated
 by stale or challenged evidence trigger too. Retracted, superseded,
 and refuted claims are history and do not trigger on their own. The trigger names the decisions resting on the claim, so
 the blast radius is visible before anyone acts on the stale basis.
@@ -125,6 +127,9 @@ def reverification_triggers(
         for r in evidence_freshness(state, now=now, max_age_seconds=max_age_seconds)
     }
     stance = {e.id: e.stance for e in state.evidence if e.id}
+    from .provenance import _challenged_evidence
+
+    challenged_map = _challenged_evidence(state)
     triggers: list[dict[str, Any]] = []
 
     def assess(cited: list[str]) -> tuple[str, list[str], list[str]] | None:
@@ -144,6 +149,9 @@ def reverification_triggers(
             return "supporting evidence missing", supporting, missing
         if not supporting:
             return "no supporting evidence", supporting, missing
+        if any(eid in challenged_map for eid in supporting):
+            # Fresh but contradicted support is not settled support.
+            return "supporting evidence challenged", supporting, missing
         statuses = {freshness[eid] for eid in supporting}
         if statuses == {"stale"}:
             return "all supporting evidence stale", supporting, missing
@@ -231,9 +239,6 @@ def reverification_triggers(
         if missing_claim_ids:
             trigger["missing_claim_ids"] = missing_claim_ids
         triggers.append(trigger)
-    from .provenance import _challenged_evidence
-
-    challenged_map = _challenged_evidence(state)
     for assumption in state.assumptions:
         if assumption.status == "stale":
             triggers.append(
