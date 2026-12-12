@@ -2734,3 +2734,17 @@ verification against the current tree; only verified findings
 were acted on, recorded in docs/SECURITY_FINDINGS.md. Suite
 1752 to 1788. Daily total so far: 126 + this session; shortfall
 against 200 reported, not padded.
+
+## Day 31 16:00 scheduled continuation - 2026-12-12
+
+The 16:00 session ran early; this scheduled run worked its
+verified remaining queue in three parallel worktrees. All eight
+claims reproduced and fixed test-first: reserved trust-root keys
+on plain update, cross-world signed-event replay (world id
+binding), planted SQLite triggers/views/indexes, saga
+malformed-record trust, redaction WAL residue, append_event
+quadratic re-verification (measured 20.5 s for 60 appends,
+1.15 s after the verified-prefix cache), benchmark duplicate
+representation, Prompt 4 scorer gameability (degenerate
+submissions 0.85 to 1.0 before, 0.0 to 0.25 after). T9 artifact:
+docs/GUARANTEES_AND_LIMITATIONS.md. Suite 1788 to 1847.

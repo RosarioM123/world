@@ -7,6 +7,37 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Day 31 16:00 scheduled continuation (2026-12-12, T7/T8/T9/T5,
+  suite 1788 to 1847): `docs/GUARANTEES_AND_LIMITATIONS.md`, every
+  guarantee naming its evidence; signed events bind to a persistent
+  world id (v2 signing domain, legacy events verify unpinned and
+  fail a world pin); `tools/bench_append_event.py` measurement and
+  a verified-prefix cache in `append_event` (60 appends 20.5 s to
+  1.15 s, flat per append; cache key binds exact records and
+  registry, so tampering forces full re-verification).
+
+### Fixed
+- Plain `update` could replace the actor registry or empty the
+  signed-event log, bypassing the gated APIs; reserved trust-root
+  keys now raise `ReservedKeyError` on the plain path.
+- Planted SQLite triggers, views, and indexes in a world DB are
+  rejected on connect instead of silently rewriting state.
+- Saga readers trusted malformed step and compensation records
+  (forged committed steps reported completed, malformed records
+  crashed readers); records are validated on read and fail closed.
+- Redaction left the wrapped key in WAL bytes; redaction now
+  checkpoints and truncates the WAL, reports
+  `"wal_checkpoint": "deferred"` when a reader pins it, and every
+  connection sets `secure_delete` explicitly.
+- Benchmark validation accepted a cloned task under a new id,
+  double-weighting one scenario; duplicate scenario and duplicate
+  ground-truth representation are rejected (dataset fingerprint
+  unchanged, seed data untouched).
+- Prompt 4 scorer gave degenerate submissions up to 1.0 (shotgun
+  hallucinations, keyword stuffing, empty entries); degenerate
+  submissions now score 0.0 to 0.25, scripted scores unchanged.
+
+### Added
 - Super hard mode kickoff (2026-12-12, T7/T8, suite 1752 to
   1788): benchmark seed tasks expanded 12 to 24 (six per bench,
   six domains); bootstrap percentile confidence intervals and
