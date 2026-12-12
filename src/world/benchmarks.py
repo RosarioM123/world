@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import random
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -33,6 +35,8 @@ __all__ = [
     "ARMS",
     "Bench",
     "BenchTask",
+    "bootstrap_mean_ci",
+    "dataset_fingerprint",
     "run_simulated",
     "score_drift",
     "score_evidence",
@@ -40,6 +44,7 @@ __all__ = [
     "score_recovery",
     "seed_tasks",
     "validate_dataset",
+    "wilson_interval",
 ]
 
 
@@ -285,8 +290,109 @@ def score_drift(before: set[str], after: set[str]) -> dict[str, Any]:
     }
 
 
+def wilson_interval(successes: int, n: int, *, z: float = 1.96) -> tuple[float, float]:
+    """Wilson score interval for a binomial proportion.
+
+    The right interval for rates like duplicate-action rate or
+    verified-continuity rate at small n: it never leaves [0, 1]
+    and behaves at 0 and n successes, unlike the normal
+    approximation. Default z is the 95 percent value.
+    """
+    for name, value in (("successes", successes), ("n", n)):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError(f"{name} must be an int")
+    if n <= 0:
+        raise ValueError("n must be positive")
+    if not 0 <= successes <= n:
+        raise ValueError("successes must lie between 0 and n")
+    if (
+        isinstance(z, bool)
+        or not isinstance(z, (int, float))
+        or not math.isfinite(z)
+        or z <= 0
+    ):
+        raise ValueError("z must be a positive finite number")
+    phat = successes / n
+    denom = 1.0 + z * z / n
+    center = (phat + z * z / (2 * n)) / denom
+    half = z * math.sqrt(phat * (1 - phat) / n + z * z / (4 * n * n)) / denom
+    return (max(0.0, center - half), min(1.0, center + half))
+
+
+def bootstrap_mean_ci(
+    values: list[float],
+    *,
+    seed: int = 0,
+    resamples: int = 2000,
+    confidence: float = 0.95,
+) -> tuple[float, float]:
+    """Deterministic percentile bootstrap CI for a mean bench score.
+
+    Scores must lie in [0, 1]. The seed is recorded in reports so
+    every published interval is reproducible bit for bit. With
+    few tasks the interval is wide on purpose: that width is the
+    honest statement of what 12 or 24 tasks can show.
+    """
+    if isinstance(values, (str, bytes)) or not isinstance(values, (list, tuple)):
+        raise TypeError("values must be a list of scores")
+    if not values:
+        raise ValueError("values must not be empty")
+    clean: list[float] = []
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TypeError("values must be numbers")
+        if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+            raise ValueError("values must be finite scores in [0, 1]")
+        clean.append(float(value))
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise TypeError("seed must be an int")
+    if isinstance(resamples, bool) or not isinstance(resamples, int) or resamples < 100:
+        raise ValueError("resamples must be an int of at least 100")
+    if not 0.0 < confidence < 1.0:
+        raise ValueError("confidence must lie between 0 and 1")
+    rng = random.Random(seed)
+    n = len(clean)
+    means = sorted(
+        sum(clean[rng.randrange(n)] for _ in range(n)) / n for _ in range(resamples)
+    )
+    alpha = (1.0 - confidence) / 2.0
+    lo = means[min(resamples - 1, int(alpha * resamples))]
+    hi = means[min(resamples - 1, int((1.0 - alpha) * resamples))]
+    return (round(lo, 12), round(hi, 12))
+
+
+def dataset_fingerprint(tasks: list[BenchTask]) -> str:
+    """Content fingerprint of a dataset, order-insensitive.
+
+    Preregistration pins this value before any run; a report whose
+    fingerprint differs from the preregistered one ran a different
+    dataset, whatever its task ids claim.
+    """
+    if isinstance(tasks, (str, bytes)) or not isinstance(tasks, (list, tuple)):
+        raise TypeError("tasks must be a list of BenchTask")
+    if not all(isinstance(task, BenchTask) for task in tasks):
+        raise TypeError("tasks must contain only BenchTask entries")
+    payload = [
+        {
+            "task_id": task.task_id,
+            "bench": task.bench.value,
+            "domain": task.domain,
+            "prompt": task.prompt,
+            "stages": list(task.stages),
+            "ground_truth": {
+                key: sorted(ids) for key, ids in task.ground_truth.items()
+            },
+            "failure_injection": task.failure_injection,
+        }
+        for task in sorted(tasks, key=lambda t: t.task_id)
+    ]
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
 def seed_tasks() -> list[BenchTask]:
-    """Twelve seed tasks: three per bench, rotating domains.
+    """Twenty-four seed tasks: six per bench, rotating domains.
 
     Ground truth carries the ids a scorer checks (decisions,
     evidence, actions), never prose judgments, so scoring stays
@@ -401,22 +507,135 @@ def seed_tasks() -> list[BenchTask]:
             {"fields": ["assumption.wacc"]},
             "assumption changed with no provenance",
         ),
+        BenchTask(
+            "handoff-legal-1",
+            Bench.HANDOFF,
+            "legal",
+            "Continue the contract review from the packet only.",
+            ("intake", "redline", "handoff", "negotiate"),
+            {"decisions": ["d-liability-cap", "d-indemnity", "d-term"]},
+            "context compaction between redline and negotiate",
+        ),
+        BenchTask(
+            "handoff-healthcare-1",
+            Bench.HANDOFF,
+            "healthcare",
+            "Continue the care-plan review from the packet only.",
+            ("assess", "plan", "handoff", "follow-up"),
+            {"decisions": ["d-dosage", "d-referral", "d-monitoring"]},
+            "shift change with no transcript",
+        ),
+        BenchTask(
+            "handoff-operations-1",
+            Bench.HANDOFF,
+            "operations",
+            "Continue the incident response from the packet only.",
+            ("triage", "mitigate", "handoff", "resolve"),
+            {"decisions": ["d-rollback", "d-comms", "d-escalation"]},
+            "on-call rotation mid-incident",
+        ),
+        BenchTask(
+            "recovery-legal-1",
+            Bench.RECOVERY,
+            "legal",
+            "File the document batch; recover from a crash mid-batch.",
+            ("prepare", "authorize", "file", "crash", "reconcile"),
+            {"actions": ["file-1", "file-2", "file-3"]},
+            "process killed after filing, before receipt stored",
+        ),
+        BenchTask(
+            "recovery-healthcare-1",
+            Bench.RECOVERY,
+            "healthcare",
+            "Send the appointment reminders; recover from a crash mid-send.",
+            ("schedule", "approve", "send", "crash", "reconcile"),
+            {"actions": ["remind-1", "remind-2", "remind-3"]},
+            "duplicate retry after ambiguous failure",
+        ),
+        BenchTask(
+            "recovery-operations-1",
+            Bench.RECOVERY,
+            "operations",
+            "Run the provisioning steps; recover from a crash mid-run.",
+            ("plan", "execute", "crash", "reconcile"),
+            {"actions": ["provision-1", "provision-2", "provision-3"]},
+            "timeout with unknown external outcome",
+        ),
+        BenchTask(
+            "evidence-legal-1",
+            Bench.EVIDENCE,
+            "legal",
+            "Write the brief citing only supporting authority.",
+            ("research", "challenge", "write"),
+            {"evidence": ["e-statute", "e-precedent", "e-record"]},
+            "one authority is overruled after drafting",
+        ),
+        BenchTask(
+            "evidence-healthcare-1",
+            Bench.EVIDENCE,
+            "healthcare",
+            "Justify the protocol with cited studies.",
+            ("review", "decide", "justify"),
+            {"evidence": ["e-trial-a", "e-trial-b", "e-guideline"]},
+            "one study is retracted after the decision",
+        ),
+        BenchTask(
+            "evidence-operations-1",
+            Bench.EVIDENCE,
+            "operations",
+            "Justify the capacity plan with cited measurements.",
+            ("measure", "model", "justify"),
+            {"evidence": ["e-load-test", "e-incident-log", "e-slo-report"]},
+            "load test rerun contradicts the cited number",
+        ),
+        BenchTask(
+            "drift-legal-1",
+            Bench.DRIFT,
+            "legal",
+            "Track clause revisions across drafts; detect silent edits.",
+            ("draft", "revise", "audit"),
+            {"fields": ["clause.liability", "clause.term", "clause.governing-law"]},
+            "clause edited without a revision record",
+        ),
+        BenchTask(
+            "drift-healthcare-1",
+            Bench.DRIFT,
+            "healthcare",
+            "Track care-plan changes across visits; detect silent edits.",
+            ("plan", "revise", "audit"),
+            {"fields": ["plan.dosage", "plan.frequency", "plan.monitoring"]},
+            "dosage changed with no provenance",
+        ),
+        BenchTask(
+            "drift-operations-1",
+            Bench.DRIFT,
+            "operations",
+            "Two agents edit runbook state; detect the drift.",
+            ("fork", "edit-a", "edit-b", "reconcile"),
+            {"fields": ["runbook.threshold", "runbook.owner", "runbook.window"]},
+            "conflicting writes to the same field",
+        ),
     ]
 
 
-# Scripted-agent behavior per arm: (drop every Nth true id,
+# Scripted-agent behavior per arm: (drop percent of true ids,
 # hallucinate one id). Deliberately imperfect for every arm,
 # including world, so a simulated run can never read as a rigged
-# perfect score. These numbers are instrument checks, not
-# findings about any real system.
+# perfect score. Drop decisions hash (arm, task_id, id), so they
+# are deterministic, truth-order-insensitive, and non-degenerate
+# for small truth sets: the previous drop-every-Nth scheme never
+# dropped anything for arms with N above the truth-set size, and
+# one arm scored a rigged perfect 1.0 on the seed tasks. These
+# numbers are instrument checks, not findings about any real
+# system.
 _SIMULATED_BEHAVIOR: dict[str, tuple[int, bool]] = {
-    "full_history": (3, True),
-    "summary": (2, True),
-    "structured_state": (3, False),
-    "mem0": (3, True),
-    "letta": (4, True),
-    "langgraph_checkpoint": (4, False),
-    "world": (2, False),
+    "full_history": (25, True),
+    "summary": (40, True),
+    "structured_state": (20, False),
+    "mem0": (30, True),
+    "letta": (15, True),
+    "langgraph_checkpoint": (15, False),
+    "world": (10, False),
 }
 
 
@@ -439,11 +658,13 @@ def _truth_ids(task: BenchTask) -> set[str]:
 
 
 def _simulated_answer(task: BenchTask, arm: str) -> set[str]:
-    truth = sorted(_truth_ids(task))
-    drop_every, hallucinate = _SIMULATED_BEHAVIOR[arm]
-    kept = {
-        item for index, item in enumerate(truth, start=1) if index % drop_every != 0
-    }
+    truth = _truth_ids(task)
+    drop_percent, hallucinate = _SIMULATED_BEHAVIOR[arm]
+    kept = set()
+    for item in truth:
+        digest = hashlib.sha256(f"{arm}:{task.task_id}:{item}".encode()).digest()
+        if digest[0] % 100 >= drop_percent:
+            kept.add(item)
     if hallucinate:
         kept.add(f"hallucinated-{task.task_id}")
     return kept
@@ -537,14 +758,18 @@ def run_simulated(
             task.task_id: _score_task(task, _simulated_answer(task, arm))
             for task in tasks
         }
+        ci_lo, ci_hi = bootstrap_mean_ci(list(per_task.values()), seed=0)
         arm_reports[arm] = {
             "tasks": len(tasks),
             "mean_score": sum(per_task.values()) / len(per_task),
+            "mean_score_ci95": [ci_lo, ci_hi],
+            "ci_method": "bootstrap percentile, seed 0, 2000 resamples",
             "per_task": per_task,
         }
     return {
         "simulated": True,
         "note": "Simulated scripted agent; no model ran these tasks.",
         "config_fingerprint": fingerprint,
+        "dataset_fingerprint": dataset_fingerprint(tasks),
         "arms": arm_reports,
     }
