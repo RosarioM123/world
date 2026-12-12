@@ -143,6 +143,126 @@ def _reject_json_constant(name: str) -> Any:
     raise ValueError(f"non-JSON constant {name} in stored receipt")
 
 
+def _parse_receipt_json(raw: str) -> Any:
+    """Parse stored receipt JSON iteratively, at any depth.
+
+    json.loads recurses in C: a receipt nested deeper than the
+    interpreter limit recorded fine (canonicalization here is
+    iterative) and then read back as corrupt, so the store held
+    evidence it could never return. Scalar tokens still go
+    through the standard decoder, so string escapes and number
+    grammar match json exactly; duplicate object keys, which
+    json.loads silently collapses last-wins, are rejected as
+    ambiguous evidence.
+    """
+    decoder = json.JSONDecoder(parse_constant=_reject_json_constant)
+    length = len(raw)
+    index = 0
+
+    def skip_ws() -> None:
+        nonlocal index
+        while index < length and raw[index] in " \t\n\r":
+            index += 1
+
+    def parse_scalar() -> Any:
+        nonlocal index
+        if index >= length or raw[index] not in '\"-0123456789tfnNI':
+            raise ValueError(f"unexpected character at offset {index}")
+        value, end = decoder.raw_decode(raw, index)
+        index = end
+        return value
+
+    # Frames: [container, stage, pending_key]. Stages: "key"
+    # (dict, key or closing brace when first), "value" (element or
+    # member value), "after" (comma or closing bracket).
+    stack: list[list[Any]] = []
+    root: Any = None
+    have_root = False
+
+    def attach(value: Any) -> None:
+        nonlocal root, have_root
+        if not stack:
+            root = value
+            have_root = True
+            return
+        frame = stack[-1]
+        if isinstance(frame[0], list):
+            frame[0].append(value)
+        else:
+            if frame[2] in frame[0]:
+                raise ValueError(f"duplicate key {frame[2]!r} in stored receipt")
+            frame[0][frame[2]] = value
+            frame[2] = None
+        frame[1] = "after"
+
+    def parse_value() -> None:
+        nonlocal index
+        skip_ws()
+        if index < length and raw[index] == "{":
+            index += 1
+            stack.append([{}, "key_first", None])
+        elif index < length and raw[index] == "[":
+            index += 1
+            stack.append([[], "value_first", None])
+        else:
+            attach(parse_scalar())
+
+    skip_ws()
+    if index >= length:
+        raise ValueError("empty stored receipt")
+    parse_value()
+    while stack:
+        frame = stack[-1]
+        container, stage = frame[0], frame[1]
+        skip_ws()
+        if index >= length:
+            raise ValueError("unterminated stored receipt")
+        char = raw[index]
+        if stage in ("key_first", "key"):
+            if char == "}" and stage == "key_first":
+                index += 1
+                attach(stack.pop()[0])
+                continue
+            if char != '"':
+                raise ValueError(f"expected object key at offset {index}")
+            key, end = decoder.raw_decode(raw, index)
+            index = end
+            skip_ws()
+            if index >= length or raw[index] != ":":
+                raise ValueError(f"expected colon at offset {index}")
+            index += 1
+            frame[2] = key
+            frame[1] = "value"
+            parse_value()
+        elif stage == "value_first":
+            if char == "]":
+                index += 1
+                attach(stack.pop()[0])
+                continue
+            frame[1] = "value"
+            parse_value()
+        elif stage == "value":
+            # Only list elements reach here unparsed; dict member
+            # values are parsed from the key stage above.
+            parse_value()
+        elif stage == "after":
+            closing = "}" if isinstance(container, dict) else "]"
+            if char == ",":
+                index += 1
+                frame[1] = "key" if isinstance(container, dict) else "value"
+            elif char == closing:
+                index += 1
+                attach(stack.pop()[0])
+            else:
+                raise ValueError(f"expected comma or {closing} at offset {index}")
+        else:  # pragma: no cover - internal stage invariant
+            raise ValueError(f"unknown parser stage {stage!r}")
+    skip_ws()
+    if not have_root or index != length:
+        raise ValueError("trailing data after stored receipt")
+    return root
+
+
 def _validate_prune_timestamp(timestamp: Any) -> float:
     if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
         raise TypeError("prune timestamp must be a number")
@@ -376,10 +496,7 @@ class SqliteReceiptStore:
                 f"corrupt receipt row for key {idempotency_key!r}: not text"
             )
         try:
-            parsed = json.loads(
-                raw,
-                parse_constant=_reject_json_constant,
-            )
+            parsed = _parse_receipt_json(raw)
         except (ValueError, RecursionError) as exc:
             raise ValueError(
                 f"corrupt receipt row for key {idempotency_key!r}: {exc}"
