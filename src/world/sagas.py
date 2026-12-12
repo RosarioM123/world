@@ -157,6 +157,23 @@ def _validate_steps(steps: Any, *, stored: bool = False) -> list[dict[str, Any]]
     return clean
 
 
+def _existing_tx_ids(world: World) -> set[str]:
+    """Record keys AND tx_id fields: either one collides.
+
+    A hand-edited record whose key differs from its tx_id field
+    squats both names. Checking only the field let create_saga
+    propose earlier steps and then fail on the squatted key,
+    orphaning them; checking only keys would miss the field.
+    """
+    raw = world.state().get(tx.TX_KEY, {})
+    ids = set(raw) if isinstance(raw, dict) else set()
+    ids |= {
+        r["tx_id"]
+        for r in tx.list_transactions(world)
+        if isinstance(r, dict) and isinstance(r.get("tx_id"), str)
+    }
+    return ids
+
 def create_saga(
     world: World | str,
     saga_id: str,
@@ -174,11 +191,7 @@ def create_saga(
     w = world if isinstance(world, World) else World(world)
     if saga_id in _records(w.state()):
         raise SagaError(f"saga {saga_id!r} already exists")
-    existing = {
-        r["tx_id"]
-        for r in tx.list_transactions(w)
-        if isinstance(r, dict) and isinstance(r.get("tx_id"), str)
-    }
+    existing = _existing_tx_ids(w)
     collisions = [s["tx_id"] for s in clean if s["tx_id"] in existing]
     if collisions:
         raise SagaError(f"step transactions already exist: {collisions}")
@@ -616,11 +629,7 @@ def _compensation_done(
 
 
 def _fresh_compensation_id(world: World, step_tx_id: str) -> str:
-    existing = {
-        r["tx_id"]
-        for r in tx.list_transactions(world)
-        if isinstance(r, dict) and isinstance(r.get("tx_id"), str)
-    }
+    existing = _existing_tx_ids(world)
     base = f"{step_tx_id}:compensate"
     if base not in existing:
         return base
