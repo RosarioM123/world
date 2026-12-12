@@ -2264,12 +2264,16 @@ def render_packet_text(packet: dict[str, Any]) -> str:
                 f"packet dependencies 'decisions' entry {did!r} "
                 "supersedes must be a string or None"
             )
-        dep_lines.append(f"  - decision {did} supersedes {link.get('supersedes')}")
+        # A None link is no link: rendering it fabricated a
+        # supersession of an entity literally named None.
+        if link.get("supersedes") is not None:
+            dep_lines.append(f"  - decision {did} supersedes {link['supersedes']}")
     for did, claim_ids in dep_map("decision_claims").items():
         for cid in dep_list("decision_claims", did, claim_ids):
             dep_lines.append(f"  - decision {did} rests on claim {cid}")
     for cid, predecessor in dep_map("claim_supersession").items():
-        dep_lines.append(f"  - claim {cid} supersedes {predecessor}")
+        if predecessor is not None:
+            dep_lines.append(f"  - claim {cid} supersedes {predecessor}")
     lines.append("Dependencies:")
     lines.extend(dep_lines or ["  (none)"])
     lines.append("Known errors:")
