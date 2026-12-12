@@ -76,7 +76,7 @@ def _merge_items(state: dict[str, Any], items: list[dict[str, Any]]) -> dict[str
             if not isinstance(entry.get("speaker"), str) or not isinstance(
                 entry.get("text"), str
             ):
-                raise ValueError(
+                raise TypeError(
                     f"existing transcript bucket entry {kind_key!r} items "
                     "must carry string speaker and text: refusing to "
                     "discard or duplicate them"
