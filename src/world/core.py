@@ -1294,6 +1294,14 @@ class World:
         )
         if isinstance(idempotency_keys, (str, bytes)):
             raise TypeError("idempotency_keys must not be a string or bytes")
+        if isinstance(states, (str, bytes, dict)):
+            # Iterating a dict yields its keys, so a single state
+            # passed by mistake failed as "state must be a dict,
+            # got str", naming the key type instead of the misuse.
+            raise TypeError(
+                "states must not be a string, bytes, or dict; "
+                "pass an iterable of state dicts"
+            )
         items = list(states)
         keys = (
             list(idempotency_keys)
@@ -1418,6 +1426,17 @@ class World:
                 (idempotency_key,),
             ).fetchone()
             if hit is not None:
+                if hit["state"] is None:
+                    # The key points at a version row that no
+                    # longer exists (deleted or never landed).
+                    # Reporting a payload conflict was false: the
+                    # payload may be identical, and retrying under
+                    # a fresh key is the only way forward.
+                    raise ConflictError(
+                        f"idempotency_key {idempotency_key!r} points at "
+                        f"missing seq {hit['seq']}; the recorded "
+                        "version row is gone"
+                    )
                 if hit["state"] != state_text:
                     raise IdempotencyConflictError(
                         f"idempotency_key {idempotency_key!r} was already "
@@ -2293,6 +2312,11 @@ class World:
         """
         if seq is not None:
             _require_int(seq, "seq")
+            if seq < 1 or seq > _SQLITE_INT_MAX:
+                # Range-check even for an empty batch: the record
+                # validator only ran per record, so an empty batch
+                # silently accepted seq 0 or 10**30.
+                raise ValueError(f"seq must be between 1 and {_SQLITE_INT_MAX}")
         if isinstance(key_records, (str, bytes, dict)):
             raise TypeError("key_records must be an iterable of records")
         rows: list[tuple[Any, ...]] = []
