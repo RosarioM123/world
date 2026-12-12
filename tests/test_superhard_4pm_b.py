@@ -329,3 +329,133 @@ def test_connections_enable_secure_delete(world):
     # the connection sets it explicitly.
     with world._connect() as cx:
         assert cx.execute("PRAGMA secure_delete").fetchone()[0] == 1
+
+
+# --- 3. append_event quadratic re-verification ----------------------
+
+from world import ed25519
+from world import signed_events as se
+from world.actors import Actor, ActorRegistry, Role
+
+
+def _signed_world(world, seed=b"\x01" * 32):
+    secret, public = ed25519.create_keypair(seed)
+    registry = ActorRegistry()
+    registry.register(
+        Actor("alice", frozenset({Role.ADMIN}), public_key_hex=public.hex())
+    )
+    doc, version = world.read()
+    doc[se.REGISTRY_KEY] = registry.to_dict()
+    world.update(doc, actor="setup", expected_version=version)
+    return secret, public, registry
+
+
+def _append(world, secret, i):
+    return se.append_event(
+        world,
+        actor_id="alice",
+        secret_key=secret,
+        event_type="e",
+        payload={"i": i},
+        timestamp=f"t{i}",
+    )
+
+
+def test_append_event_does_not_reverify_whole_log_each_time(world, monkeypatch):
+    secret, _public, registry = _signed_world(world)
+    calls = []
+    real_verify = se.verify_event
+
+    def counting(event, public_key):
+        calls.append(event.timestamp)
+        return real_verify(event, public_key)
+
+    monkeypatch.setattr(se, "verify_event", counting)
+    for i in range(6):
+        _append(world, secret, i)
+    # Full re-verification would check 0+1+2+3+4+5 = 15 historical
+    # signatures. A verified-prefix cache keeps this linear.
+    assert len(calls) <= 6
+    monkeypatch.setattr(se, "verify_event", real_verify)
+    report = se.verify_chain(se.load_events(world), registry)
+    assert report.ok and report.checked == 6
+
+
+def test_append_event_still_refuses_tampered_signature_after_cache_warm(world):
+    secret, _public, _registry = _signed_world(world)
+    for i in range(3):
+        _append(world, secret, i)
+    doc, version = world.read()
+    entry = dict(doc[se.EVENTS_KEY][1])
+    # Flip one signature hex char. The tip hash does not cover
+    # signatures, so a cache keyed only by tip hash and length
+    # would miss this; the cache key must bind the exact records.
+    first = "0" if entry["signature_hex"][0] != "0" else "1"
+    entry["signature_hex"] = first + entry["signature_hex"][1:]
+    doc[se.EVENTS_KEY] = [doc[se.EVENTS_KEY][0], entry, doc[se.EVENTS_KEY][2]]
+    world.update(doc, actor="tamper", expected_version=version)
+    with pytest.raises(ValueError, match="corrupt"):
+        _append(world, secret, 3)
+
+
+def test_append_event_still_refuses_tampered_payload_after_cache_warm(world):
+    secret, _public, _registry = _signed_world(world)
+    for i in range(3):
+        _append(world, secret, i)
+    doc, version = world.read()
+    entry = dict(doc[se.EVENTS_KEY][0])
+    entry["payload"] = {"i": 999}
+    doc[se.EVENTS_KEY] = [entry, *doc[se.EVENTS_KEY][1:]]
+    world.update(doc, actor="tamper", expected_version=version)
+    with pytest.raises(ValueError, match="corrupt"):
+        _append(world, secret, 3)
+
+
+def test_append_event_registry_change_invalidates_cache(world):
+    secret, _public, _registry = _signed_world(world)
+    for i in range(2):
+        _append(world, secret, i)
+    # Replace alice's key: historical events no longer verify
+    # under the registry, so appending must refuse even though
+    # the log bytes are unchanged since they last verified.
+    new_secret, new_public = ed25519.create_keypair(b"\x02" * 32)
+    registry = ActorRegistry()
+    registry.register(
+        Actor("alice", frozenset({Role.ADMIN}), public_key_hex=new_public.hex())
+    )
+    doc, version = world.read()
+    doc[se.REGISTRY_KEY] = registry.to_dict()
+    world.update(doc, actor="tamper", expected_version=version)
+    with pytest.raises(ValueError, match="corrupt"):
+        _append(world, new_secret, 2)
+
+
+def test_append_event_verifies_suffix_from_other_instance(world, tmp_path):
+    secret, _public, registry = _signed_world(world)
+    _append(world, secret, 0)
+    other = World(world.name, dir=tmp_path)
+    _append(other, secret, 1)
+    # First instance has a warm cache for a one-event prefix; the
+    # second event is new to it and must be verified, then the
+    # append proceeds and the full chain still verifies.
+    _append(world, secret, 2)
+    report = se.verify_chain(se.load_events(world), registry)
+    assert report.ok and report.checked == 3
+
+
+def test_append_event_refuses_forged_suffix_after_cache_warm(world):
+    secret, _public, _registry = _signed_world(world)
+    first = _append(world, secret, 0)
+    forged = se.sign_event(
+        actor_id="alice",
+        secret_key=b"\x09" * 32,
+        event_type="e",
+        payload={"i": 1},
+        prev_hash=first.event_hash,
+        timestamp="t1",
+    )
+    doc, version = world.read()
+    doc[se.EVENTS_KEY] = [*doc[se.EVENTS_KEY], forged.to_dict()]
+    world.update(doc, actor="tamper", expected_version=version)
+    with pytest.raises(ValueError, match="corrupt"):
+        _append(world, secret, 2)

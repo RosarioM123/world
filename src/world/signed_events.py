@@ -769,6 +769,58 @@ def load_events(world: Any) -> list[SignedEvent]:
     return [SignedEvent.from_dict(entry) for entry in raw]
 
 
+_VERIFIED_PREFIX_ATTR = "_signed_events_verified_prefix"
+
+
+def _prefix_fingerprint(raw_prefix: list[Any], raw_registry: Any) -> str | None:
+    """Hash binding the exact records and the exact registry.
+
+    The tip event hash alone cannot key a verification cache: it
+    does not cover signature fields, so a tampered historical
+    signature leaves tip and length unchanged. Hashing the exact
+    stored records plus the registry they were verified against
+    means any change to either invalidates the cache and forces
+    full re-verification. Returns None for records that cannot be
+    canonicalized, which also forces the full path (where the
+    malformed record raises its clean error).
+    """
+    try:
+        body = _json_bytes({"events": raw_prefix, "registry": raw_registry})
+    except (TypeError, ValueError):
+        return None
+    return hashlib.sha256(body).hexdigest()
+
+
+def _cached_prefix(world: Any) -> tuple[int, str, str] | None:
+    cached = getattr(world, _VERIFIED_PREFIX_ATTR, None)
+    if (
+        isinstance(cached, tuple)
+        and len(cached) == 3
+        and isinstance(cached[0], int)
+        and not isinstance(cached[0], bool)
+        and cached[0] >= 0
+        and isinstance(cached[1], str)
+        and isinstance(cached[2], str)
+    ):
+        return cached
+    return None
+
+
+def _store_cached_prefix(
+    world: Any, length: int, fingerprint: str | None, tip_hash: str
+) -> None:
+    try:
+        setattr(
+            world,
+            _VERIFIED_PREFIX_ATTR,
+            (length, fingerprint, tip_hash) if fingerprint is not None else None,
+        )
+    except (AttributeError, TypeError):
+        # A world-like object that refuses attributes simply
+        # re-verifies in full on every append, as before.
+        return
+
+
 def append_event(
     world: Any,
     *,
@@ -793,6 +845,18 @@ def append_event(
     behavior is kept (append unchecked) because existing callers
     persist events before any registry exists; such events verify
     only once a registry naming the actor is saved.
+
+    Existing-log validation uses a per-instance verified-prefix
+    cache: the first append through a World instance verifies
+    every existing signature, and later appends re-verify only
+    records past the cached prefix. The cache is keyed by a hash
+    of the exact stored records and registry, so tampering with
+    any historical record (including a signature, which the tip
+    hash does not cover) or changing the registry invalidates it
+    and forces full re-verification before anything is appended.
+    Hashing the prefix and rewriting the document snapshot stay
+    linear in log size per append; signature verification no
+    longer is. verify_chain always verifies in full.
     """
     from .core import ConflictError
 
@@ -848,7 +912,15 @@ def append_event(
         # re-litigated here; a revoked actor's historical events
         # with valid signatures do not freeze the log for others.
         prev_hash = GENESIS_PREV_HASH
-        for index, entry in enumerate(raw):
+        start_index = 0
+        cached = _cached_prefix(world)
+        if cached is not None and len(raw) >= cached[0]:
+            fingerprint = _prefix_fingerprint(raw[: cached[0]], raw_registry)
+            if fingerprint is not None and fingerprint == cached[1]:
+                start_index = cached[0]
+                prev_hash = cached[2]
+        for index in range(start_index, len(raw)):
+            entry = raw[index]
             try:
                 existing = SignedEvent.from_dict(entry)
             except (TypeError, ValueError) as exc:
@@ -913,5 +985,15 @@ def append_event(
         except ConflictError as exc:
             last_error = exc
             continue
+        # The full log just validated (cached prefix by exact
+        # fingerprint, suffix by direct verification) plus the
+        # new event, whose secret key was matched to the current
+        # registered key above when a registry exists.
+        _store_cached_prefix(
+            world,
+            len(raw) + 1,
+            _prefix_fingerprint(new_doc[EVENTS_KEY], raw_registry),
+            event.event_hash,
+        )
         return event
     raise ConflictError("signed event log stayed contended") from last_error
