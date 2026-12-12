@@ -281,6 +281,10 @@ def classify_evidence(evidence: Evidence) -> str:
     """
     if not isinstance(evidence, Evidence):
         raise TypeError(f"evidence must be an Evidence, got {type(evidence).__name__}")
+    if not isinstance(evidence.kind, str):
+        raise TypeError(
+            f"evidence kind must be a string, got {type(evidence.kind).__name__}"
+        )
     kind = evidence.kind.strip().lower().replace(" ", "_").replace("-", "_")
     if kind in SOURCE_FACT_KINDS:
         return "source_fact"
