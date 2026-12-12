@@ -56,7 +56,7 @@ def _validate_receipt(receipt: Any) -> str:
         # the store must too, since it is also written directly.
         raise ValueError("receipt carries no outcome beyond its idempotency key")
     _require_strict_json(receipt)
-    return key
+    return str(key)
 
 
 def _require_strict_json(receipt: dict[str, Any]) -> None:
@@ -323,7 +323,10 @@ class InMemoryReceiptStore:
                         "original preserved"
                     )
                 return _deepcopy_state(existing[0])
-            stored = _deepcopy_state(receipt)
+            # Normalize through canonical JSON so scalar
+            # subclasses come back as the plain scalars SQLite
+            # would return; both stores hand back identical types.
+            stored = _parse_receipt_json(_canonical(receipt))
             self._receipts[key] = (stored, time.time())
             return _deepcopy_state(stored)
 
@@ -484,7 +487,7 @@ class SqliteReceiptStore:
                         "original preserved"
                     ) from None
                 return existing
-            return _deepcopy_state(receipt)
+            return _parse_receipt_json(body)
 
     def get(self, idempotency_key: str) -> dict[str, Any] | None:
         _validate_lookup_key(idempotency_key)

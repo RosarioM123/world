@@ -144,13 +144,22 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
         if isinstance(node, (dict, list)):
             order.append(node)
             stack.extend(node.values() if isinstance(node, dict) else node)
+    def plain(item: Any) -> Any:
+        if isinstance(item, bool) or item is None:
+            return item
+        if isinstance(item, str):
+            return str(item)
+        if isinstance(item, int):
+            return int(item)
+        if isinstance(item, float):
+            return float(item)
+        return copies[id(item)]
+
     for node in reversed(order):
         if isinstance(node, dict):
-            copies[id(node)] = {
-                key: copies.get(id(value), value) for key, value in node.items()
-            }
+            copies[id(node)] = {str(key): plain(value) for key, value in node.items()}
         else:
-            copies[id(node)] = [copies.get(id(value), value) for value in node]
+            copies[id(node)] = [plain(value) for value in node]
     return copies[id(payload)]
 
 

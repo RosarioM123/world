@@ -203,13 +203,25 @@ def _strict_json_copy(value: Any, label: str = "payload") -> dict[str, Any]:
         if isinstance(node, (dict, list)):
             order.append(node)
             stack.extend(node.values() if isinstance(node, dict) else node)
+    def plain(item: Any) -> Any:
+        # Scalar subclasses (str/int/float) serialize as plain
+        # JSON scalars; keeping the subclass made the returned
+        # record differ in type from the stored one.
+        if isinstance(item, bool) or item is None:
+            return item
+        if isinstance(item, str):
+            return str(item)
+        if isinstance(item, int):
+            return int(item)
+        if isinstance(item, float):
+            return float(item)
+        return copies[id(item)]
+
     for node in reversed(order):
         if isinstance(node, dict):
-            copies[id(node)] = {
-                key: copies.get(id(item), item) for key, item in node.items()
-            }
+            copies[id(node)] = {str(key): plain(item) for key, item in node.items()}
         else:
-            copies[id(node)] = [copies.get(id(item), item) for item in node]
+            copies[id(node)] = [plain(item) for item in node]
     return copies[id(value)]
 
 
