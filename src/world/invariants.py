@@ -234,6 +234,14 @@ def _validate_paths(paths: tuple[Any, ...]) -> tuple[str, ...]:
             raise TypeError(f"path must be a string, got {type(path).__name__}")
         if not path:
             raise ValueError("path must not be empty")
+        try:
+            path.encode("utf-8")
+        except UnicodeEncodeError:
+            # A surrogate path can never name a stored key (the
+            # write gate rejects surrogate keys), and embedding it
+            # in a violation reason made the reason itself
+            # unencodable. Fail at construction, naming the cause.
+            raise ValueError("path must not contain lone surrogates") from None
     return paths
 
 
@@ -265,6 +273,10 @@ def monotonic(*paths: str, strict: bool = False) -> Invariant:
     numeric field and passes.
     """
     paths = _validate_paths(paths)
+    if not isinstance(strict, bool):
+        # strict="false" is truthy: it silently enabled strict
+        # mode, the opposite of what the caller spelled.
+        raise TypeError(f"strict must be a bool, got {type(strict).__name__}")
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for path, new_value in _targets(new, paths):
@@ -395,6 +407,10 @@ def respect_locks(lock_key: str = "_locks") -> Invariant:
         raise TypeError(f"lock_key must be a string, got {type(lock_key).__name__}")
     if not lock_key:
         raise ValueError("lock_key must not be empty")
+    try:
+        lock_key.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("lock_key must not contain lone surrogates") from None
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         if lock_key not in old:
