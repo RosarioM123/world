@@ -1435,6 +1435,22 @@ def project_state(state: AgentState) -> AgentState:
                 referenced.add(a.validated_by)
     for c in state.claims:
         referenced.update(c.evidence_ids)
+    # Challenge closure: a challenger of kept evidence is kept, and
+    # so is the target of a kept challenger, transitively. Without
+    # this a direct challenge cited by no claim was dropped and the
+    # contradicted support read as settled to the successor.
+    changed = True
+    while changed:
+        changed = False
+        for e in state.evidence:
+            if not e.id or e.challenges is None:
+                continue
+            if e.challenges in referenced and e.id not in referenced:
+                referenced.add(e.id)
+                changed = True
+            if e.id in referenced and e.challenges not in referenced:
+                referenced.add(e.challenges)
+                changed = True
     evidence = [deepcopy(e) for e in state.evidence if not e.id or e.id in referenced]
     kept_evidence_ids = {e.id for e in evidence if e.id}
     for item in evidence:
