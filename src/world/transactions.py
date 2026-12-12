@@ -359,6 +359,7 @@ def live_transactions(
         _deepcopy_state(records[k])
         for k in sorted(records)
         if isinstance(records[k], dict)
+        and isinstance(records[k].get("status"), str)
         and records[k].get("status") in NON_TERMINAL_STATUSES
     ]
 
@@ -379,7 +380,10 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
     problems: list[str] = []
     if record.get("tx_id") != tx_id:
         problems.append("tx_id does not match its record key")
-    if record.get("status") not in _TRANSITIONS:
+    if (
+        not isinstance(record.get("status"), str)
+        or record.get("status") not in _TRANSITIONS
+    ):
         problems.append(f"unknown status {record.get('status')!r}")
     for field_name in ("transitions", "attempts", "reconciliations"):
         value = record.get(field_name)
@@ -543,7 +547,10 @@ def _mutate(
 
 
 def _move(record: dict[str, Any], to_status: str) -> dict[str, Any]:
-    if record.get("status") not in _TRANSITIONS:
+    if (
+        not isinstance(record.get("status"), str)
+        or record.get("status") not in _TRANSITIONS
+    ):
         raise TransactionError(
             f"transaction record is malformed: unknown status {record.get('status')!r}"
         )

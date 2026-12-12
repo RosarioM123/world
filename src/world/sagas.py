@@ -282,6 +282,109 @@ def _validate_saga_record(record: Any, saga_id: str) -> dict[str, Any]:
     return record
 
 
+def _validate_tx_record(
+    record: Any, tx_id: str, saga_id: str, role: str
+) -> dict[str, Any]:
+    """Shape and consistency check for a step or compensation record.
+
+    Saga readers used to trust the stored transaction records raw:
+    a step hand-edited to status committed with no receipt read as
+    a completed saga, a minimal forged compensation read as
+    compensated, and an unhashable status crashed the reader with
+    a raw TypeError. The transaction layer already refuses to
+    verify or commit such records; saga reads now fail closed the
+    same way, with SagaError naming the saga and record.
+
+    Beyond the transaction shape check, the record must be
+    internally consistent: history is a legal transition chain
+    ending at the claimed status, the transition counter matches
+    it, and the receipt agrees with the status (observed, verified,
+    and committed records carry a receipt proven to belong to
+    this transaction; a receipt on a proposed, authorized,
+    executing, or aborted record means the external action
+    happened and the status is hiding it). A record forged with a
+    fully consistent shape, history, and receipt is
+    indistinguishable from a real one without signatures; that is
+    a documented limit, not a claim this check can make.
+    """
+    try:
+        tx._validate_record(record, tx_id)
+    except tx.TransactionError as exc:
+        raise SagaError(
+            f"saga {saga_id!r} {role} transaction {tx_id!r} record is malformed: {exc}"
+        ) from exc
+    problems: list[str] = []
+    try:
+        tx._validate_payload_semantics(record["payload"])
+    except (TypeError, ValueError) as exc:
+        problems.append(f"payload semantics are malformed: {exc}")
+    for field_name in ("created_at", "updated_at"):
+        value = record.get(field_name)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or (isinstance(value, float) and not math.isfinite(value))
+        ):
+            problems.append(f"{field_name} must be a finite number")
+    history = record["history"]
+    if not history:
+        problems.append("history must not be empty")
+    else:
+        previous_to: Any = None
+        for index, entry in enumerate(history):
+            from_status, to_status = entry.get("from"), entry.get("to")
+            at = entry.get("at")
+            if index == 0:
+                if from_status is not None or to_status != tx.PROPOSED:
+                    problems.append("history must start with the proposed transition")
+            elif from_status != previous_to:
+                problems.append(f"history entry {index} does not chain")
+            elif (
+                not isinstance(from_status, str)
+                or not isinstance(to_status, str)
+                or from_status not in tx._TRANSITIONS
+                or to_status not in tx._TRANSITIONS[from_status]
+            ):
+                problems.append(f"history entry {index} is not a legal transition")
+            if not isinstance(to_status, str) or to_status not in tx._TRANSITIONS:
+                problems.append(f"history entry {index} has an unknown status")
+            try:
+                _require_canonical(entry.get("actor"), "history actor")
+            except ValueError:
+                problems.append(f"history entry {index} actor is malformed")
+            if (
+                isinstance(at, bool)
+                or not isinstance(at, (int, float))
+                or (isinstance(at, float) and not math.isfinite(at))
+            ):
+                problems.append(f"history entry {index} at is malformed")
+            previous_to = to_status
+        if previous_to != record["status"]:
+            problems.append("history does not end at the claimed status")
+        if record["transitions"] != len(history) - 1:
+            problems.append("transitions does not match history length")
+    status = record["status"]
+    receipt = record.get("receipt")
+    if status in (tx.OBSERVED, tx.VERIFIED, tx.COMMITTED) or (
+        status == tx.NEEDS_REVIEW and receipt is not None
+    ):
+        try:
+            tx._validate_stored_receipt(record)
+        except tx.TransactionError as exc:
+            problems.append(str(exc))
+    elif receipt is not None:
+        problems.append(
+            f"status {status!r} carries a receipt; the external "
+            "action happened and the status hides it"
+        )
+    if problems:
+        raise SagaError(
+            f"saga {saga_id!r} {role} transaction {tx_id!r} "
+            "record is malformed: " + "; ".join(problems)
+        )
+    return record
+
+
 def get_saga(world: World | str, saga_id: str) -> dict[str, Any]:
     """Return a copy of one saga record. KeyError if unknown."""
     _require_canonical(saga_id, "saga_id")
@@ -295,16 +398,63 @@ def get_saga(world: World | str, saga_id: str) -> dict[str, Any]:
 
 
 def _step_records(world: World, saga: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Live step transaction records by tx_id; missing is SagaError."""
+    """Live step transaction records by tx_id; missing is SagaError.
+
+    Each record is validated and bound to its declared step: the
+    kind must match, the payload must carry this saga's markers
+    for this step index, and every declared payload field must
+    still hold its declared value. A committed record for a
+    different kind or amount is not this step completing. Extra
+    payload keys are tolerated for legacy records (a stored step
+    carrying a compensates marker still loads; it is excluded
+    from compensation matching by tx_id).
+    """
     records: dict[str, dict[str, Any]] = {}
-    for step in saga["steps"]:
+    for index, step in enumerate(saga["steps"]):
         try:
-            records[step["tx_id"]] = tx.get_transaction(world, step["tx_id"])
+            record = tx.get_transaction(world, step["tx_id"])
         except KeyError:
             raise SagaError(
                 f"saga {saga['saga_id']!r} step transaction "
                 f"{step['tx_id']!r} is missing"
             ) from None
+        _validate_tx_record(record, step["tx_id"], saga["saga_id"], "step")
+        problems: list[str] = []
+        if record["kind"] != step["kind"]:
+            problems.append(
+                f"kind {record['kind']!r} does not match declared "
+                f"step kind {step['kind']!r}"
+            )
+        payload = record["payload"]
+        if payload.get("saga_id") != saga["saga_id"]:
+            problems.append("payload saga_id does not match this saga")
+        step_index = payload.get("step_index")
+        if (
+            isinstance(step_index, bool)
+            or not isinstance(step_index, int)
+            or step_index != index
+        ):
+            problems.append("payload step_index does not match this step")
+        for key, declared in step["payload"].items():
+            if key not in payload:
+                problems.append(f"payload is missing declared field {key!r}")
+                continue
+            try:
+                matches = tx._canonical_json({key: payload[key]}) == tx._canonical_json(
+                    {key: declared}
+                )
+            except (TypeError, ValueError):
+                matches = False
+            if not matches:
+                problems.append(
+                    f"payload field {key!r} does not match its declared value"
+                )
+        if problems:
+            raise SagaError(
+                f"saga {saga['saga_id']!r} step transaction "
+                f"{step['tx_id']!r} record is malformed: " + "; ".join(problems)
+            )
+        records[step["tx_id"]] = record
     return records
 
 
@@ -423,7 +573,12 @@ def _compensation_records(
     A transaction that merely carries the saga markers with an
     unrelated kind is a squat, not a compensation; counting it
     blocked compensation forever. Squats are reported separately
-    by :func:`_squatted_compensations`.
+    by :func:`_squatted_compensations`. A record that matches the
+    declared kind and payload exactly is claiming to be the
+    compensation, so it is fully validated: a minimal forged
+    record claiming committed, or one whose tx_id field differs
+    from its record key, raises SagaError instead of reading as
+    compensated.
     """
     compensation = step.get("compensation")
     if compensation is None:
@@ -434,8 +589,8 @@ def _compensation_records(
         "compensates": step["tx_id"],
     }
     out = []
-    for record in _marker_records(world, saga_id, step["tx_id"]):
-        if record.get("tx_id") in exclude_tx_ids:
+    for key, record in _marker_records(world, saga_id, step["tx_id"]):
+        if key in exclude_tx_ids:
             # The saga's own step transaction is never its
             # compensation, however its payload is shaped.
             continue
@@ -456,15 +611,28 @@ def _compensation_records(
             # squat, not a crash for every saga read.
             matches = False
         if matches:
+            _validate_tx_record(record, key, saga_id, "compensation")
             out.append(record)
     return out
 
 
 def _marker_records(
     world: World, saga_id: str, step_tx_id: str
-) -> list[dict[str, Any]]:
+) -> list[tuple[str, dict[str, Any]]]:
+    """Marker-carrying transaction records with their record keys.
+
+    Keys are kept because identity is the key: a record whose
+    tx_id field is a list, or names a different transaction, must
+    neither crash the reader on an unhashable lookup nor count
+    as a compensation under a name it does not hold.
+    """
+    try:
+        records = tx._records(world.state())
+    except tx.TransactionError as exc:
+        raise SagaError(f"saga {saga_id!r} cannot read transactions: {exc}") from exc
     out = []
-    for record in tx.list_transactions(world):
+    for key in sorted(records):
+        record = records[key]
         if not isinstance(record, dict):
             continue
         payload = record.get("payload")
@@ -473,7 +641,7 @@ def _marker_records(
             and payload.get("saga_id") == saga_id
             and payload.get("compensates") == step_tx_id
         ):
-            out.append(record)
+            out.append((key, record))
     return out
 
 
@@ -486,15 +654,14 @@ def _squatted_compensations(
     compensation = step.get("compensation")
     if compensation is None:
         return []
-    valid_tx_ids = {
-        record.get("tx_id")
+    valid_keys = {
+        record["tx_id"]
         for record in _compensation_records(world, saga_id, step, exclude_tx_ids)
     }
     return [
         record
-        for record in _marker_records(world, saga_id, step["tx_id"])
-        if record.get("tx_id") not in valid_tx_ids
-        and record.get("tx_id") not in exclude_tx_ids
+        for key, record in _marker_records(world, saga_id, step["tx_id"])
+        if key not in valid_keys and key not in exclude_tx_ids
     ]
 
 
