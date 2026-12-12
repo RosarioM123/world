@@ -224,7 +224,11 @@ def test_decisions_for_evidence_and_source(tmp_path, monkeypatch):
     assert [d["id"] for d in by_e1] == ["D1", "D4"]
     by_e2 = decisions_for_evidence(w, "E2")
     assert [d["id"] for d in by_e2] == ["D3"]
-    assert decisions_for_evidence(w, "E9") == []
+    # Pin updated Day 31 10am: unknown evidence used to read as
+    # evidence nothing rests on; it now raises like the other
+    # provenance lookups.
+    with pytest.raises(KeyError):
+        decisions_for_evidence(w, "E9")
     by_source = decisions_for_source(w, "teardown.pdf")
     assert [d["id"] for d in by_source] == ["D1", "D4"]
     assert decisions_for_source(w, "no such source") == []

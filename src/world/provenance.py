@@ -639,12 +639,21 @@ def decisions_for_evidence(
     on it just as surely, and the direct-only index used to report
     that nothing did. A dead (retracted, superseded, or refuted)
     claim is history and carries no route.
-    Decisions are returned in listed order, each once.
+    Decisions are returned in listed order, each once. Raises
+    KeyError for an unknown or empty evidence id: reporting no
+    decisions for evidence that does not exist reads exactly like
+    evidence nothing rests on.
     """
     _require_str_arg(evidence_id, "evidence_id")
     _require_version_arg(version)
+    if not evidence_id:
+        raise KeyError("no decision rests on an empty evidence id")
     w = _coerce_world(world)
     state = load_state(w, version=version)
+    if not any(e.id == evidence_id for e in state.evidence):
+        raise KeyError(
+            f"no evidence with id {evidence_id!r} in world {w.name!r}"
+        )
     claim_ids = {
         c.id
         for c in state.claims
