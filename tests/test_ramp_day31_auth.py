@@ -48,7 +48,16 @@ def _seed(world, key, value):
     doc, version = world.read()
     new_doc = dict(doc)
     new_doc[key] = value
-    world.update(new_doc, actor="seed", note="seed", expected_version=version)
+    # Seeding simulates pre-existing (possibly corrupt) stored
+    # state, including reserved sections the plain path now
+    # refuses to change.
+    world.update(
+        new_doc,
+        actor="seed",
+        note="seed",
+        expected_version=version,
+        _allow_reserved={key} & {"actors", "signed_events"},
+    )
 
 
 # 1. Ed25519 small-order forgery (critical) -------------------------------

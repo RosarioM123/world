@@ -445,7 +445,11 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
     new_doc = dict(doc)
     new_doc[REGISTRY_KEY] = registry.to_dict()
     return world.update(
-        new_doc, actor=actor, note="save actor registry", expected_version=version
+        new_doc,
+        actor=actor,
+        note="save actor registry",
+        expected_version=version,
+        _allow_reserved={REGISTRY_KEY},
     )
 
 

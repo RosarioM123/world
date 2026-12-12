@@ -832,6 +832,7 @@ def append_event(
                 actor=actor_id,
                 note=f"signed event {event_type}",
                 expected_version=version,
+                _allow_reserved={EVENTS_KEY},
             )
         except ConflictError as exc:
             last_error = exc

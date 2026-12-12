@@ -45,11 +45,71 @@ class RedactedError(ValueError):
 
 
 __all__ = [
+    "RESERVED_TRUST_KEYS",
     "ConflictError",
     "Invariant",
     "InvariantViolation",
+    "ReservedKeyError",
     "World",
 ]
+
+#: Document keys that trust decisions rely on: the actor registry
+#: (roles, public keys, revocations) and the signed-event log.
+#: They may only change through their gated APIs
+#: (``world.actors.save_registry``, ``world.signed_events.append_event``,
+#: and the operator CLI import). The plain write path
+#: (:meth:`World.update`, :meth:`World.update_many`, and therefore
+#: the HTTP ``/v1/update`` endpoint and checkpoint resume) refuses
+#: any proposal that introduces, deletes, or changes them, while
+#: still allowing read-modify-write proposals that carry them
+#: through unchanged. This guards the plain/API path; it is not a
+#: boundary against local code or database-file access, which can
+#: always rewrite the file out of band (and is what ``verify``
+#: and the signed chain exist to detect).
+RESERVED_TRUST_KEYS = frozenset({"actors", "signed_events"})
+
+
+class ReservedKeyError(ValueError):
+    """A plain update tried to change a reserved trust-root key."""
+
+
+def _validate_allow_reserved(
+    allow_reserved: Iterable[str] | None,
+) -> frozenset[str]:
+    if allow_reserved is None:
+        return frozenset()
+    if isinstance(allow_reserved, (str, bytes)):
+        raise TypeError("_allow_reserved must be an iterable of key names")
+    allowed = frozenset(allow_reserved)
+    unknown = allowed - RESERVED_TRUST_KEYS
+    if unknown:
+        raise ValueError(f"_allow_reserved names non-reserved keys {sorted(unknown)}")
+    return allowed
+
+
+def _check_reserved_unchanged(
+    old: dict[str, Any],
+    state: dict[str, Any],
+    allowed: frozenset[str],
+) -> None:
+    """Refuse plain-path changes to reserved trust-root keys.
+
+    Comparison is by canonical JSON, so ``1`` and ``True`` (equal
+    in Python, different documents) count as a change. Introducing
+    or deleting a reserved key is a change.
+    """
+    for key in sorted(RESERVED_TRUST_KEYS - allowed):
+        in_old = key in old
+        in_new = key in state
+        if in_old != in_new or (
+            in_old and _canonical(old[key]) != _canonical(state[key])
+        ):
+            raise ReservedKeyError(
+                f"document key {key!r} is reserved: it may only change "
+                "through its gated API (save_registry / append_event), "
+                "not through a plain update"
+            )
+
 
 #: An invariant judges a proposed transition: ``(old_state, new_state)``.
 #: Raise :class:`InvariantViolation` to reject it.
@@ -1161,6 +1221,7 @@ class World:
         note: str = "",
         expected_version: int | None = None,
         idempotency_key: str | None = None,
+        _allow_reserved: Iterable[str] | None = None,
     ) -> int:
         """Replace the document with ``state``; return the new version seq.
 
@@ -1181,7 +1242,15 @@ class World:
         version serialize: exactly one commits and the rest raise
         :class:`ConflictError`. Without ``expected_version`` the write is
         last-writer-wins.
+
+        Reserved trust-root keys (:data:`RESERVED_TRUST_KEYS`) may be
+        carried through unchanged but not introduced, deleted, or
+        changed here; that raises :class:`ValueError` and appends
+        nothing. ``_allow_reserved`` is the internal escape hatch the
+        gated APIs use after their own authorization checks; it is
+        not reachable from the HTTP API.
         """
+        allowed_reserved = _validate_allow_reserved(_allow_reserved)
         if not isinstance(state, dict):
             raise TypeError(f"state must be a dict, got {type(state).__name__}")
         _validate_write_metadata(
@@ -1205,6 +1274,11 @@ class World:
                     raise ConflictError(
                         f"expected version {expected_version}, current is {cur_seq}"
                     )
+                # Checked against the state this attempt is judged
+                # on, every retry: a gated registry change landing
+                # between attempts must not let a stale plain
+                # proposal roll it back.
+                _check_reserved_unchanged(old, state, allowed_reserved)
                 # Judgment stays lock-free (the deterministic simulator
                 # yields there, outside the atomic section), but a
                 # verdict is only appended if the committed state it
@@ -1277,6 +1351,7 @@ class World:
         note: str = "",
         expected_version: int | None = None,
         idempotency_keys: Iterable[str | None] | None = None,
+        _allow_reserved: Iterable[str] | None = None,
     ) -> list[int]:
         """Apply many whole-document updates in a single transaction.
 
@@ -1294,12 +1369,17 @@ class World:
         original seq without appending when the payload is identical,
         and raise :class:`ConflictError` when it differs.
 
+        Reserved trust-root keys follow the same rule as
+        :meth:`update`: carried through unchanged or the item raises
+        :class:`ValueError`, with earlier items staying committed.
+
         All states are validated before the transaction opens, so a
         malformed item aborts the batch with nothing appended. A rejected
         item mid-batch appends its REJECTED row and raises
         :class:`InvariantViolation` (with ``.seq`` set); earlier items in
         the batch stay committed, matching sequential :meth:`update` calls.
         """
+        allowed_reserved = _validate_allow_reserved(_allow_reserved)
         _validate_write_metadata(
             actor=actor,
             note=note,
@@ -1363,6 +1443,7 @@ class World:
                     _loads_state(cur["state"]) if cur is not None else {}
                 )
                 for (state, state_text), key in zip(validated, keys):
+                    _check_reserved_unchanged(old, state, allowed_reserved)
                     reason = self._judge(old, state)
                     status = "REJECTED" if reason is not None else "COMMITTED"
                     if reason is not None:
@@ -1390,7 +1471,7 @@ class World:
                     # uses the unchanged doc, exactly as a re-read would.
                     if committed_new:
                         old = state
-            except ConflictError:
+            except (ConflictError, ReservedKeyError):
                 # Sequential update() calls would keep earlier items
                 # committed; rolling the whole batch back would
                 # rewrite that history. Commit what landed, then

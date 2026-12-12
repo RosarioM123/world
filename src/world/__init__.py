@@ -7,10 +7,12 @@ verdict (COMMITTED or REJECTED) appended to a hash-chained log.
 
 from . import actors, adapters, benchmarks, ed25519, fieldcrypto, signed_events
 from .core import (
+    RESERVED_TRUST_KEYS,
     ConflictError,
     IdempotencyConflictError,
     InvariantViolation,
     RedactedError,
+    ReservedKeyError,
     World,
 )
 from .handoff import (
@@ -58,6 +60,7 @@ __version__ = "0.1.0"
 
 __all__ = [
     "HUMAN_REVIEWER_ACTOR",
+    "RESERVED_TRUST_KEYS",
     "AgentState",
     "Artifact",
     "Claim",
@@ -67,6 +70,7 @@ __all__ = [
     "IdempotencyConflictError",
     "InvariantViolation",
     "RedactedError",
+    "ReservedKeyError",
     "Source",
     "Task",
     "VerificationResult",

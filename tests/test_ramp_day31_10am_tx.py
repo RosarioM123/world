@@ -408,7 +408,11 @@ def test_append_event_refuses_signature_invalid_existing_log(world):
     # Keep the claimed hash consistent so only the signature is bad.
     events[0].pop("event_hash")
     doc["signed_events"] = events
-    world.update(doc, actor="tamper", expected_version=version)
+    # Simulate out-of-band tampering: the plain path now refuses
+    # reserved-key changes, so use the internal escape hatch.
+    world.update(
+        doc, actor="tamper", expected_version=version, _allow_reserved={"signed_events"}
+    )
     with pytest.raises(ValueError, match="corrupt|signature"):
         se.append_event(
             world,
@@ -435,7 +439,11 @@ def test_append_event_refuses_malformed_signature_without_registry(world):
     events = [dict(e) for e in doc["signed_events"]]
     events[0]["signature_hex"] = "not hex at all"
     doc["signed_events"] = events
-    world.update(doc, actor="tamper", expected_version=version)
+    # Simulate out-of-band tampering: the plain path now refuses
+    # reserved-key changes, so use the internal escape hatch.
+    world.update(
+        doc, actor="tamper", expected_version=version, _allow_reserved={"signed_events"}
+    )
     with pytest.raises(ValueError, match="corrupt|signature"):
         se.append_event(
             world,

@@ -752,7 +752,15 @@ def cmd_import(args: argparse.Namespace) -> int:
         if row.get("note"):
             note += f": {row['note']}"
         try:
-            new_seq = w.update(row["state"], actor=row.get("actor"), note=note)
+            # Operator import replays an exported ledger verbatim,
+            # reserved trust-root sections included; this is the
+            # documented migration path, not a plain update.
+            new_seq = w.update(
+                row["state"],
+                actor=row.get("actor"),
+                note=note,
+                _allow_reserved={"actors", "signed_events"},
+            )
         except InvariantViolation as e:
             print(
                 f"error: import aborted: row seq {row.get('seq')} was rejected"
