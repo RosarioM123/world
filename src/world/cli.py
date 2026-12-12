@@ -553,7 +553,12 @@ def cmd_export(args: argparse.Namespace) -> int:
                         )
                 except OSError:
                     continue
-    lines = [json.dumps({"type": "world", "name": w.name}, sort_keys=True)]
+    lines = [
+        json.dumps(
+            {"type": "world", "name": w.name, "world_id": w.world_id},
+            sort_keys=True,
+        )
+    ]
     lines += [json.dumps(w.proposal(r["seq"]), sort_keys=True) for r in w.history()]
     lines += [
         json.dumps({"type": "field_key", **record}, sort_keys=True)
@@ -586,6 +591,7 @@ def cmd_import(args: argparse.Namespace) -> int:
     """
     text = _read_input(args.file, max_bytes=args.max_input_bytes)
     source_name: str | None = None
+    source_world_id: str | None = None
     key_records: list[dict[str, Any]] = []
     rows: list[dict[str, Any]] = []
     seen_content = False
@@ -615,6 +621,15 @@ def cmd_import(args: argparse.Namespace) -> int:
                 raise ValueError(
                     "malformed export header: name must not contain lone surrogates"
                 ) from None
+            raw_world_id = row.get("world_id")
+            if raw_world_id is not None:
+                if (
+                    not isinstance(raw_world_id, str)
+                    or len(raw_world_id) != 32
+                    or any(c not in "0123456789abcdef" for c in raw_world_id)
+                ):
+                    raise ValueError("malformed export header: bad world_id")
+                source_world_id = raw_world_id
             seen_content = True
         elif line_type == "field_key":
             seen_content = True
@@ -740,6 +755,18 @@ def cmd_import(args: argparse.Namespace) -> int:
             raise ValueError(
                 f"field key {record['key_id']!r} already exists in this "
                 "world with different content; refusing to import"
+            )
+    if source_world_id is not None and source_world_id != w.world_id:
+        if w.version == 0 and not history:
+            # Restoring into a fresh world adopts the source
+            # identity, so bound signed events stay appendable.
+            w._adopt_world_id(source_world_id)
+        else:
+            print(
+                "warning: this export is bound to a different world_id;"
+                " its signed events will verify as foreign here and"
+                " append_event will refuse to extend that log.",
+                file=sys.stderr,
             )
     imported = skipped = 0
     envelopes: list[tuple[str, str]] = []

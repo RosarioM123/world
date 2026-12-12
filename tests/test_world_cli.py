@@ -67,7 +67,7 @@ def test_cli_export_roundtrip(store, tmp_path, capsys):
     out_file = tmp_path / "dump.jsonl"
     assert cli(store, "export", "e", "--file", str(out_file)) == 0
     rows = [json.loads(line) for line in out_file.read_text().splitlines()]
-    assert rows[0] == {"type": "world", "name": "e"}
+    assert rows[0] == {"type": "world", "name": "e", "world_id": w.world_id}
     proposals = rows[1:]
     assert [r["seq"] for r in proposals] == [1, 2, 3]
     assert [r["status"] for r in proposals] == ["COMMITTED", "REJECTED", "COMMITTED"]
@@ -148,7 +148,8 @@ def test_cli_export_import_carries_field_keys(tmp_path, capsys):
     dump = tmp_path / "dump.jsonl"
     assert cli(src_dir, "export", "vault", "--file", str(dump)) == 0
     lines = [json.loads(line) for line in dump.read_text().splitlines()]
-    assert lines[0] == {"type": "world", "name": "vault"}
+    assert lines[0]["type"] == "world" and lines[0]["name"] == "vault"
+    assert len(lines[0]["world_id"]) == 32
     key_lines = [r for r in lines if r.get("type") == "field_key"]
     assert len(key_lines) == 2
     assert {r["field"] for r in key_lines} == {"payment.card", "payment.cvv"}

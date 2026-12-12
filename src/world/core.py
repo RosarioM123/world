@@ -151,6 +151,10 @@ CREATE TABLE IF NOT EXISTS idempotency (
     key TEXT PRIMARY KEY,
     seq INTEGER NOT NULL REFERENCES versions(seq)
 );
+CREATE TABLE IF NOT EXISTS world_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS field_keys (
     -- Escrow for per-field encryption keys (see encrypt_fields). This
     -- table is key material, not ledger data: it is NOT hash-chained
@@ -1072,6 +1076,7 @@ class World:
         self._invariants = tuple(invariants or ())
         with closing(self._connect()) as cx:
             cx.executescript(_SCHEMA)
+            self._world_id = self._init_world_id(cx)
             # Migration for databases created before Prompt 3 F3a: the
             # checkpoints table gains a pinned_hash column. Additive
             # only; existing rows keep NULL (unverified) pins.
@@ -1079,6 +1084,80 @@ class World:
             if "pinned_hash" not in cols:
                 cx.execute("ALTER TABLE checkpoints ADD COLUMN pinned_hash TEXT")
                 cx.commit()
+
+    @staticmethod
+    def _init_world_id(cx: sqlite3.Connection) -> str:
+        """Read the persistent world id, generating it once.
+
+        The id names this database, not the world name: two worlds
+        with the same name in different directories are different
+        worlds, and signed events bind to this id so a log cannot
+        be replayed into another world. Legacy databases get an id
+        on first open after upgrade; their existing signed events
+        stay unbound (legacy) and fail an explicit world pin.
+        Copying the database file copies the id: a file copy is a
+        clone of the same world, not a new one.
+        """
+        cx.execute("BEGIN IMMEDIATE")
+        try:
+            row = cx.execute(
+                "SELECT value FROM world_meta WHERE key = 'world_id'"
+            ).fetchone()
+            if row is None:
+                world_id = secrets.token_hex(16)
+                cx.execute(
+                    "INSERT INTO world_meta (key, value) VALUES ('world_id', ?)",
+                    (world_id,),
+                )
+            else:
+                world_id = row["value"]
+                if (
+                    not isinstance(world_id, str)
+                    or len(world_id) != 32
+                    or any(c not in "0123456789abcdef" for c in world_id)
+                ):
+                    raise ValueError("stored world_id is malformed")
+            cx.commit()
+        except BaseException:
+            cx.rollback()
+            raise
+        return world_id
+
+    @property
+    def world_id(self) -> str:
+        """Persistent identity of this database (see _init_world_id)."""
+        return self._world_id
+
+    def _adopt_world_id(self, world_id: str) -> None:
+        """Adopt an exported world's id into an empty database.
+
+        Operator import only: replaying an export into a fresh
+        world restores the source identity so its bound signed
+        events remain appendable. Refused once any version exists,
+        so identity can never be swapped under a live ledger.
+        """
+        if (
+            not isinstance(world_id, str)
+            or len(world_id) != 32
+            or any(c not in "0123456789abcdef" for c in world_id)
+        ):
+            raise ValueError("world_id is malformed")
+        with closing(self._connect()) as cx:
+            cx.execute("BEGIN IMMEDIATE")
+            try:
+                count = cx.execute("SELECT COUNT(*) AS n FROM versions").fetchone()
+                if count["n"]:
+                    raise ValueError("cannot adopt a world_id into a non-empty world")
+                cx.execute(
+                    "INSERT INTO world_meta (key, value) VALUES ('world_id', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (world_id,),
+                )
+                cx.commit()
+            except BaseException:
+                cx.rollback()
+                raise
+        self._world_id = world_id
 
     @property
     def name(self) -> str:

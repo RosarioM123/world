@@ -144,3 +144,96 @@ def test_gated_apis_still_work(tmp_path):
     )
     assert event.payload == {"x": 2}
     assert len(load_events(w)) == 2
+
+
+# --- 2. Cross-world signed-event replay ------------------------------
+
+
+def test_worlds_have_distinct_stable_ids(tmp_path):
+    a = _world(tmp_path, "alpha")
+    b = _world(tmp_path, "beta")
+    assert a.world_id != b.world_id
+    # Stable across handles and reopening the same database.
+    assert _world(tmp_path, "alpha").world_id == a.world_id
+
+
+def test_appended_events_are_bound_to_their_world(tmp_path):
+    from world.signed_events import verify_chain
+
+    a = _seeded(tmp_path, "alpha")
+    b = _seeded(tmp_path, "beta")
+    events_a = load_events(a)
+    assert events_a[0].world_id == a.world_id
+    # The same registry exists in both worlds, so signature-only
+    # verification passes; world binding is what rejects replay.
+    assert verify_chain(events_a, load_registry(b)).ok
+    report = verify_chain(events_a, load_registry(b), expected_world_id=b.world_id)
+    assert not report.ok
+    assert any("world" in failure for failure in report.failures)
+    assert verify_chain(events_a, load_registry(a), expected_world_id=a.world_id).ok
+
+
+def test_append_event_refuses_foreign_log(tmp_path):
+    # Plant world A's bound log into world B out of band (the plain
+    # path now refuses), then appending in B must refuse to extend
+    # a foreign chain instead of laundering it.
+    a = _seeded(tmp_path, "alpha")
+    b = _seeded(tmp_path, "beta")
+    doc, version = b.read()
+    doc["signed_events"] = [e.to_dict() for e in load_events(a)]
+    b.update(
+        doc,
+        actor="tamper",
+        expected_version=version,
+        _allow_reserved={"signed_events"},
+    )
+    with pytest.raises(ValueError, match="foreign|world"):
+        append_event(
+            b,
+            actor_id="alice",
+            secret_key=SECRET,
+            event_type="note",
+            payload={"x": 3},
+            timestamp=TS,
+        )
+
+
+def test_legacy_unbound_events_still_verify_but_fail_world_pin(tmp_path):
+    from world.signed_events import GENESIS_PREV_HASH, sign_event, verify_chain
+
+    w = _seeded(tmp_path)
+    legacy = sign_event(
+        actor_id="alice",
+        secret_key=SECRET,
+        event_type="note",
+        payload={"old": True},
+        prev_hash=GENESIS_PREV_HASH,
+        timestamp=TS,
+    )
+    assert legacy.world_id is None
+    # Legacy records round-trip without a world_id field and keep
+    # verifying exactly as before when no pin is given.
+    assert "world_id" not in legacy.to_dict()
+    assert verify_chain([legacy], load_registry(w)).ok
+    # With a world pin, unbound is a failure, never a silent pass.
+    report = verify_chain([legacy], load_registry(w), expected_world_id=w.world_id)
+    assert not report.ok
+
+
+def test_world_id_is_covered_by_signature(tmp_path):
+    from world.signed_events import SignedEvent, verify_event
+
+    a = _seeded(tmp_path, "alpha")
+    b = _seeded(tmp_path, "beta")
+    event = load_events(a)[0]
+    assert verify_event(event, bytes.fromhex(PUB))
+    relabeled = SignedEvent(
+        actor_id=event.actor_id,
+        event_type=event.event_type,
+        payload=dict(event.payload),
+        prev_hash=event.prev_hash,
+        timestamp=event.timestamp,
+        signature_hex=event.signature_hex,
+        world_id=b.world_id,
+    )
+    assert not verify_event(relabeled, bytes.fromhex(PUB))

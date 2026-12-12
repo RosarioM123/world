@@ -50,6 +50,9 @@ __all__ = [
 
 GENESIS_PREV_HASH = "0" * 64
 _DOMAIN = "world.signed_event.v1"
+# Bound events (world_id present) sign under a v2 domain so a
+# legacy signature can never be reinterpreted as a bound one.
+_DOMAIN_V2 = "world.signed_event.v2"
 _HEX = frozenset("0123456789abcdef")
 
 
@@ -282,15 +285,18 @@ def _canonical_bytes(
     payload: dict[str, Any],
     prev_hash: str,
     timestamp: str,
+    world_id: str | None = None,
 ) -> bytes:
-    body = {
-        "domain": _DOMAIN,
+    body: dict[str, Any] = {
+        "domain": _DOMAIN if world_id is None else _DOMAIN_V2,
         "actor_id": actor_id,
         "event_type": event_type,
         "payload": payload,
         "prev_hash": prev_hash,
         "timestamp": timestamp,
     }
+    if world_id is not None:
+        body["world_id"] = world_id
     return _json_bytes(body)
 
 
@@ -302,6 +308,11 @@ class SignedEvent:
     prev_hash: str
     timestamp: str
     signature_hex: str
+    # Identity of the world this event was signed for, covered by
+    # the signature. None is a legacy unbound event: it verifies
+    # as before, but fails any explicit expected_world_id pin and
+    # must not be treated as belonging to a particular world.
+    world_id: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "actor_id", _require_str("actor_id", self.actor_id))
@@ -320,6 +331,10 @@ class SignedEvent:
         # garbage signature is evidence that must verify False,
         # not a construction error (established contract).
         object.__setattr__(self, "signature_hex", signature.lower())
+        if self.world_id is not None:
+            object.__setattr__(
+                self, "world_id", _require_str("world_id", self.world_id)
+            )
 
     @property
     def event_hash(self) -> str:
@@ -330,12 +345,13 @@ class SignedEvent:
                 self.payload,
                 self.prev_hash,
                 self.timestamp,
+                self.world_id,
             )
         )
         return digest.hexdigest()
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        record: dict[str, Any] = {
             "actor_id": self.actor_id,
             "event_type": self.event_type,
             "payload": _validate_payload(self.payload),
@@ -344,6 +360,9 @@ class SignedEvent:
             "signature_hex": self.signature_hex,
             "event_hash": self.event_hash,
         }
+        if self.world_id is not None:
+            record["world_id"] = self.world_id
+        return record
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SignedEvent:
@@ -360,7 +379,7 @@ class SignedEvent:
         missing = [key for key in required if key not in data]
         if missing:
             raise ValueError(f"signed event record missing {missing}")
-        unknown = set(data) - set(required) - {"event_hash"}
+        unknown = set(data) - set(required) - {"event_hash", "world_id"}
         if unknown:
             # Unknown fields are not covered by the signature or
             # the event hash; loading them silently lets a record
@@ -378,6 +397,7 @@ class SignedEvent:
             prev_hash=data["prev_hash"],
             timestamp=data["timestamp"],
             signature_hex=data["signature_hex"],
+            world_id=data.get("world_id"),
         )
         claimed = data.get("event_hash")
         if claimed is not None:
@@ -403,6 +423,7 @@ def sign_event(
     payload: dict[str, Any],
     prev_hash: str,
     timestamp: str,
+    world_id: str | None = None,
 ) -> SignedEvent:
     if (
         not isinstance(secret_key, (bytes, bytearray, memoryview))
@@ -417,7 +438,11 @@ def sign_event(
     timestamp = _require_str("timestamp", timestamp)
     prev_hash = _require_hash("prev_hash", prev_hash)
     payload = _validate_payload(payload)
-    message = _canonical_bytes(actor_id, event_type, payload, prev_hash, timestamp)
+    if world_id is not None:
+        world_id = _require_str("world_id", world_id)
+    message = _canonical_bytes(
+        actor_id, event_type, payload, prev_hash, timestamp, world_id
+    )
     public_key = ed25519.publickey(secret_key)
     signature = ed25519.signature(message, secret_key, public_key)
     return SignedEvent(
@@ -427,6 +452,7 @@ def sign_event(
         prev_hash=prev_hash,
         timestamp=timestamp,
         signature_hex=signature.hex(),
+        world_id=world_id,
     )
 
 
@@ -448,6 +474,7 @@ def verify_event(event: SignedEvent, public_key: bytes) -> bool:
             event.payload,
             event.prev_hash,
             event.timestamp,
+            event.world_id,
         )
     except (TypeError, ValueError):
         return False
@@ -467,6 +494,7 @@ def verify_chain(
     *,
     expected_tip: str | None = None,
     expected_length: int | None = None,
+    expected_world_id: str | None = None,
 ) -> ChainReport:
     """Verify linkage, attribution, and revocation for a full chain.
 
@@ -476,6 +504,13 @@ def verify_chain(
     truncated: pass ``expected_tip`` (the last event hash, or the
     genesis hash for an empty chain) and/or ``expected_length``
     from a trusted record to detect a cut tail.
+
+    Pass ``expected_world_id`` (the ``World.world_id`` the log is
+    claimed to belong to) to reject cross-world replay: events
+    bound to a different world, and legacy unbound events, fail.
+    Without the pin, verification is signature-and-linkage only
+    and a log from another world with the same registry verifies;
+    that legacy behavior is explicit, not a world-membership proof.
     """
     if isinstance(events, (str, bytes, dict)) or events is None:
         return ChainReport(ok=False, checked=0, failures=["malformed events container"])
@@ -502,6 +537,14 @@ def verify_chain(
         except (TypeError, ValueError):
             failures.append(f"expected_tip pin is malformed: {expected_tip!r}")
             expected_tip = None
+    if expected_world_id is not None:
+        try:
+            expected_world_id = _require_str("expected_world_id", expected_world_id)
+        except (TypeError, ValueError):
+            failures.append(
+                f"expected_world_id pin is malformed: {expected_world_id!r}"
+            )
+            expected_world_id = None
     # Last key that verified per actor, tried first next time:
     # without it, every historical event pays a failed verification
     # against the current key before reaching its retired key.
@@ -532,6 +575,16 @@ def verify_chain(
             )
         elif event.prev_hash != expected_prev:
             failures.append(f"{label}: prev_hash does not link to previous event")
+        if expected_world_id is not None and event.world_id != expected_world_id:
+            if event.world_id is None:
+                failures.append(
+                    f"{label}: event is not bound to a world "
+                    "(legacy unbound event fails the world pin)"
+                )
+            else:
+                failures.append(
+                    f"{label}: event is bound to a different world (cross-world replay)"
+                )
         actor = (
             registry.get(event.actor_id)
             if isinstance(registry, ActorRegistry)
@@ -746,6 +799,13 @@ def append_event(
     # Validate before the registry lookup: an unhashable actor
     # id leaked a raw TypeError from dict.get there.
     _require_str("actor_id", actor_id)
+    # Bind the new event to this world when the handle carries an
+    # identity (World.world_id). Duck-typed handles without one
+    # keep the legacy unbound behavior.
+    raw_world_id = getattr(world, "world_id", None)
+    world_id = (
+        _require_str("world_id", raw_world_id) if raw_world_id is not None else None
+    )
     last_error: ConflictError | None = None
     for _ in range(8):
         doc, version = world.read()
@@ -800,6 +860,21 @@ def append_event(
                     f"signed event log is corrupt at index {index}: "
                     "prev_hash does not link to the previous event"
                 )
+            if (
+                existing.world_id is not None
+                and world_id is not None
+                and existing.world_id != world_id
+            ):
+                # A bound log from another world planted here:
+                # extending it would launder foreign evidence into
+                # this world's chain. Legacy unbound events are
+                # allowed (pre-binding history); the new event is
+                # bound, and a world pin still flags the prefix.
+                raise ValueError(
+                    f"signed event log is foreign at index {index}: "
+                    "event is bound to a different world; refusing "
+                    "to extend a cross-world replay"
+                )
             if not _is_canonical_signature(existing.signature_hex):
                 raise ValueError(
                     f"signed event log is corrupt at index {index}: "
@@ -823,6 +898,7 @@ def append_event(
             payload=payload,
             prev_hash=prev_hash,
             timestamp=timestamp,
+            world_id=world_id,
         )
         new_doc = dict(doc)
         new_doc[EVENTS_KEY] = [*raw, event.to_dict()]
