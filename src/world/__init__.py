@@ -6,7 +6,13 @@ verdict (COMMITTED or REJECTED) appended to a hash-chained log.
 """
 
 from . import actors, adapters, benchmarks, ed25519, fieldcrypto, signed_events
-from .core import ConflictError, InvariantViolation, RedactedError, World
+from .core import (
+    ConflictError,
+    IdempotencyConflictError,
+    InvariantViolation,
+    RedactedError,
+    World,
+)
 from .handoff import (
     AgentState,
     Artifact,
@@ -58,6 +64,7 @@ __all__ = [
     "ConflictError",
     "Decision",
     "Evidence",
+    "IdempotencyConflictError",
     "InvariantViolation",
     "RedactedError",
     "Source",

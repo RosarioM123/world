@@ -34,7 +34,7 @@ from typing import Any
 
 from . import transactions as tx
 from .actors import ActorRegistry, Permission
-from .core import ConflictError, World, _deepcopy_state
+from .core import ConflictError, IdempotencyConflictError, World, _deepcopy_state
 
 SAGA_KEY = "sagas"
 
@@ -201,6 +201,9 @@ def create_saga(
                 expected_version=version,
                 idempotency_key=key_override or f"saga:{saga_id}:created",
             )
+        except IdempotencyConflictError:
+            key_override = f"saga:{saga_id}:created:retry:{uuid.uuid4().hex}"
+            continue
         except ConflictError:
             continue
         if seq <= version:
@@ -729,6 +732,9 @@ def begin_compensation(
                     expected_version=version,
                     idempotency_key=key_override or f"saga:{saga_id}:compensating",
                 )
+            except IdempotencyConflictError:
+                key_override = f"saga:{saga_id}:compensating:retry:{uuid.uuid4().hex}"
+                continue
             except ConflictError:
                 continue
             if seq <= version:

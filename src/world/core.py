@@ -112,6 +112,16 @@ class ConflictError(Exception):
     """Raised when ``expected_version`` does not match the current version."""
 
 
+class IdempotencyConflictError(ConflictError):
+    """An idempotency key was already used for a different payload.
+
+    Distinct from a version conflict: retrying the same write under
+    the same key can never succeed, so internal writers with
+    deterministic keys catch this and retry under a fresh key,
+    while a version conflict retries the same key.
+    """
+
+
 class InvariantViolation(Exception):
     """Raised when an invariant rejects a proposed state.
 
@@ -1377,7 +1387,7 @@ class World:
             ).fetchone()
             if hit is not None:
                 if hit["state"] != state_text:
-                    raise ConflictError(
+                    raise IdempotencyConflictError(
                         f"idempotency_key {idempotency_key!r} was already "
                         f"used for a different payload at seq {hit['seq']}"
                     )

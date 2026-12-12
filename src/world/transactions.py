@@ -61,7 +61,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .actors import ActorRegistry, Permission
-from .core import ConflictError, World, _deepcopy_state
+from .core import ConflictError, IdempotencyConflictError, World, _deepcopy_state
 
 TX_KEY = "transactions"
 
@@ -496,6 +496,11 @@ def _mutate(
                 expected_version=version,
                 idempotency_key=key,
             )
+        except IdempotencyConflictError:
+            # Deterministic key squatted by a different payload:
+            # retrying it can never land. Fresh key, same change.
+            key_override = f"{key}:retry:{uuid.uuid4().hex}"
+            continue
         except ConflictError as e:
             last_error = e
             continue
@@ -591,6 +596,9 @@ def propose(
                 expected_version=version,
                 idempotency_key=key_override or f"tx:{tx_id}:proposed:0",
             )
+        except IdempotencyConflictError:
+            key_override = f"tx:{tx_id}:proposed:0:retry:{uuid.uuid4().hex}"
+            continue
         except ConflictError as e:
             last_error = e
             continue

@@ -19,9 +19,10 @@ merged items. Retries are bounded; exhaustion raises ``ConflictError``.
 from __future__ import annotations
 
 import hashlib
+import uuid
 from typing import Any
 
-from ..core import ConflictError, World, _deepcopy_state
+from ..core import ConflictError, IdempotencyConflictError, World, _deepcopy_state
 
 __all__ = ["import_transcript"]
 
@@ -114,6 +115,7 @@ def import_transcript(work: World, text: str, *, actor: str | None = None) -> in
         return work.version
     key = "transcript:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
     note = f"transcript import: {len(items)} items"
+    key_suffix = ""
     for _attempt in range(_MAX_ATTEMPTS):
         state, version = work.read()
         # Validates the existing bucket shape before anything else.
@@ -131,9 +133,12 @@ def import_transcript(work: World, text: str, *, actor: str | None = None) -> in
                 # deletion replay the original commit and restore
                 # nothing, while concurrent imports at one version
                 # still share a key and converge on one commit.
-                idempotency_key=f"{key}:{version}",
+                idempotency_key=f"{key}:{version}{key_suffix}",
                 expected_version=version,
             )
+        except IdempotencyConflictError:
+            key_suffix = f":retry:{uuid.uuid4().hex}"
+            continue
         except ConflictError:
             continue
     raise ConflictError(
