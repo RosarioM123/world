@@ -167,8 +167,11 @@ def test_non_violation_exceptions_are_not_recorded(tmp_path):
 def test_idempotent_update(tmp_path):
     w = make_world(tmp_path)
     s1 = w.update({"a": 1}, idempotency_key="k1")
-    s2 = w.update({"a": 999}, idempotency_key="k1")
-    assert s1 == s2 == 1
+    assert w.update({"a": 1}, idempotency_key="k1") == s1
+    # Pin updated Day 31 10am: reusing the key with a different
+    # payload used to return the original seq as if it committed.
+    with pytest.raises(ConflictError):
+        w.update({"a": 999}, idempotency_key="k1")
     assert w.version == 1
     assert w.state() == {"a": 1}
 
@@ -429,7 +432,7 @@ def test_loads_state_converts_recursion_error_to_value_error(tmp_path, monkeypat
     # parser raises past its nesting limit (Day 27 19:00).
     from world import core
 
-    def _too_deep(_text):
+    def _too_deep(_text, **_kw):
         raise RecursionError("maximum recursion depth exceeded")
 
     monkeypatch.setattr(core.json, "loads", _too_deep)

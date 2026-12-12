@@ -107,14 +107,19 @@ def test_update_many_idempotency_within_batch(tmp_path):
     # A duplicate key mid-batch appends nothing; the next item must be
     # judged against the true document, not the deduped proposal.
     w = World("b", dir=str(tmp_path), invariants=[monotonic("n")])
+    # Pin updated Day 31 10am: a duplicate key with a different
+    # payload conflicts instead of deduping to the original seq.
+    with pytest.raises(ConflictError):
+        w.update_many(
+            [{"n": 1}, {"n": 5}, {"n": 3}],
+            idempotency_keys=["k1", "k1", None],
+        )
+    assert w.read() == ({"n": 1}, 1)  # first item stayed committed
     seqs = w.update_many(
-        [{"n": 1}, {"n": 5}, {"n": 3}],
-        idempotency_keys=["k1", "k1", None],
+        [{"n": 1}, {"n": 3}],
+        idempotency_keys=["k1", None],
     )
-    assert seqs == [1, 1, 2]  # second item deduped to seq 1
-    assert w.version == 2  # only two rows appended
-    # {"n": 3} committed against {"n": 1}: if judgment had used the
-    # deduped {"n": 5} as old, monotonic would have rejected it.
+    assert seqs == [1, 2]  # identical duplicate deduped to seq 1
     assert w.read() == ({"n": 3}, 2)
 
 
@@ -131,7 +136,9 @@ def test_update_many_rejected_with_seen_key_still_recorded(tmp_path):
 def test_update_many_idempotency_across_batches(tmp_path):
     w = World("b", dir=str(tmp_path))
     assert w.update_many([{"n": 1}], idempotency_keys=["k"]) == [1]
-    assert w.update_many([{"n": 2}], idempotency_keys=["k"]) == [1]
+    assert w.update_many([{"n": 1}], idempotency_keys=["k"]) == [1]
+    with pytest.raises(ConflictError):
+        w.update_many([{"n": 2}], idempotency_keys=["k"])
     assert w.version == 1
 
 

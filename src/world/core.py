@@ -2509,6 +2509,7 @@ class World:
         verify the redaction: the envelope's key fingerprint matches the
         receipt and no key row exists for the ``key_id``.
         """
+        _require_str(field, "field")
         master = _require_bytes_like(master_key, "master_key")
         # A dotted key and a nested path can both carry an envelope
         # for the same field name ({"a.b": env1, "a": {"b": env2}}).
@@ -2657,6 +2658,7 @@ class World:
         key material; a second envelope under a dotted key must not
         hide behind the first envelope's redaction.
         """
+        _require_str(field, "field")
         try:
             state = self.proposal(seq)["state"]
         except (KeyError, TypeError, ValueError):

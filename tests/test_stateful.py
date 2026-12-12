@@ -7,7 +7,8 @@ pure-Python reference model of the update contract:
 - ``expected_version`` mismatch -> ``ConflictError``, no row appended
 - invariant violation -> REJECTED row appended, ``InvariantViolation``
   carrying the rejected row's seq
-- repeated idempotency key on a committed update -> original seq, no append
+- repeated idempotency key with the same payload -> original seq,
+  no append; with a different payload -> ConflictError, no append
 - every judged proposal appends exactly one row (dense seqs)
 - ``version()`` / ``read()`` always agree with the model
 - ``state(version=N)`` time travel matches the model's committed history
@@ -50,7 +51,7 @@ class RefModel:
         self.row_seq = 0  # every judged proposal appends exactly one row
         self.version = 0  # seq of the latest COMMITTED row
         self.doc = {}
-        self.seen = {}  # idempotency_key -> seq, committed updates only
+        self.seen = {}  # idempotency_key -> (seq, state), committed only
         self.committed_docs = {}  # version -> document, for time travel
 
     def update(self, state, expected_version=None, idempotency_key=None):
@@ -70,16 +71,20 @@ class RefModel:
         if violation is not None:
             self.row_seq += 1
             return ("rejected", self.row_seq)
-        # 4. Idempotent duplicates of a committed update return the original
-        #    seq without appending.
+        # 4. Idempotent duplicates of a committed update return the
+        #    original seq without appending; a different payload
+        #    under the same key conflicts.
         if idempotency_key is not None and idempotency_key in self.seen:
-            return ("ok", self.seen[idempotency_key])
+            seq, prior = self.seen[idempotency_key]
+            if prior != state:
+                return ("conflict",)
+            return ("ok", seq)
         self.row_seq += 1
         self.version = self.row_seq
         self.doc = state
         self.committed_docs[self.version] = state
         if idempotency_key is not None:
-            self.seen[idempotency_key] = self.version
+            self.seen[idempotency_key] = (self.version, dict(state))
         return ("ok", self.version)
 
 

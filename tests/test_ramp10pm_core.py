@@ -150,13 +150,25 @@ def test_merkle_non_hex_clean(tmp_path):
 
 
 # 3 store_field_keys
+def _wrapped():
+    # Pin updated Day 31 10am: escrow validation now requires a
+    # complete envelope and a real fingerprint, not "{}" and "fp".
+    import json as _json
+
+    from world import fieldcrypto as _fc
+
+    if not hasattr(_wrapped, "_cached"):
+        _wrapped._cached = _json.dumps(_fc.encrypt(b"m" * 32, b"d" * 32, b"wrap:k1"))
+    return _wrapped._cached
+
+
 def _record(**over):
     rec = {
         "key_id": "k1",
         "seq": 1,
         "field": "s",
-        "wrapped_key": "{}",
-        "key_fp": "fp",
+        "wrapped_key": _wrapped(),
+        "key_fp": "0123456789abcdef",
         "created_at": "2026-01-01T00:00:00+00:00",
     }
     rec.update(over)
@@ -168,8 +180,9 @@ def test_store_field_keys_no_overwrite_and_validation(tmp_path):
     w.store_field_keys([_record()])
     w.store_field_keys([_record()])  # identical: idempotent
     with pytest.raises(ValueError, match="already exists|overwrite|conflict"):
-        w.store_field_keys([_record(wrapped_key='{"x":1}')])
-    assert w.field_keys()[0]["wrapped_key"] == "{}"
+        other = json.dumps(fieldcrypto.encrypt(b"m" * 32, b"e" * 32, b"wrap:k1"))
+        w.store_field_keys([_record(wrapped_key=other)])
+    assert w.field_keys()[0]["wrapped_key"] == _wrapped()
     for bad in (
         _record(key_id="k2", seq="1"),
         _record(key_id="k3", wrapped_key={"a": 1}),
