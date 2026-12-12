@@ -682,6 +682,11 @@ def decisions_for_source(
     """
     _require_str_arg(source, "source")
     _require_version_arg(version)
+    if not source:
+        # An empty source is no source: matching it would report
+        # every decision citing sourceless evidence as depending
+        # on one shared origin that was never recorded.
+        raise KeyError("no decision rests on an empty source")
     w = _coerce_world(world)
     state = load_state(w, version=version)
     linked = {e.id for e in state.evidence if e.id and e.source == source}
