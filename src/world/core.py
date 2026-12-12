@@ -576,10 +576,10 @@ def _row_hash(
     same hash and a tampered row verified. Length prefixes make
     every boundary unambiguous. Verification also accepts the v1
     hash (see verify_report) so chains written before v2 still
-    verify; that dual acceptance is safe because a v1 hash still
-    binds the exact legacy payload, and new rows are only ever
-    written with v2, so the boundary ambiguity cannot be introduced
-    into new rows. It does mean a pre-v2 row retains its v1
+    verify, but only as a legacy prefix: once a row verifies under
+    v2 alone, a later row that verifies only under v1 is a
+    downgrade (an attacker rehashing a tampered modern row with
+    the ambiguous scheme) and fails. A pre-v2 row retains its v1
     ambiguity until rewritten, which is inherent to not rewriting
     history.
     """
@@ -1519,6 +1519,7 @@ class World:
         first failure.
         """
         prev_hash = _genesis_prev_hash(self._name)
+        seen_v2_only = False
         with closing(self._connect()) as cx:
             rows = cx.execute(
                 "SELECT seq, timestamp, actor, note, status, state, prev_hash, hash"
@@ -1545,26 +1546,25 @@ class World:
                 matched = False
                 if fields_ok:
                     try:
-                        matched = r["hash"] in (
-                            _row_hash(
-                                prev_hash=r["prev_hash"],
-                                seq=int(r["seq"]),
-                                timestamp=r["timestamp"],
-                                actor=r["actor"],
-                                note=r["note"],
-                                status=r["status"],
-                                state_text=r["state"],
-                            ),
-                            _row_hash_legacy(
-                                prev_hash=r["prev_hash"],
-                                seq=int(r["seq"]),
-                                timestamp=r["timestamp"],
-                                actor=r["actor"],
-                                note=r["note"],
-                                status=r["status"],
-                                state_text=r["state"],
-                            ),
+                        kwargs = dict(
+                            prev_hash=r["prev_hash"],
+                            seq=int(r["seq"]),
+                            timestamp=r["timestamp"],
+                            actor=r["actor"],
+                            note=r["note"],
+                            status=r["status"],
+                            state_text=r["state"],
                         )
+                        if r["hash"] == _row_hash(**kwargs):
+                            matched = True
+                            seen_v2_only = True
+                        elif not seen_v2_only and r["hash"] == _row_hash_legacy(
+                            **kwargs
+                        ):
+                            # Legacy prefix only: after the first
+                            # v2-only row, a v1-only hash is a
+                            # downgrade, not history.
+                            matched = True
                     except (UnicodeEncodeError, ValueError):
                         matched = False
                 if not matched:
@@ -2485,7 +2485,7 @@ class World:
             # or a swapped row hash fails here. Proofs with neither
             # field are legacy leaf-only proofs and claim no seq.
             seq, row_hash = proof.get("seq"), proof.get("hash")
-            if type(seq) is not int or not _is_hex_hash(row_hash):
+            if type(seq) is not int or seq < 1 or not _is_hex_hash(row_hash):
                 return False
             expect_leaf = _leaf_bytes(row_hash, seq).hex()
             if not hmac.compare_digest(expect_leaf, str(leaf).lower()):
