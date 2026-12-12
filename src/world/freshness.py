@@ -126,6 +126,23 @@ def reverification_triggers(
         r["evidence_id"]: r["status"]
         for r in evidence_freshness(state, now=now, max_age_seconds=max_age_seconds)
     }
+    # Duplicate subject ids emitted duplicate triggers naming the
+    # same id twice (and decision_ids lists repeated the id), the
+    # same order-dependence duplicate evidence ids already reject.
+    for label, items in (
+        ("claim", state.claims),
+        ("decision", state.decisions),
+        ("assumption", state.assumptions),
+    ):
+        seen_subject_ids: set[str] = set()
+        for item in items:
+            if item.id:
+                if item.id in seen_subject_ids:
+                    raise ValueError(
+                        f"duplicate {label} id {item.id!r}: triggers by id "
+                        "would repeat and flip on list order"
+                    )
+                seen_subject_ids.add(item.id)
     stance = {e.id: e.stance for e in state.evidence if e.id}
     from .provenance import _challenged_evidence
 
