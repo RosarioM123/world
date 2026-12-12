@@ -957,7 +957,10 @@ class World:
         :class:`InvariantViolation`. A stale ``expected_version`` raises
         :class:`ConflictError` before any judgment. A repeated
         ``idempotency_key`` for a committed update returns the original seq
-        without appending. Every proposal is judged first, so a rejected
+        without appending when the payload is identical; reusing the
+        key with a different payload raises :class:`ConflictError`
+        instead of silently returning the original seq as if the new
+        payload had committed. Every proposal is judged first, so a rejected
         attempt is always recorded even when its key was seen before — a
         repeated key can never mask a rejection from the audit trail.
 
@@ -1076,7 +1079,8 @@ class World:
         raises :class:`ConflictError` with nothing appended.
         ``idempotency_keys`` is an optional parallel sequence; duplicates
         (including keys committed earlier in the same batch) return the
-        original seq without appending.
+        original seq without appending when the payload is identical,
+        and raise :class:`ConflictError` when it differs.
 
         All states are validated before the transaction opens, so a
         malformed item aborts the batch with nothing appended. A rejected
@@ -1166,6 +1170,13 @@ class World:
                     # uses the unchanged doc, exactly as a re-read would.
                     if committed_new:
                         old = state
+            except ConflictError:
+                # Sequential update() calls would keep earlier items
+                # committed; rolling the whole batch back would
+                # rewrite that history. Commit what landed, then
+                # surface the conflict.
+                cx.commit()
+                raise
             except BaseException:
                 cx.rollback()
                 raise
@@ -1204,10 +1215,16 @@ class World:
                 )
         if status == "COMMITTED" and idempotency_key is not None:
             hit = cx.execute(
-                "SELECT seq FROM idempotency WHERE key = ?",
+                "SELECT i.seq AS seq, v.state AS state FROM idempotency i"
+                " LEFT JOIN versions v ON v.seq = i.seq WHERE i.key = ?",
                 (idempotency_key,),
             ).fetchone()
             if hit is not None:
+                if hit["state"] != state_text:
+                    raise ConflictError(
+                        f"idempotency_key {idempotency_key!r} was already "
+                        f"used for a different payload at seq {hit['seq']}"
+                    )
                 return int(hit["seq"]), False
         seq = self._append(
             cx,
