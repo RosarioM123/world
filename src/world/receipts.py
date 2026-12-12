@@ -404,6 +404,13 @@ class SqliteReceiptStore:
         table_sql = (master[0][1] or "") if master else ""
         if "collate" in table_sql.lower():
             problems.append("receipts table declares a collation")
+        if "on conflict" in table_sql.lower():
+            # ON CONFLICT REPLACE silently overwrites the first
+            # receipt for a key; IGNORE returns a receipt that was
+            # never stored. Either breaks one-receipt-per-key.
+            problems.append("receipts table declares an on conflict clause")
+        if "without rowid" in table_sql.lower():
+            problems.append("receipts table is without rowid")
         if "check" in table_sql.lower():
             # A CHECK constraint can reject legitimate receipts
             # at insert, where the IntegrityError was misreported
