@@ -41,6 +41,21 @@ _COMPLETED = frozenset({tx.OBSERVED, tx.VERIFIED, tx.COMMITTED})
 _FAILED = frozenset({tx.ABORTED, tx.NEEDS_REVIEW})
 
 
+def _executed(record: dict[str, Any]) -> bool:
+    """The step's external action happened and may need undoing.
+
+    Observed, verified, and committed steps executed. So did a
+    needs_review step carrying a receipt: its verification failed,
+    but the money already moved. Treating it as merely failed let
+    a saga report compensated while that step was never undone.
+    A needs_review step without a receipt never confirmed
+    execution and is a failure trigger, not an undo target.
+    """
+    if record.get("status") in _COMPLETED:
+        return True
+    return record.get("status") == tx.NEEDS_REVIEW and record.get("receipt") is not None
+
+
 class SagaError(Exception):
     """A saga definition or operation was rejected."""
 
@@ -50,6 +65,8 @@ def _require_canonical(value: Any, label: str) -> str:
         raise ValueError(
             f"{label} must be a nonempty string without surrounding whitespace"
         )
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+        raise ValueError(f"{label} must not contain lone surrogates")
     return value
 
 
@@ -68,6 +85,9 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
     for i, step in enumerate(steps):
         if not isinstance(step, dict):
             raise TypeError(f"step {i} must be a dict")
+        unknown = set(step) - {"tx_id", "kind", "payload", "compensation"}
+        if unknown:
+            raise ValueError(f"step {i} has unknown keys {sorted(unknown)}")
         tx_id, kind, payload = step.get("tx_id"), step.get("kind"), step.get("payload")
         tx_id = _require_canonical(tx_id, f"step {i} tx_id")
         if tx_id in seen:
@@ -79,6 +99,10 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
         # Strict JSON upfront for every step and compensation, so
         # an invalid later payload cannot orphan earlier steps.
         payload = tx._strict_json_copy(payload, f"step {i} payload")
+        # Semantic policy fields too, for every step and every
+        # compensation, before create_saga proposes anything: an
+        # invalid max_attempts on step 3 used to orphan steps 1-2.
+        tx._validate_payload_semantics(payload)
         reserved = {"saga_id", "step_index"} & set(payload)
         if reserved:
             raise ValueError(
@@ -89,6 +113,11 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
         if compensation is not None:
             if not isinstance(compensation, dict):
                 raise TypeError(f"step {i} compensation must be a dict or None")
+            unknown = set(compensation) - {"kind", "payload"}
+            if unknown:
+                raise ValueError(
+                    f"step {i} compensation has unknown keys {sorted(unknown)}"
+                )
             _require_canonical(compensation.get("kind"), f"step {i} compensation kind")
             if not isinstance(compensation.get("payload"), dict):
                 raise TypeError(f"step {i} compensation payload must be a dict")
@@ -98,6 +127,7 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
                     compensation["payload"], f"step {i} compensation payload"
                 ),
             }
+            tx._validate_payload_semantics(compensation["payload"])
             reserved = {"saga_id", "compensates"} & set(compensation["payload"])
             if reserved:
                 raise ValueError(
@@ -132,7 +162,11 @@ def create_saga(
     w = world if isinstance(world, World) else World(world)
     if saga_id in _records(w.state()):
         raise SagaError(f"saga {saga_id!r} already exists")
-    existing = {r["tx_id"] for r in tx.list_transactions(w)}
+    existing = {
+        r["tx_id"]
+        for r in tx.list_transactions(w)
+        if isinstance(r, dict) and isinstance(r.get("tx_id"), str)
+    }
     collisions = [s["tx_id"] for s in clean if s["tx_id"] in existing]
     if collisions:
         raise SagaError(f"step transactions already exist: {collisions}")
@@ -180,75 +214,143 @@ def create_saga(
     raise SagaError(f"saga {saga_id!r} stayed contended")
 
 
+def _validate_saga_record(record: Any, saga_id: str) -> dict[str, Any]:
+    """Shape-check a stored saga; malformed means SagaError.
+
+    Stored records can be hand-edited or partially restored.
+    saga_status used to crash with raw KeyError or TypeError on
+    steps="nope" or a step without tx_id, hiding which saga was
+    bad. Legitimate records always carry this shape.
+    """
+    if not isinstance(record, dict):
+        raise SagaError(f"saga {saga_id!r} record is malformed: not a mapping")
+    problems: list[str] = []
+    if record.get("saga_id") != saga_id:
+        problems.append("saga_id does not match its record key")
+    try:
+        _require_canonical(record.get("actor"), "actor")
+    except ValueError:
+        problems.append("actor must be a canonical string")
+    if "compensating" in record and not isinstance(record["compensating"], bool):
+        problems.append("compensating must be a bool")
+    created = record.get("created_at")
+    if created is not None and (
+        isinstance(created, bool)
+        or not isinstance(created, (int, float))
+        or created != created
+        or created in (float("inf"), float("-inf"))
+    ):
+        problems.append("created_at must be a finite number")
+    steps = record.get("steps")
+    if not isinstance(steps, list) or not steps:
+        problems.append("steps must be a non-empty list")
+    else:
+        try:
+            _validate_steps(steps)
+        except (TypeError, ValueError) as exc:
+            problems.append(f"steps are malformed: {exc}")
+    if problems:
+        raise SagaError(
+            f"saga {saga_id!r} record is malformed: " + "; ".join(problems)
+        )
+    return record
+
+
 def get_saga(world: World | str, saga_id: str) -> dict[str, Any]:
     """Return a copy of one saga record. KeyError if unknown."""
+    _require_canonical(saga_id, "saga_id")
     w = world if isinstance(world, World) else World(world)
     records = _records(w.state())
     try:
-        return _deepcopy_state(records[saga_id])
+        record = records[saga_id]
     except KeyError:
         raise KeyError(f"unknown saga {saga_id!r}") from None
+    return _deepcopy_state(_validate_saga_record(record, saga_id))
+
+
+def _step_records(
+    world: World, saga: dict[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """Live step transaction records by tx_id; missing is SagaError."""
+    records: dict[str, dict[str, Any]] = {}
+    for step in saga["steps"]:
+        try:
+            records[step["tx_id"]] = tx.get_transaction(world, step["tx_id"])
+        except KeyError:
+            raise SagaError(
+                f"saga {saga['saga_id']!r} step transaction "
+                f"{step['tx_id']!r} is missing"
+            ) from None
+    return records
 
 
 def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
-    """Derive saga state from its step transactions' live statuses."""
+    """Derive saga state from its step transactions' live statuses.
+
+    ``compensated`` is strict: every executed step (including a
+    needs_review step carrying a receipt) has a committed
+    compensation, no executed step is uncompensatable, and no
+    duplicate compensation is still live. Anything short of that
+    is compensating, needs_compensation, or compensation_blocked,
+    never a silent compensated.
+    """
     w = world if isinstance(world, World) else World(world)
     saga = get_saga(w, saga_id)
+    records = _step_records(w, saga)
     completed, failed, pending = [], [], []
     for step in saga["steps"]:
-        status = tx.get_transaction(w, step["tx_id"])["status"]
+        status = records[step["tx_id"]].get("status")
         if status == tx.COMMITTED:
             completed.append(step["tx_id"])
         elif status in _FAILED:
             failed.append(step["tx_id"])
         else:
             pending.append(step["tx_id"])
-    statuses = {
-        step["tx_id"]: tx.get_transaction(w, step["tx_id"])["status"]
-        for step in saga["steps"]
-    }
+    executed = [step for step in saga["steps"] if _executed(records[step["tx_id"]])]
     uncompensatable = [
-        step["tx_id"]
-        for step in saga["steps"]
-        if statuses[step["tx_id"]] in _COMPLETED and step.get("compensation") is None
+        step["tx_id"] for step in executed if step.get("compensation") is None
     ]
-    needs_undo = any(status in _COMPLETED for status in statuses.values())
+    needs_undo = bool(executed)
+    inflight, committed_comp = _compensation_activity(w, saga)
+    progressing = _compensation_progressing(w, saga)
+    blocked = _compensation_blocked(w, saga, records)
+    done = _compensation_done(w, saga, records)
     if len(completed) == len(saga["steps"]):
-        # Every step committed, including a step that failed,
-        # triggered compensation, and later succeeded. Resolve to
-        # a terminal state instead of compensating forever, unless
-        # a valid compensation is still in flight.
-        inflight, committed_comp = _compensation_activity(w, saga)
         if inflight:
             overall = "compensating"
-        elif committed_comp:
+        elif committed_comp and done:
             overall = "compensated"
+        elif committed_comp and blocked:
+            overall = "compensation_blocked"
+        elif committed_comp:
+            overall = "needs_compensation"
         else:
             overall = "completed"
-    elif failed and needs_undo and _compensation_done(w, saga, statuses):
+    elif failed and needs_undo and done:
         # Derive from the compensation transactions themselves: a
         # correct compensation committed manually (flag never set,
         # begin_compensation a no-op) is compensated, not
         # needs_compensation forever.
         overall = "compensated"
-    elif saga.get("compensating") or (
-        failed and needs_undo and any(_compensation_activity(w, saga))
+    elif failed and needs_undo and progressing:
+        overall = "compensating"
+    elif failed and needs_undo and blocked:
+        # An executed step cannot be undone, or its compensation
+        # executed and failed verification: no new compensation
+        # transaction can fix that, so name it blocked instead of
+        # compensating forever. Re-verifying the compensation or
+        # resolving the step is the human path out.
+        overall = "compensation_blocked"
+    elif failed and needs_undo and (
+        saga.get("compensating") or inflight or committed_comp
     ):
         overall = "compensating"
-    elif (
-        failed
-        and needs_undo
-        and len(uncompensatable)
-        == sum(1 for status in statuses.values() if status in _COMPLETED)
-    ):
-        # Every completed step is uncompensatable: no compensation
-        # transaction can ever be proposed, so needs_compensation
-        # would be a permanent false promise. Name it blocked.
-        overall = "compensation_blocked"
     elif failed and needs_undo:
         overall = "needs_compensation"
     elif failed:
         overall = "failed"
+    elif inflight:
+        overall = "compensating"
     else:
         overall = "active"
     return {
@@ -288,9 +390,16 @@ def _compensation_records(
         # a same-kind squat refunding $1 for a declared $100 is
         # not a compensation and must not block the real one.
         # Canonical JSON keeps 1, True, and 1.0 distinct.
-        if isinstance(payload, dict) and tx._canonical_json(
-            payload
-        ) == tx._canonical_json(declared):
+        if not isinstance(payload, dict):
+            continue
+        try:
+            matches = tx._canonical_json(payload) == tx._canonical_json(declared)
+        except (TypeError, ValueError):
+            # A marker record whose payload cannot be canonicalized
+            # (huge int, non-JSON value in a tampered record) is a
+            # squat, not a crash for every saga read.
+            matches = False
+        if matches:
             out.append(record)
     return out
 
@@ -341,17 +450,72 @@ def _compensation_activity(world: World, saga: dict[str, Any]) -> tuple[bool, bo
     return inflight, committed
 
 
-def _compensation_done(
-    world: World, saga: dict[str, Any], statuses: dict[str, str]
+def _live_compensations(
+    world: World, saga: dict[str, Any], step: dict[str, Any]
+) -> list[dict[str, Any]]:
+    return [
+        record
+        for record in _compensation_records(world, saga["saga_id"], step)
+        if record.get("status") not in (tx.ABORTED, tx.COMMITTED)
+    ]
+
+
+def _compensation_progressing(world: World, saga: dict[str, Any]) -> bool:
+    """A live compensation that can still move without a human verdict."""
+    progressing = {tx.PROPOSED, tx.AUTHORIZED, tx.EXECUTING, tx.OBSERVED, tx.VERIFIED}
+    return any(
+        record.get("status") in progressing
+        for step in saga["steps"]
+        for record in _live_compensations(world, saga, step)
+    )
+
+
+def _compensation_blocked(
+    world: World,
+    saga: dict[str, Any],
+    step_records: dict[str, dict[str, Any]],
 ) -> bool:
-    """Every completed compensatable step has a committed compensation."""
-    done_any = False
+    """Executed work that no new compensation transaction can undo.
+
+    Either the step declared no compensation, or its compensation
+    already executed and landed in needs_review: planning a second
+    compensation could refund twice, so the saga is blocked on a
+    human re-verification, never silently compensated.
+    """
     for step in saga["steps"]:
-        if statuses[step["tx_id"]] not in _COMPLETED:
+        if not _executed(step_records[step["tx_id"]]):
             continue
         if step.get("compensation") is None:
+            return True
+        if any(
+            record.get("status") == tx.NEEDS_REVIEW
+            and record.get("receipt") is not None
+            for record in _compensation_records(world, saga["saga_id"], step)
+        ):
+            return True
+    return False
+
+
+def _compensation_done(
+    world: World,
+    saga: dict[str, Any],
+    step_records: dict[str, dict[str, Any]],
+) -> bool:
+    """Strictly compensated: every executed step undone, none live.
+
+    An executed uncompensatable step, an executed needs_review
+    step without a committed compensation, or a duplicate live
+    compensation that could still execute all mean not done.
+    """
+    done_any = False
+    for step in saga["steps"]:
+        if not _executed(step_records[step["tx_id"]]):
             continue
+        if step.get("compensation") is None:
+            return False
         comps = _compensation_records(world, saga["saga_id"], step)
+        if _live_compensations(world, saga, step):
+            return False
         if not any(c.get("status") == tx.COMMITTED for c in comps):
             return False
         done_any = True
@@ -359,7 +523,11 @@ def _compensation_done(
 
 
 def _fresh_compensation_id(world: World, step_tx_id: str) -> str:
-    existing = {r["tx_id"] for r in tx.list_transactions(world) if isinstance(r, dict)}
+    existing = {
+        r["tx_id"]
+        for r in tx.list_transactions(world)
+        if isinstance(r, dict) and isinstance(r.get("tx_id"), str)
+    }
     base = f"{step_tx_id}:compensate"
     if base not in existing:
         return base
@@ -370,44 +538,57 @@ def _fresh_compensation_id(world: World, step_tx_id: str) -> str:
 
 
 def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
-    """Reverse-order compensation plan for completed steps.
+    """Reverse-order compensation plan for executed steps.
 
     Compensation exists to undo a failure: with no failed step
-    (aborted or needs_review) the plan is empty, so a completed or
-    still-active saga never plans to undo itself. Steps whose
-    external action happened (observed, verified, or committed)
-    need undoing; steps that never executed do not. A completed
-    step without a declared compensation is named in
-    ``uncompensatable``. A step whose compensation transaction is
-    already in flight or committed is excluded, so the plan is
-    safe to recompute; a compensation that was itself aborted, or
-    whose conventional id was squatted by an unrelated transaction,
-    is replanned under a fresh id instead of blocking forever.
+    (aborted or needs_review) and no compensation already under
+    way, the plan is empty, so a completed or still-active saga
+    never plans to undo itself. Executed steps need undoing:
+    observed, verified, committed, and needs_review steps carrying
+    a receipt. An executed step without a declared compensation
+    is named in ``uncompensatable``. A step whose compensation is
+    in flight, committed, duplicated live, or executed into
+    needs_review is named in ``blocked`` when it needs a human
+    verdict and is never replanned, so a second refund cannot be
+    proposed while the first may already have happened. A
+    compensation that was itself aborted, or whose conventional
+    id was squatted by an unrelated transaction, is replanned
+    under a fresh id instead of blocking forever.
     """
     w = world if isinstance(world, World) else World(world)
     saga = get_saga(w, saga_id)
-    statuses = {
-        step["tx_id"]: tx.get_transaction(w, step["tx_id"])["status"]
-        for step in saga["steps"]
-    }
-    if not any(status in _FAILED for status in statuses.values()):
+    records = _step_records(w, saga)
+    failed = any(
+        record.get("status") in _FAILED for record in records.values()
+    )
+    under_way = bool(saga.get("compensating")) or any(
+        _compensation_records(w, saga_id, step) for step in saga["steps"]
+    )
+    if not failed and not under_way:
         return {"plan": [], "uncompensatable": [], "blocked": []}
     plan: list[dict[str, Any]] = []
     uncompensatable: list[str] = []
     blocked: list[str] = []
     for step in reversed(saga["steps"]):
-        if statuses[step["tx_id"]] not in _COMPLETED:
+        if not _executed(records[step["tx_id"]]):
             continue
         compensation = step.get("compensation")
         if compensation is None:
             uncompensatable.append(step["tx_id"])
             continue
+        comps = _compensation_records(w, saga_id, step)
+        live = _live_compensations(w, saga, step)
+        committed = any(c.get("status") == tx.COMMITTED for c in comps)
+        review = any(c.get("status") == tx.NEEDS_REVIEW for c in comps)
         if _squatted_compensations(w, saga_id, step):
             # Marker squat by an unrelated transaction: name it
             # blocked and still plan the real compensation under
             # a fresh id below.
             blocked.append(step["tx_id"])
-        comps = _compensation_records(w, saga_id, step)
+        elif review or len(live) > 1 or (committed and live):
+            # Executed into review, or a duplicate is still live:
+            # a human resolves the existing compensation first.
+            blocked.append(step["tx_id"])
         if any(c.get("status") != tx.ABORTED for c in comps):
             continue  # in flight or done; recomputing stays a no-op
         plan.append(
@@ -430,8 +611,9 @@ def begin_compensation(
 ) -> list[str]:
     """Propose compensation transactions in plan order; return new ids.
 
-    Refused when no step has failed: compensating a completed or
-    still-active saga would undo work nobody asked to undo.
+    Refused when no step has failed and no compensation is under
+    way: compensating a completed or still-active saga would undo
+    work nobody asked to undo.
     Idempotent: a second call proposes nothing new, because the
     plan excludes steps whose compensation is already in flight.
     """
@@ -440,10 +622,12 @@ def begin_compensation(
         registry.require(actor, Permission.PROPOSE)
     w = world if isinstance(world, World) else World(world)
     saga = get_saga(w, saga_id)
-    statuses = [
-        tx.get_transaction(w, step["tx_id"])["status"] for step in saga["steps"]
-    ]
-    if not any(status in _FAILED for status in statuses):
+    records = _step_records(w, saga)
+    failed = any(record.get("status") in _FAILED for record in records.values())
+    under_way = bool(saga.get("compensating")) or any(
+        _compensation_records(w, saga_id, step) for step in saga["steps"]
+    )
+    if not failed and not under_way:
         raise SagaError(f"saga {saga_id!r} has no failed step; nothing to compensate")
     plan = plan_compensation(w, saga_id)["plan"]
     created: list[str] = []
@@ -473,7 +657,7 @@ def begin_compensation(
             records = _records(doc)
             if saga_id not in records:
                 raise SagaError(f"saga {saga_id!r} disappeared")
-            record = _deepcopy_state(records[saga_id])
+            record = _deepcopy_state(_validate_saga_record(records[saga_id], saga_id))
             if record.get("compensating") is True and not created:
                 break
             record["compensating"] = True
