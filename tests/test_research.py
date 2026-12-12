@@ -221,12 +221,16 @@ def test_affected_by_evidence_direct_and_transitive():
     }
 
 
-def test_affected_by_evidence_empty_when_unreferenced():
+def test_affected_by_evidence_valuation_reaches_thesis():
+    # Pin updated Day 31 10am: the old pin asserted the valuation
+    # evidence was unreferenced, which was the bug; the builder now
+    # links it to the thesis, so impact reaches the thesis and the
+    # tasks serving it.
     state = _impact_state()
     impact = affected_by_evidence(state, "valuation-1")
-    assert impact["decisions"] == []
+    assert [d.id for d in impact["decisions"]] == ["thesis"]
     assert impact["assumptions"] == []
-    assert impact["tasks"] == []
+    assert {t.id for t in impact["tasks"]} == {"t-funding", "t-note"}
 
 
 def test_affected_by_evidence_unknown_id_raises():
@@ -246,8 +250,9 @@ def test_thesis_challenge_report_flags_weak_spots():
     )
     state.tasks.append(Task(title="Blocked check", id="t-blocked", status="blocked"))
     report = thesis_challenge_report(state)
-    assert report["unsupported_decisions"][0]["decision_id"] == "thesis"
-    assert report["unsupported_decisions"][0]["kind"] == "no_evidence"
+    # Pin updated Day 31 10am: the thesis used to read no_evidence
+    # because the builder left its valuation evidence unlinked.
+    assert report["unsupported_decisions"] == []
     assert report["proposed_decisions"] == ["thesis"]
     assert report["low_confidence_assumptions"] == ["a-unchecked"]
     assert report["invalidated_assumptions"] == []

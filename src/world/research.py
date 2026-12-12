@@ -179,6 +179,11 @@ def new_research_project(
                 rationale=thesis_rationale,
                 id=THESIS_ID,
                 status="proposed",
+                # The valuation is the thesis basis: unlinked, it
+                # reached no decision, so support checks read the
+                # thesis as citing nothing and evidence impact
+                # missed it entirely.
+                evidence_ids=[VALUATION_ID] if evidence else [],
             )
         ],
         evidence=evidence,
