@@ -1666,8 +1666,11 @@ def packet_from_state(
       errors carry only the first two kinds.
 
     ``next_action`` is the first ``next_actions`` entry when one
-    exists, else the title of the first remaining task in listed
-    order, else None. The packet is a reading view, not a state to
+    exists, else the title of the first remaining task that can
+    actually start (not blocked, and every ``depends_on`` task
+    done) in listed order, else None: naming a blocked task as the
+    next action sends the successor at work it cannot do. The
+    packet is a reading view, not a state to
     save back: it is built from the state, never written into it.
     """
     if not isinstance(state, AgentState):
@@ -1830,10 +1833,15 @@ def packet_from_state(
         )
     if state.next_actions:
         next_action: str | None = state.next_actions[0]
-    elif remaining:
-        next_action = str(remaining[0]["title"])
     else:
-        next_action = None
+        done_ids = {t.id for t in state.tasks if t.status == "done" and t.id}
+        actionable = [
+            t
+            for t in state.tasks
+            if t.status in ("proposed", "in_progress")
+            and all(dep in done_ids for dep in t.depends_on)
+        ]
+        next_action = actionable[0].title if actionable else None
     packet: dict[str, Any] = {
         "format": PACKET_FORMAT,
         "world": world_name,
