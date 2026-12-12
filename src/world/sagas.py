@@ -352,10 +352,16 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
             overall = "needs_compensation"
         else:
             overall = "completed"
-    elif failed and needs_undo and done and pending:
-        # Every executed step is undone, but a step is still
-        # live: it may yet execute and need undoing itself, so
-        # compensated would be a claim the saga cannot make yet.
+    elif failed and needs_undo and done and any(
+        records[step["tx_id"]].get("status") not in (tx.COMMITTED, *_FAILED)
+        and not _executed(records[step["tx_id"]])
+        for step in saga["steps"]
+    ):
+        # Every executed step is undone, but an unsettled step
+        # (proposed, authorized, executing) may yet execute and
+        # need undoing itself, so compensated would be a claim
+        # the saga cannot make yet. An observed step already
+        # compensated is settled and does not block.
         overall = "compensating"
     elif failed and needs_undo and done:
         # Derive from the compensation transactions themselves: a
