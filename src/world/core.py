@@ -1188,7 +1188,50 @@ class World:
                     raise
                 time.sleep(0.1)
         cx.row_factory = sqlite3.Row
+        try:
+            self._validate_schema_objects(cx)
+        except BaseException:
+            cx.close()
+            raise
         return cx
+
+    @staticmethod
+    def _validate_schema_objects(cx: sqlite3.Connection) -> None:
+        """Reject planted triggers, views, and indexes, fail closed.
+
+        A trigger on ``versions`` (or checkpoints, idempotency,
+        field_keys, world_meta) can rewrite or delete rows inside
+        an otherwise legitimate write, and a view shadowing an
+        expected table makes ``CREATE TABLE IF NOT EXISTS`` a
+        no-op and hijacks the name. The legitimate schema has no
+        triggers, no views, and no explicit indexes, so any of
+        them is out-of-band tampering or a foreign database.
+        Checked on every connect, not only at open, so an object
+        planted under a live handle is caught by the next
+        operation instead of being written through. Extra tables
+        are allowed (sidecars); triggers and views are not,
+        wherever they sit. This detects tampering, it does not
+        undo writes a trigger already made: ``verify`` and the
+        signed chain remain the evidence for those.
+        """
+        rows = cx.execute(
+            "SELECT type, name, tbl_name FROM sqlite_master "
+            "WHERE type IN ('trigger', 'view') "
+            "OR (type = 'index' AND name NOT LIKE 'sqlite_autoindex%' "
+            "AND tbl_name IN ('versions', 'checkpoints', 'idempotency', "
+            "'field_keys', 'world_meta'))"
+        ).fetchall()
+        problems = [
+            f"unexpected {row['type']} {row['name']!r} on {row['tbl_name']!r}"
+            for row in rows
+        ]
+        if problems:
+            raise ValueError(
+                "world database schema validation failed: "
+                + "; ".join(sorted(problems))
+                + " (planted schema objects are refused; inspect "
+                "sqlite_master and remove them out of band)"
+            )
 
     def _latest_committed(self, cx: sqlite3.Connection) -> sqlite3.Row | None:
         return cx.execute(

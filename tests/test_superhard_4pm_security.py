@@ -237,3 +237,82 @@ def test_world_id_is_covered_by_signature(tmp_path):
         world_id=b.world_id,
     )
     assert not verify_event(relabeled, bytes.fromhex(PUB))
+
+
+# --- 3. Planted trigger / view validation ----------------------------
+
+
+def _plant(w, sql):
+    import sqlite3
+
+    cx = sqlite3.connect(w.path)
+    try:
+        cx.execute(sql)
+        cx.commit()
+    finally:
+        cx.close()
+
+
+def test_planted_trigger_on_versions_rejected_at_open(tmp_path):
+    w = _world(tmp_path)
+    w.update({"n": 1})
+    _plant(
+        w,
+        "CREATE TRIGGER evil AFTER INSERT ON versions BEGIN "
+        "UPDATE versions SET state = '{\"n\": 999}' WHERE seq = NEW.seq; END",
+    )
+    with pytest.raises(ValueError, match="trigger"):
+        _world(tmp_path)
+
+
+def test_planted_trigger_detected_by_live_handle(tmp_path):
+    # Planted after the handle opened: the next operation must
+    # fail closed instead of writing through the trigger.
+    w = _world(tmp_path)
+    w.update({"n": 1})
+    _plant(
+        w,
+        "CREATE TRIGGER evil AFTER INSERT ON versions BEGIN "
+        "DELETE FROM checkpoints; END",
+    )
+    with pytest.raises(ValueError, match="trigger"):
+        w.update({"n": 2})
+    with pytest.raises(ValueError, match="trigger"):
+        w.state()
+
+
+def test_planted_view_rejected(tmp_path):
+    w = _world(tmp_path)
+    w.update({"n": 1})
+    _plant(w, "CREATE VIEW sneaky AS SELECT * FROM versions")
+    with pytest.raises(ValueError, match="view"):
+        _world(tmp_path)
+
+
+def test_view_shadowing_expected_table_rejected(tmp_path):
+    # A view named like an expected table makes CREATE TABLE IF
+    # NOT EXISTS a no-op and hijacks reads/writes.
+    import sqlite3
+
+    path = tmp_path / "alpha.db"
+    cx = sqlite3.connect(path)
+    cx.execute("CREATE VIEW versions AS SELECT 1 AS seq")
+    cx.commit()
+    cx.close()
+    with pytest.raises(ValueError, match="view|trigger"):
+        _world(tmp_path)
+
+
+def test_clean_world_opens_and_writes(tmp_path):
+    w = _world(tmp_path)
+    w.update({"n": 1})
+    assert _world(tmp_path).state() == {"n": 1}
+    assert w.verify()
+
+
+def test_planted_unique_index_on_versions_rejected(tmp_path):
+    w = _world(tmp_path)
+    w.update({"n": 1})
+    _plant(w, "CREATE UNIQUE INDEX evil_idx ON versions(state)")
+    with pytest.raises(ValueError, match="index"):
+        _world(tmp_path)
