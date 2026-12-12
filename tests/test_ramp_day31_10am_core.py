@@ -103,8 +103,10 @@ def _two_envelopes_same_field(tmp_path):
     state, records = w.encrypt_fields(
         MASTER, {"a": {"b": "nested-secret"}}, ["a.b"]
     )
-    flat, flat_records = w.encrypt_fields(MASTER, {"a.b": "flat-secret"}, ["a.b"])
-    state["a.b"] = flat["a.b"]
+    flat, flat_records = w.encrypt_fields(
+        MASTER, {"a": {"b": "flat-secret"}}, ["a.b"]
+    )
+    state["a.b"] = flat["a"]["b"]
     w.store_field_keys(records + flat_records)
     seq = w.update(state)
     return w, seq, records + flat_records

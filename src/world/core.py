@@ -554,6 +554,86 @@ def _envelopes_at_field(state: Any, field: str) -> list[dict[str, Any]]:
     return found
 
 
+_KEY_FP_RE = re.compile(r"[0-9a-f]{16}")
+_FIELD_KEY_FIELDS = {"key_id", "seq", "field", "wrapped_key", "key_fp", "created_at"}
+
+
+def _validate_field_key_record(
+    record: Any, seq_override: int | None = None
+) -> tuple[Any, ...]:
+    """Validate one escrow record; return its storage row tuple.
+
+    Escrow used to accept empty fields, a non-fingerprint key_fp,
+    a wrapped_key that was not an envelope at all, and out-of-range
+    seq values: the record stored fine and only failed (or crashed
+    with a raw JSON error) when someone tried to decrypt or redact.
+    """
+    if not isinstance(record, dict):
+        raise TypeError(f"key record must be a dict, got {type(record).__name__}")
+    unknown = set(record) - _FIELD_KEY_FIELDS
+    if unknown:
+        raise ValueError(f"key record has unknown fields {sorted(unknown)}")
+    for name in ("key_id", "field", "wrapped_key", "key_fp", "created_at"):
+        if name not in record:
+            raise ValueError(f"key record is missing {name!r}")
+        _require_str(record[name], name)
+        _reject_surrogates(record[name], name)
+        if not record[name]:
+            raise ValueError(f"{name} must not be empty")
+    if _KEY_FP_RE.fullmatch(record["key_fp"]) is None:
+        raise ValueError("key_fp must be a 16-char hex fingerprint")
+    try:
+        datetime.fromisoformat(record["created_at"])
+    except ValueError:
+        raise ValueError("created_at must be an ISO timestamp") from None
+    try:
+        wrapped = json.loads(record["wrapped_key"])
+    except ValueError:
+        raise ValueError("wrapped_key must be a JSON envelope") from None
+    if (
+        not isinstance(wrapped, dict)
+        or set(wrapped) != {"__enc", "nonce", "ct", "tag"}
+        or not _fieldcrypto.is_full_envelope(wrapped)
+    ):
+        raise ValueError("wrapped_key must be a complete encryption envelope")
+    rec_seq = seq_override if seq_override is not None else record.get("seq")
+    if rec_seq is not None:
+        _require_int(rec_seq, "seq")
+        if rec_seq < 1 or rec_seq > _SQLITE_INT_MAX:
+            raise ValueError(f"seq must be between 1 and {_SQLITE_INT_MAX}")
+    return (
+        record["key_id"],
+        rec_seq,
+        record["field"],
+        record["wrapped_key"],
+        record["key_fp"],
+        record["created_at"],
+    )
+
+
+def _unwrap_wrapped_key(master: bytes, wrapped_text: Any, key_id: str) -> bytes:
+    """Unwrap an escrowed data key; clean DecryptionError on damage.
+
+    A malformed stored wrapped_key used to leak a raw
+    json.JSONDecodeError (or TypeError on a BLOB) from decrypt and
+    redact paths instead of the documented DecryptionError.
+    """
+    try:
+        wrapped = json.loads(wrapped_text) if isinstance(wrapped_text, str) else None
+    except ValueError:
+        wrapped = None
+    if not isinstance(wrapped, dict):
+        raise _fieldcrypto.DecryptionError(
+            f"cannot unwrap field key {key_id}: malformed wrapped key"
+        )
+    try:
+        return _fieldcrypto.decrypt(master, wrapped, f"wrap:{key_id}".encode())
+    except _fieldcrypto.DecryptionError as e:
+        raise _fieldcrypto.DecryptionError(
+            f"cannot unwrap field key {key_id}: {e}"
+        ) from e
+
+
 def _genesis_prev_hash(name: str) -> str:
     return hashlib.sha256(f"world-genesis:{name}".encode()).hexdigest()
 
@@ -2106,37 +2186,16 @@ class World:
         rows: list[tuple[Any, ...]] = []
         seen: dict[str, tuple[Any, ...]] = {}
         for record in key_records:
-            if not isinstance(record, dict):
-                raise TypeError(
-                    f"key record must be a dict, got {type(record).__name__}"
-                )
-            for name in ("key_id", "field", "wrapped_key", "key_fp", "created_at"):
-                if name not in record:
-                    raise ValueError(f"key record is missing {name!r}")
-                _require_str(record[name], name)
-                _reject_surrogates(record[name], name)
-            if not record["key_id"]:
-                raise ValueError("key_id must not be empty")
-            rec_seq = seq if seq is not None else record.get("seq")
-            if rec_seq is not None:
-                _require_int(rec_seq, "seq")
-            row = (
-                record["key_id"],
-                rec_seq,
-                record["field"],
-                record["wrapped_key"],
-                record["key_fp"],
-                record["created_at"],
-            )
-            prior = seen.get(record["key_id"])
+            row = _validate_field_key_record(record, seq)
+            prior = seen.get(row[0])
             if prior is not None:
                 if prior != row:
                     raise ValueError(
                         f"conflicting key records for key_id "
-                        f"{record['key_id']!r} in one batch"
+                        f"{row[0]!r} in one batch"
                     )
                 continue
-            seen[record["key_id"]] = row
+            seen[row[0]] = row
             rows.append(row)
         if not rows:
             return
@@ -2275,16 +2334,7 @@ class World:
                 field="",
             )
         master = _require_bytes_like(master_key, "master_key")
-        try:
-            data_key = _fieldcrypto.decrypt(
-                master,
-                json.loads(str(row["wrapped_key"])),
-                f"wrap:{key_id}".encode(),
-            )
-        except _fieldcrypto.DecryptionError as e:
-            raise _fieldcrypto.DecryptionError(
-                f"cannot unwrap field key {key_id}: {e}"
-            ) from e
+        data_key = _unwrap_wrapped_key(master, row["wrapped_key"], key_id)
         return data_key, {"field": str(row["field"])}
 
     def decrypt_fields(
@@ -2362,11 +2412,11 @@ class World:
         envelopes = _envelopes_at_field(state, field)
         if not envelopes:
             raise ValueError(f"field {field!r} is not encrypted at version {seq}")
-        value = envelopes[0]
-        shape_error = _envelope_shape_error(value)
-        if shape_error is not None or not _fieldcrypto.is_full_envelope(value):
-            raise ValueError(f"field {field!r}: malformed envelope")
-        return value, str(value["key_id"])
+        for value in envelopes:
+            shape_error = _envelope_shape_error(value)
+            if shape_error is not None or not _fieldcrypto.is_full_envelope(value):
+                raise ValueError(f"field {field!r}: malformed envelope")
+        return envelopes[0], str(envelopes[0]["key_id"])
 
     def redact(self, seq: int, field: str, master_key: bytes) -> dict[str, Any]:
         """Crypto-shred one encrypted field: destroy its data key.
@@ -2383,44 +2433,100 @@ class World:
         receipt and no key row exists for the ``key_id``.
         """
         master = _require_bytes_like(master_key, "master_key")
-        _, key_id = self._envelope_at(seq, field)
-        return self._redact_key(seq, field, key_id, master)
+        # A dotted key and a nested path can both carry an envelope
+        # for the same field name ({"a.b": env1, "a": {"b": env2}}).
+        # Shredding only the first left the second decryptable while
+        # redaction_status reported the field redacted.
+        state = self.proposal(seq)["state"] if self._proposal_exists(seq) else None
+        if state is None:
+            raise ValueError(f"no committed version {seq}")
+        envelopes = _envelopes_at_field(state, field)
+        if not envelopes:
+            raise ValueError(f"field {field!r} is not encrypted at version {seq}")
+        key_ids: list[str] = []
+        for value in envelopes:
+            shape_error = _envelope_shape_error(value)
+            if shape_error is not None or not _fieldcrypto.is_full_envelope(value):
+                raise ValueError(f"field {field!r}: malformed envelope")
+            if str(value["key_id"]) not in key_ids:
+                key_ids.append(str(value["key_id"]))
+        receipts = self._redact_keys(
+            [(seq, field, key_id) for key_id in key_ids], master, skip_missing=False
+        )
+        receipt = receipts[0]
+        if len(receipts) > 1:
+            receipt = {**receipt, "also_redacted": receipts[1:]}
+        return receipt
 
-    def _redact_key(
-        self, seq: int, field: str, key_id: str, master: bytes
-    ) -> dict[str, Any]:
-        with closing(self._connect()) as cx:
-            row = cx.execute(
-                "SELECT wrapped_key, key_fp FROM field_keys WHERE key_id = ?",
-                (key_id,),
-            ).fetchone()
-        if row is None:
-            raise RedactedError(
-                f"field {field!r} at version {seq} is already redacted",
-                key_id=key_id,
-                field=field,
-            )
-        # Authorization: only the master-key holder can shred.
+    def _proposal_exists(self, seq: int) -> bool:
         try:
-            _fieldcrypto.decrypt(
-                master,
-                json.loads(str(row["wrapped_key"])),
-                f"wrap:{key_id}".encode(),
-            )
-        except _fieldcrypto.DecryptionError as e:
-            raise _fieldcrypto.DecryptionError(
-                f"redaction refused (wrong master key): {e}"
-            ) from e
+            self.proposal(seq)
+        except (KeyError, TypeError, ValueError):
+            return False
+        return True
+
+    def _redact_keys(
+        self,
+        items: list[tuple[int, str, str]],
+        master: bytes,
+        *,
+        skip_missing: bool,
+    ) -> list[dict[str, Any]]:
+        """Shred several keys atomically: authorize all, then delete all.
+
+        The per-key loop deleted earlier keys before discovering a
+        later key was wrapped under a different master, so a failed
+        sweep still destroyed key material. Here every present key
+        is unwrapped (the authorization step) inside one write
+        transaction before any delete runs.
+        """
+        receipts: list[dict[str, Any]] = []
         with closing(self._connect()) as cx:
-            cx.execute("DELETE FROM field_keys WHERE key_id = ?", (key_id,))
-            cx.commit()
-        return {
-            "seq": seq,
-            "field": field,
-            "key_id": key_id,
-            "key_fp": str(row["key_fp"]),
-            "redacted_at": _utcnow(),
-        }
+            cx.execute("BEGIN IMMEDIATE")
+            try:
+                present: list[tuple[int, str, str, Any]] = []
+                for seq, field, key_id in items:
+                    row = cx.execute(
+                        "SELECT wrapped_key, key_fp FROM field_keys"
+                        " WHERE key_id = ?",
+                        (key_id,),
+                    ).fetchone()
+                    if row is None:
+                        if skip_missing:
+                            continue
+                        raise RedactedError(
+                            f"field {field!r} at version {seq} is "
+                            "already redacted",
+                            key_id=key_id,
+                            field=field,
+                        )
+                    present.append((seq, field, key_id, row))
+                for seq, field, key_id, row in present:
+                    try:
+                        _unwrap_wrapped_key(master, row["wrapped_key"], key_id)
+                    except _fieldcrypto.DecryptionError as e:
+                        raise _fieldcrypto.DecryptionError(
+                            f"redaction refused (wrong master key): {e}"
+                        ) from e
+                for seq, field, key_id, row in present:
+                    cx.execute(
+                        "DELETE FROM field_keys WHERE key_id = ?", (key_id,)
+                    )
+                    receipts.append(
+                        {
+                            "seq": seq,
+                            "field": field,
+                            "key_id": key_id,
+                            "key_fp": str(row["key_fp"]),
+                            "redacted_at": _utcnow(),
+                        }
+                    )
+            except BaseException:
+                cx.rollback()
+                raise
+            else:
+                cx.commit()
+        return receipts
 
     def redact_field(self, field: str, master_key: bytes) -> list[dict[str, Any]]:
         """Redact ``field`` at every version where it is encrypted.
@@ -2463,25 +2569,43 @@ class World:
                     if key_id not in seen_keys:
                         seen_keys.add(key_id)
                         hits.append((int(r["seq"]), key_id))
-        receipts: list[dict[str, Any]] = []
-        for seq, key_id in hits:
-            try:
-                receipts.append(self._redact_key(seq, field, key_id, master))
-            except RedactedError:
-                continue  # already shredded
-        return receipts
+        if not hits:
+            return []
+        return self._redact_keys(
+            [(seq, field, key_id) for seq, key_id in hits],
+            master,
+            skip_missing=True,
+        )
 
     def redaction_status(self, seq: int, field: str) -> str:
-        """``"active"`` | ``"redacted"`` | ``"not-encrypted"``."""
+        """``"active"`` | ``"redacted"`` | ``"not-encrypted"``.
+
+        Active while any envelope at the field still has escrowed
+        key material; a second envelope under a dotted key must not
+        hide behind the first envelope's redaction.
+        """
         try:
-            _, key_id = self._envelope_at(seq, field)
-        except ValueError:
+            state = self.proposal(seq)["state"]
+        except (KeyError, TypeError, ValueError):
+            return "not-encrypted"
+        envelopes = _envelopes_at_field(state, field)
+        key_ids = []
+        for value in envelopes:
+            if _envelope_shape_error(value) is not None or not (
+                _fieldcrypto.is_full_envelope(value)
+            ):
+                return "not-encrypted"
+            key_ids.append(str(value["key_id"]))
+        if not key_ids:
             return "not-encrypted"
         with closing(self._connect()) as cx:
-            row = cx.execute(
-                "SELECT 1 FROM field_keys WHERE key_id = ?", (key_id,)
-            ).fetchone()
-        return "active" if row else "redacted"
+            for key_id in key_ids:
+                row = cx.execute(
+                    "SELECT 1 FROM field_keys WHERE key_id = ?", (key_id,)
+                ).fetchone()
+                if row:
+                    return "active"
+        return "redacted"
 
     @staticmethod
     def _merkle_parent(left: bytes, right: bytes) -> bytes:
