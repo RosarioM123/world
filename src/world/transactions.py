@@ -861,28 +861,59 @@ def verify(
     # receipt for this transaction there is nothing to verify,
     # whatever the status claims.
     _validate_stored_receipt(current)
+    # Invoke the callback exactly once, outside the optimistic
+    # write: _mutate recomputes its change on contention, so a
+    # callback inside it ran again per retry and a side-effecting
+    # or nondeterministic check could flip its own verdict. The
+    # verdict is pinned to the receipt and payload actually
+    # checked; if either changed meanwhile, refuse and let the
+    # caller re-verify against the new evidence.
+    checked_status = current["status"]
+    checked_receipt = _canonical_json(_strict_json_copy(current["receipt"], "receipt"))
+    checked_payload = _canonical_json(_strict_json_copy(current["payload"]))
+    failure_reason: str | None = None
+    try:
+        ok = check(
+            _deepcopy_state(current["receipt"]),
+            _deepcopy_state(current["payload"]),
+        )
+    except Exception as e:  # noqa: BLE001 - a crashing check is unknown
+        ok = False
+        failure_reason = f"verification check raised: {e}"
+    if failure_reason is None and not isinstance(ok, bool):
+        raise TypeError(
+            f"verification check must return a bool, got {type(ok).__name__}"
+        )
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
-        if record["status"] not in (OBSERVED, NEEDS_REVIEW):
+        if record["status"] != checked_status:
             raise TransactionError(
-                f"only an observed transaction can be verified, "
-                f"this one is {record['status']}"
+                f"transaction {tx_id!r} changed during verification; "
+                "re-verify against the current record"
             )
         _validate_stored_receipt(record)
-        try:
-            ok = check(
-                _deepcopy_state(record["receipt"]),
-                _deepcopy_state(record["payload"]),
+        if (
+            _canonical_json(_strict_json_copy(record["receipt"], "receipt"))
+            != checked_receipt
+            or _canonical_json(_strict_json_copy(record["payload"]))
+            != checked_payload
+        ):
+            raise TransactionError(
+                f"transaction {tx_id!r} changed during verification; "
+                "re-verify against the current record"
             )
-        except Exception as e:  # noqa: BLE001 - a crashing check is unknown
-            record = _move(record, NEEDS_REVIEW)
-            record["review_reason"] = f"verification check raised: {e}"
+        if ok:
+            record = _move(record, VERIFIED)
+            # A passing verdict resolves the review; a stale
+            # review_reason on a verified or committed record
+            # reads as a live objection that no longer exists.
+            record.pop("review_reason", None)
             return record
-        if not isinstance(ok, bool):
-            raise TypeError(
-                f"verification check must return a bool, got {type(ok).__name__}"
-            )
-        return _move(record, VERIFIED if ok else NEEDS_REVIEW)
+        record = _move(record, NEEDS_REVIEW)
+        record["review_reason"] = (
+            failure_reason or "verification check returned false"
+        )
+        return record
 
     return _mutate(w, tx_id, actor, f"verify transaction {tx_id}", change)
 
