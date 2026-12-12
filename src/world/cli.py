@@ -465,19 +465,26 @@ def _envelope_key_ids(state: Any, prefix: str = "") -> list[tuple[str, str]]:
     # directly in a list is found too; the recursive walk checked
     # dict values only and silently missed those.
     found: list[tuple[str, str]] = []
-    stack: list[tuple[str, Any, str]] = [("node", state, prefix)]
+    # None marks the root when no prefix is given: "" as the root
+    # path collapsed a leading empty-string key, reporting an
+    # envelope at {"": {"a": env}} as field "a" instead of ".a".
+    root: str | None = prefix if prefix else None
+    stack: list[tuple[str, Any, str | None]] = [("node", state, root)]
     while stack:
         kind, node, path = stack.pop()
         if kind == "found":
-            found.append((path, node))
+            found.append((path or "", node))
             continue
         if isinstance(node, dict):
             items = [
-                (value, f"{path}.{key}" if path else str(key))
+                (value, str(key) if path is None else f"{path}.{key}")
                 for key, value in node.items()
             ]
         elif isinstance(node, list):
-            items = [(value, f"{path}.{i}") for i, value in enumerate(node)]
+            items = [
+                (value, str(i) if path is None else f"{path}.{i}")
+                for i, value in enumerate(node)
+            ]
         else:
             items = []
         for value, child_path in reversed(items):

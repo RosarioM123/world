@@ -589,17 +589,23 @@ def _envelopes_at_field(state: Any, field: str) -> list[dict[str, Any]]:
     shredded while it still decrypted.
     """
     found: list[dict[str, Any]] = []
-    stack: list[tuple[Any, str]] = [(state, "")]
+    # None marks the root: using "" as the root path collapsed a
+    # leading empty-string key, so an envelope at {"": {"a": env}}
+    # was found for field "a" instead of ".a" and redact_field
+    # (".a") shredded nothing while reporting success.
+    stack: list[tuple[Any, str | None]] = [(state, None)]
     while stack:
         node, path = stack.pop()
-        if path == field and _fieldcrypto.is_envelope(node):
+        if path is not None and path == field and _fieldcrypto.is_envelope(node):
             found.append(node)
         if isinstance(node, dict):
             for key, value in reversed(list(node.items())):
-                stack.append((value, f"{path}.{key}" if path else str(key)))
+                child = str(key) if path is None else f"{path}.{key}"
+                stack.append((value, child))
         elif isinstance(node, list):
             for i in reversed(range(len(node))):
-                stack.append((node[i], f"{path}.{i}" if path else str(i)))
+                child = str(i) if path is None else f"{path}.{i}"
+                stack.append((node[i], child))
     return found
 
 
@@ -2244,6 +2250,12 @@ class World:
         for field in field_list:
             _require_str(field, "field")
             _reject_surrogates(field, "field")
+            if not field:
+                # An empty field produced key records that
+                # store_field_keys refuses (field must not be
+                # empty), so the envelope could never be escrowed
+                # or decrypted. Refuse before encrypting.
+                raise ValueError("field must not be empty")
         # Overlapping fields (ancestor/descendant, or duplicates)
         # cannot round-trip: encrypting "a" after "a.b" wraps the
         # inner envelope, and decryption stops at the outer one,
