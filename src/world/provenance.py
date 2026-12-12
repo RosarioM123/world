@@ -758,23 +758,55 @@ def state_diff(
         ("verifications", before.verifications, after.verifications),
     )
     for name, before_items, after_items in sections:
-        before_by_id = {i.id: i.to_dict() for i in before_items if i.id}
-        after_by_id = {i.id: i.to_dict() for i in after_items if i.id}
-        added = [after_by_id[i] for i in after_by_id if i not in before_by_id]
-        removed = [before_by_id[i] for i in before_by_id if i not in after_by_id]
-        changed = [
-            {
-                "id": i,
-                "before": before_by_id[i],
-                "after": after_by_id[i],
-            }
-            for i in after_by_id
-            if i in before_by_id and before_by_id[i] != after_by_id[i]
-        ]
+        from collections import Counter
+
+        def grouped(items: list[Any]) -> dict[str, list[dict[str, Any]]]:
+            out: dict[str, list[dict[str, Any]]] = {}
+            for item in items:
+                if item.id:
+                    out.setdefault(item.id, []).append(item.to_dict())
+            return out
+
+        before_groups = grouped(before_items)
+        after_groups = grouped(after_items)
+        added: list[dict[str, Any]] = []
+        removed: list[dict[str, Any]] = []
+        changed: list[dict[str, Any]] = []
+        for entity_id, after_group in after_groups.items():
+            before_group = before_groups.get(entity_id)
+            if before_group is None:
+                added.extend(after_group)
+            elif len(before_group) == 1 and len(after_group) == 1:
+                if before_group[0] != after_group[0]:
+                    changed.append(
+                        {
+                            "id": entity_id,
+                            "before": before_group[0],
+                            "after": after_group[0],
+                        }
+                    )
+            else:
+                # Duplicate ids in a section: a plain id dict kept
+                # only the last copy, so removing one of two
+                # same-id entities diffed as no change at all.
+                # Compare the group as a multiset, like anonymous
+                # entities below.
+                before_counter = Counter(
+                    json.dumps(d, sort_keys=True) for d in before_group
+                )
+                after_counter = Counter(
+                    json.dumps(d, sort_keys=True) for d in after_group
+                )
+                for content in sorted((after_counter - before_counter).elements()):
+                    added.append(json.loads(content))
+                for content in sorted((before_counter - after_counter).elements()):
+                    removed.append(json.loads(content))
+        for entity_id, before_group in before_groups.items():
+            if entity_id not in after_groups:
+                removed.extend(before_group)
         # Anonymous entities compare as a multiset: one anonymous
         # item becoming two identical ones is an addition, which a
         # membership test cannot see.
-        from collections import Counter
 
         before_anon = Counter(
             json.dumps(i.to_dict(), sort_keys=True) for i in before_items if not i.id
