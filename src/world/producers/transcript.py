@@ -3,8 +3,10 @@
 Parses the transcript with the deterministic ``world_engine`` parser and
 merges the extracted items (decisions, assumptions, questions, constraints,
 notes) into ``state["transcript"]``. The import is idempotent on the
-transcript text: re-importing the same text returns the original version
-without appending a duplicate row.
+transcript text while its items are present: re-importing the same text
+is a no-op. If the imported items were later deleted, re-importing
+restores the missing ones instead of reading the old idempotency record
+as proof they are still there.
 
 Concurrency: the import is a read-modify-write, so it runs the optimistic
 concurrency loop: ``read()`` for ``(state, version)``, then ``update()``
@@ -72,6 +74,33 @@ def _merge_items(state: dict[str, Any], items: list[dict[str, Any]]) -> dict[str
     return merged
 
 
+def _missing_items(
+    state: dict[str, Any], items: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Parsed items not already present in the transcript bucket.
+
+    Presence is counted with multiplicity, so a transcript that
+    legitimately repeats a line needs that many copies present.
+    The caller validates the bucket shape first via
+    :func:`_merge_items`.
+    """
+    bucket = state.get("transcript") or {}
+    present: dict[tuple[str, Any, Any], int] = {}
+    for kind_key, entries in bucket.items():
+        for entry in entries:
+            marker = (kind_key, entry.get("speaker", ""), entry.get("text", ""))
+            present[marker] = present.get(marker, 0) + 1
+    missing: list[dict[str, Any]] = []
+    for item in items:
+        kind_key = _KIND_KEYS.get(item.get("kind", ""), "notes")
+        marker = (kind_key, item.get("speaker", ""), item.get("text", ""))
+        if present.get(marker, 0) > 0:
+            present[marker] -= 1
+        else:
+            missing.append(item)
+    return missing
+
+
 def import_transcript(work: World, text: str, *, actor: str | None = None) -> int:
     """Parse *text* and merge its items into the world's document."""
     if not isinstance(work, World):
@@ -87,12 +116,22 @@ def import_transcript(work: World, text: str, *, actor: str | None = None) -> in
     note = f"transcript import: {len(items)} items"
     for _attempt in range(_MAX_ATTEMPTS):
         state, version = work.read()
+        # Validates the existing bucket shape before anything else.
+        _merge_items(state, [])
+        missing = _missing_items(state, items)
+        if not missing:
+            return version
         try:
             return work.update(
-                _merge_items(state, items),
+                _merge_items(state, missing),
                 actor=actor,
                 note=note,
-                idempotency_key=key,
+                # Scope the key to the version the missing items were
+                # observed at: a plain text key made reimport after
+                # deletion replay the original commit and restore
+                # nothing, while concurrent imports at one version
+                # still share a key and converge on one commit.
+                idempotency_key=f"{key}:{version}",
                 expected_version=version,
             )
         except ConflictError:
