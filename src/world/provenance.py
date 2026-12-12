@@ -469,11 +469,13 @@ def explain_decision(
         raise KeyError("no decision with an empty id can be explained")
     w = _coerce_world(world)
     state = load_state(w, version=version)
-    decision: Decision | None = None
-    for d in state.decisions:
-        if d.id == decision_id:
-            decision = d
-            break
+    matches = [d for d in state.decisions if d.id == decision_id]
+    if len(matches) > 1:
+        raise ValueError(
+            f"duplicate decision id {decision_id!r}: explanation would "
+            "silently pick the first of several decisions"
+        )
+    decision = matches[0] if matches else None
     if decision is None:
         raise KeyError(f"no decision with id {decision_id!r} in world {w.name!r}")
     provenance = reconstruct_provenance(w, version=version)
@@ -581,11 +583,13 @@ def evidence_for_assumption(
         raise KeyError("no assumption with an empty id can be explained")
     w = _coerce_world(world)
     state = load_state(w, version=version)
-    assumption: Assumption | None = None
-    for a in state.assumptions:
-        if a.id == assumption_id:
-            assumption = a
-            break
+    matches = [a for a in state.assumptions if a.id == assumption_id]
+    if len(matches) > 1:
+        raise ValueError(
+            f"duplicate assumption id {assumption_id!r}: explanation would "
+            "silently pick the first of several assumptions"
+        )
+    assumption = matches[0] if matches else None
     if assumption is None:
         raise KeyError(f"no assumption with id {assumption_id!r} in world {w.name!r}")
     evidence: dict[str, Any] | None = None
