@@ -149,14 +149,16 @@ def reverification_triggers(
             return "supporting evidence missing", supporting, missing
         if not supporting:
             return "no supporting evidence", supporting, missing
-        if any(eid in challenged_map for eid in supporting):
-            # Fresh but contradicted support is not settled support.
-            return "supporting evidence challenged", supporting, missing
         statuses = {freshness[eid] for eid in supporting}
         if statuses == {"stale"}:
             return "all supporting evidence stale", supporting, missing
         if "fresh" not in statuses and "unknown" in statuses:
             return "supporting evidence age unknown", supporting, missing
+        if any(eid in challenged_map for eid in supporting):
+            # Fresh but contradicted support is not settled support.
+            # Age reasons keep priority when both hold, preserving
+            # the established reason for stale challenged support.
+            return "supporting evidence challenged", supporting, missing
         return None
 
     triggered_claim_ids: set[str] = set()
