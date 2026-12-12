@@ -1711,10 +1711,11 @@ def packet_from_state(
       strings, deduplicated in first-seen order. Either way WORLD
       stores the reference, not the artifact bytes.
     - ``known_errors`` collects blocked tasks, invalidated
-      assumptions, and REJECTED proposals (``rejected`` rows from
-      ``World.history``, each with ``seq``, ``actor``, ``note``). A
-      packet built from a bare state has no verdict log, so its known
-      errors carry only the first two kinds.
+      assumptions, failed verifications, and REJECTED proposals
+      (``rejected`` rows from ``World.history``, each with ``seq``,
+      ``actor``, ``note``). A packet built from a bare state has no
+      verdict log, so its known errors carry only the first three
+      kinds.
 
     ``next_action`` is the first ``next_actions`` entry when one
     exists, else the title of the first remaining task that can
@@ -1872,6 +1873,21 @@ def packet_from_state(
         {"kind": "invalidated_assumption", "id": a.id, "text": a.text}
         for a in state.assumptions
         if a.status == "invalidated"
+    )
+    # A failed verification is a known error by definition: leaving
+    # it only in the verifications section let known_errors read
+    # empty over a record whose own check failed.
+    known_errors.extend(
+        {
+            "kind": "failed_verification",
+            "id": v.id,
+            "subject_kind": v.subject_kind,
+            "subject_id": v.subject_id,
+            "check": v.check,
+            "detail": v.detail,
+        }
+        for v in state.verifications
+        if v.outcome == "failed"
     )
     for row in rejected or []:
         known_errors.append(
@@ -2298,6 +2314,13 @@ def render_packet_text(packet: dict[str, Any]) -> str:
             lines.append(
                 f"  - [invalidated assumption {err.get('id', '')}] "
                 f"{err.get('text', '')}"
+            )
+        elif err.get("kind") == "failed_verification":
+            lines.append(
+                f"  - [failed verification {err.get('id', '')}] "
+                f"{err.get('check', '')} on {err.get('subject_kind', '')} "
+                f"{err.get('subject_id', '')}"
+                + (f": {err['detail']}" if err.get("detail") else "")
             )
         elif err.get("kind") == "rejected_proposal":
             lines.append(
