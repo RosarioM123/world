@@ -182,7 +182,10 @@ def _unknown_query(request: Request, allowed: set[str]) -> JSONResponse | None:
     state, dropping the guard the client thought it had set.
     """
     seen: set[str] = set()
-    for key in request.query_params:
+    # multi_items, not iteration over query_params: the mapping
+    # view yields each key once, so ?version=1&version=2 was
+    # never seen as a duplicate and the first value silently won.
+    for key, _value in request.query_params.multi_items():
         if key in seen:
             return _bad_request(f"duplicate query parameter {key!r}")
         seen.add(key)
@@ -249,6 +252,16 @@ def create_app(
             "api_key must not be empty: an empty key disables "
             "authentication; pass None for no key"
         )
+    if api_key is not None:
+        try:
+            api_key.encode("utf-8")
+        except UnicodeEncodeError:
+            # No HTTP header can carry a lone surrogate, so this
+            # key could never match and every write would 401
+            # with no hint the configuration itself is broken.
+            raise ValueError(
+                "api_key must not contain lone surrogates"
+            ) from None
     for param, flag in (
         ("trust_forwarded_for", trust_forwarded_for),
         ("allow_unauthenticated_writes", allow_unauthenticated_writes),
@@ -259,6 +272,15 @@ def create_app(
             raise TypeError(f"{param} must be a bool, got {type(flag).__name__}")
     if actor is not None and not isinstance(actor, str):
         raise TypeError(f"actor must be a string or None, got {type(actor).__name__}")
+    if actor is not None:
+        if not actor:
+            raise ValueError("actor must not be empty")
+        try:
+            actor.encode("utf-8")
+        except UnicodeEncodeError:
+            # A surrogate actor fails every write at the core
+            # metadata check; name it at configuration time.
+            raise ValueError("actor must not contain lone surrogates") from None
     work = World(name, dir=dir, invariants=invariants)
     app = FastAPI(title="world", version="0.2.0")
 
@@ -318,7 +340,14 @@ def create_app(
         if trust_forwarded_for:
             fwd = request.headers.get("x-forwarded-for")
             if fwd:
-                return fwd.split(",")[0].strip()
+                first = fwd.split(",")[0].strip()
+                if first:
+                    return first
+                # An empty first entry (", 1.2.3.4") used to bucket
+                # every such client under the shared key "", so
+                # unrelated clients rate-limited each other while
+                # the real client IP went uncounted. Fall through
+                # to the connection IP.
         return request.client.host if request.client else "unknown"
 
     def _make_limiter(limit_per_min: int):
