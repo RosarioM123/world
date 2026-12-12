@@ -614,6 +614,11 @@ def evidence_for_assumption(
                 "source": found.source,
                 "kind": found.kind,
                 "classification": classify_evidence(found),
+                # Without stance, a contradicting item named in
+                # validated_by read exactly like supporting
+                # validation in this answer.
+                "stance": found.stance,
+                "source_id": found.source_id,
             }
         # Date the current link, not the first time it ever held:
         # if validation moved to another item and back, the link
