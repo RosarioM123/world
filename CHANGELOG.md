@@ -7,6 +7,34 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Fourth adversarial hardening pass (2026-12-12, Mission Day 31,
+  10:00 ramp session, suite 1533 to 1657): legacy row hashes
+  verify only as a chain prefix, so a v2 row cannot be downgraded
+  to the ambiguous v1 form; redaction shreds every envelope at a
+  field and authorizes all keys before deleting any; monotonic
+  and type_stable see non-number bridges and container wrapping;
+  malformed lock lists fail closed; CLI import validates every
+  row before importing any, export refuses any existing world
+  database under any name; idempotency key reuse with a different
+  payload raises IdempotencyConflictError and deterministic
+  internal writers retry under fresh keys; duplicate JSON keys
+  rejected in server and CLI input; LangGraph re-put cannot form
+  a parent cycle; rotation certificates bind kids unambiguously
+  and refuse small-order successors. Transactions: needs_review
+  with a receipt can re-verify and commit, saga compensation
+  counts executed needs_review steps and compensated is strict,
+  observe and reconcile never overwrite a stored receipt, verify
+  and commit prove the receipt names the transaction, the receipt
+  store is written before the transition, append_event verifies
+  existing signatures, malformed saga records raise SagaError,
+  hex whitespace is rejected. Evidence: approve_decision refuses
+  a second accepted revision anywhere in the chain, projection
+  keeps challengers, freshness triggers on challenged claim and
+  decision support, combined parent and depends_on cycles are
+  rejected, transcript reimport after deletion restores items,
+  packet next_action skips blocked tasks, impact includes
+  artifacts and verifications, benchmark fingerprints ignore
+  ordering.
 - Third adversarial hardening pass (2026-12-12, Mission Day 31,
   07:00 ramp session, suite 1378 to 1533): small-order Ed25519
   public keys were forgeable by anyone and accepted by the actor
