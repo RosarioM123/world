@@ -335,7 +335,7 @@ def test_connections_enable_secure_delete(world):
 
 from world import ed25519
 from world import signed_events as se
-from world.actors import Actor, ActorRegistry, Role
+from world.actors import Actor, ActorRegistry, Role, save_registry
 
 
 def _signed_world(world, seed=b"\x01" * 32):
@@ -344,9 +344,7 @@ def _signed_world(world, seed=b"\x01" * 32):
     registry.register(
         Actor("alice", frozenset({Role.ADMIN}), public_key_hex=public.hex())
     )
-    doc, version = world.read()
-    doc[se.REGISTRY_KEY] = registry.to_dict()
-    world.update(doc, actor="setup", expected_version=version)
+    save_registry(world, registry, actor="alice")
     return secret, public, registry
 
 
@@ -393,7 +391,12 @@ def test_append_event_still_refuses_tampered_signature_after_cache_warm(world):
     first = "0" if entry["signature_hex"][0] != "0" else "1"
     entry["signature_hex"] = first + entry["signature_hex"][1:]
     doc[se.EVENTS_KEY] = [doc[se.EVENTS_KEY][0], entry, doc[se.EVENTS_KEY][2]]
-    world.update(doc, actor="tamper", expected_version=version)
+    world.update(
+        doc,
+        actor="tamper",
+        expected_version=version,
+        _allow_reserved={"actors", "signed_events"},
+    )  # out-of-band tamper
     with pytest.raises(ValueError, match="corrupt"):
         _append(world, secret, 3)
 
@@ -406,7 +409,12 @@ def test_append_event_still_refuses_tampered_payload_after_cache_warm(world):
     entry = dict(doc[se.EVENTS_KEY][0])
     entry["payload"] = {"i": 999}
     doc[se.EVENTS_KEY] = [entry, *doc[se.EVENTS_KEY][1:]]
-    world.update(doc, actor="tamper", expected_version=version)
+    world.update(
+        doc,
+        actor="tamper",
+        expected_version=version,
+        _allow_reserved={"actors", "signed_events"},
+    )  # out-of-band tamper
     with pytest.raises(ValueError, match="corrupt"):
         _append(world, secret, 3)
 
@@ -425,7 +433,12 @@ def test_append_event_registry_change_invalidates_cache(world):
     )
     doc, version = world.read()
     doc[se.REGISTRY_KEY] = registry.to_dict()
-    world.update(doc, actor="tamper", expected_version=version)
+    world.update(
+        doc,
+        actor="tamper",
+        expected_version=version,
+        _allow_reserved={"actors", "signed_events"},
+    )  # out-of-band tamper
     with pytest.raises(ValueError, match="corrupt"):
         _append(world, new_secret, 2)
 
@@ -456,6 +469,11 @@ def test_append_event_refuses_forged_suffix_after_cache_warm(world):
     )
     doc, version = world.read()
     doc[se.EVENTS_KEY] = [*doc[se.EVENTS_KEY], forged.to_dict()]
-    world.update(doc, actor="tamper", expected_version=version)
+    world.update(
+        doc,
+        actor="tamper",
+        expected_version=version,
+        _allow_reserved={"actors", "signed_events"},
+    )  # out-of-band tamper
     with pytest.raises(ValueError, match="corrupt"):
         _append(world, secret, 2)
