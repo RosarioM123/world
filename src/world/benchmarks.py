@@ -497,6 +497,10 @@ def run_simulated(
         # sharing ids but differing in ground truth, prompt, or
         # failure injection used to fingerprint identically, so
         # incomparable reports read as comparable.
+        # Canonical order: task order, arm order, and ground-truth
+        # id order do not change what was run, so they must not
+        # change the fingerprint and make identical reports read as
+        # incomparable. Stage order stays: it is the task.
         "tasks": [
             {
                 "task_id": task.task_id,
@@ -504,12 +508,15 @@ def run_simulated(
                 "domain": task.domain,
                 "prompt": task.prompt,
                 "stages": list(task.stages),
-                "ground_truth": task.ground_truth,
+                "ground_truth": {
+                    key: sorted(ids)
+                    for key, ids in task.ground_truth.items()
+                },
                 "failure_injection": task.failure_injection,
             }
-            for task in tasks
+            for task in sorted(tasks, key=lambda t: t.task_id)
         ],
-        "arms": list(arms),
+        "arms": sorted(arms),
         "behavior": {arm: _SIMULATED_BEHAVIOR[arm] for arm in arms},
         "simulated": True,
     }
