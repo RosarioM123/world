@@ -82,7 +82,11 @@ _TRANSITIONS: dict[str, frozenset[str]] = {
     VERIFIED: frozenset({COMMITTED, NEEDS_REVIEW}),
     COMMITTED: frozenset(),
     ABORTED: frozenset(),
-    NEEDS_REVIEW: frozenset({AUTHORIZED, ABORTED}),
+    # NEEDS_REVIEW may re-verify when a receipt is present (the
+    # resolution path for a failed verification) and may stay in
+    # review when that check fails again. Authorize and abort
+    # remain receipt-gated in their own functions.
+    NEEDS_REVIEW: frozenset({AUTHORIZED, ABORTED, VERIFIED, NEEDS_REVIEW}),
 }
 
 _MAX_WRITE_ATTEMPTS = 8
@@ -92,6 +96,11 @@ class TransactionError(Exception):
     """A transaction transition or record was rejected."""
 
 
+def _reject_surrogates(value: str, label: str) -> None:
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+        raise ValueError(f"{label} must not contain lone surrogates")
+
+
 def _require_str(value: Any, label: str) -> str:
     if not isinstance(value, str) or isinstance(value, bool):
         raise TypeError(f"{label} must be a string, got {type(value).__name__}")
@@ -99,7 +108,49 @@ def _require_str(value: Any, label: str) -> str:
         raise ValueError(f"{label} must not be empty")
     if value != value.strip():
         raise ValueError(f"{label} must not have surrounding whitespace")
+    _reject_surrogates(value, label)
     return value
+
+
+#: Integers beyond this many bits cannot be rendered by the
+#: standard JSON encoder under the interpreter digit limit, so a
+#: payload carrying one could be proposed but never canonically
+#: compared, stored, or read back. Reject at the boundary.
+_MAX_INT_BITS = 4096
+
+
+def _validate_payload_semantics(payload: dict[str, Any]) -> None:
+    """Semantic checks on declared payload policy fields.
+
+    Shared by propose and saga step validation, so a saga cannot
+    propose early steps and only discover a later step's invalid
+    policy when its turn comes. Stored payloads are re-checked
+    with the same rules and never coerced: max_attempts "2",
+    True, or 1.5 in a hand-edited record is malformed, not a cap.
+    """
+    if "requires_approval" in payload and not isinstance(
+        payload["requires_approval"], bool
+    ):
+        raise TypeError("payload requires_approval must be a bool")
+    if "max_attempts" in payload:
+        cap = payload["max_attempts"]
+        if isinstance(cap, bool) or not isinstance(cap, int):
+            raise TypeError("payload max_attempts must be an integer")
+        if cap < 1:
+            raise ValueError("payload max_attempts must be at least 1")
+
+
+def _stored_max_attempts(record: dict[str, Any]) -> int | None:
+    """The declared cap from a stored record, or TransactionError."""
+    cap = record["payload"].get("max_attempts")
+    if cap is None:
+        return None
+    if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
+        raise TransactionError(
+            f"transaction {record['tx_id']!r} record is malformed: "
+            "stored max_attempts is not a positive integer; refusing to coerce"
+        )
+    return cap
 
 
 def _strict_json_copy(value: Any, label: str = "payload") -> dict[str, Any]:
@@ -126,11 +177,17 @@ def _strict_json_copy(value: Any, label: str = "payload") -> dict[str, Any]:
                     raise TypeError(
                         f"{label} keys must be strings, got {type(key).__name__}"
                     )
+                _reject_surrogates(key, f"{label} key")
                 stack.append(item)
         elif isinstance(node, list):
             stack.extend(node)
-        elif isinstance(node, (bool, int, str)) or node is None:
+        elif isinstance(node, bool) or node is None:
             pass
+        elif isinstance(node, int):
+            if node.bit_length() > _MAX_INT_BITS:
+                raise ValueError(f"{label} integer is too large to represent")
+        elif isinstance(node, str):
+            _reject_surrogates(node, f"{label} string")
         elif isinstance(node, float):
             if not math.isfinite(node):
                 raise ValueError(f"{label} numbers must be finite")
@@ -204,10 +261,21 @@ def _check_receipt_store_conflict(receipt: dict[str, Any], receipt_store: Any) -
     if receipt_store is None:
         return
     get, _record = _receipt_store_methods(receipt_store)
-    existing = get(receipt["idempotency_key"])
-    if existing is not None and _canonical_json(
-        _strict_json_copy(existing, "receipt")
-    ) != _canonical_json(receipt):
+    try:
+        existing = get(receipt["idempotency_key"])
+        existing_canonical = (
+            None
+            if existing is None
+            else _canonical_json(_strict_json_copy(existing, "receipt"))
+        )
+    except (TypeError, ValueError) as exc:
+        raise TransactionError(
+            "receipt store holds a malformed receipt for this "
+            "idempotency key; original preserved"
+        ) from exc
+    if existing_canonical is not None and existing_canonical != _canonical_json(
+        receipt
+    ):
         raise TransactionError(
             "receipt conflicts with the receipt already in the "
             "receipt store for this idempotency key; original preserved"
@@ -325,6 +393,57 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
     return record
 
 
+def _validate_stored_receipt(record: dict[str, Any]) -> dict[str, Any]:
+    """The record's receipt, proven to belong to this transaction.
+
+    Verify and commit used to trust the status alone: an observed
+    or verified record with a missing or foreign receipt (hand
+    edit, corruption, partial restore) verified and committed an
+    outcome no external system ever reported for this action.
+    """
+    receipt = record.get("receipt")
+    if not isinstance(receipt, dict):
+        raise TransactionError(
+            f"transaction {record['tx_id']!r} has no receipt; "
+            "there is no reported outcome to verify or commit"
+        )
+    try:
+        receipt = _strict_json_copy(receipt, "receipt")
+    except (TypeError, ValueError) as exc:
+        raise TransactionError(
+            f"transaction {record['tx_id']!r} receipt is malformed: {exc}"
+        ) from exc
+    if receipt.get("idempotency_key") != record["idempotency_key"]:
+        raise TransactionError(
+            f"transaction {record['tx_id']!r} receipt names a different "
+            "idempotency key; refusing to verify or commit foreign evidence"
+        )
+    if set(receipt) <= {"idempotency_key"}:
+        raise TransactionError(
+            f"transaction {record['tx_id']!r} receipt carries no outcome"
+        )
+    return receipt
+
+
+def _check_existing_receipt(record: dict[str, Any], receipt: dict[str, Any]) -> None:
+    """Refuse to overwrite a different receipt already on record."""
+    existing = record.get("receipt")
+    if existing is None:
+        return
+    try:
+        existing_canonical = _canonical_json(_strict_json_copy(existing, "receipt"))
+    except (TypeError, ValueError) as exc:
+        raise TransactionError(
+            f"transaction {record['tx_id']!r} already carries a malformed "
+            "receipt; refusing to overwrite it"
+        ) from exc
+    if existing_canonical != _canonical_json(receipt):
+        raise TransactionError(
+            f"transaction {record['tx_id']!r} already carries a different "
+            "receipt; conflicting evidence is never overwritten"
+        )
+
+
 def _mutate(
     world: World,
     tx_id: str,
@@ -435,16 +554,7 @@ def propose(
     if registry is not None:
         registry.require(actor, Permission.PROPOSE)
     payload = _strict_json_copy(payload)
-    if "requires_approval" in payload and not isinstance(
-        payload["requires_approval"], bool
-    ):
-        raise TypeError("payload requires_approval must be a bool")
-    if "max_attempts" in payload:
-        cap = payload["max_attempts"]
-        if isinstance(cap, bool) or not isinstance(cap, int):
-            raise TypeError("payload max_attempts must be an integer")
-        if cap < 1:
-            raise ValueError("payload max_attempts must be at least 1")
+    _validate_payload_semantics(payload)
     w = _coerce_world(world)
     now = time.time()
     record: dict[str, Any] = {
@@ -535,6 +645,20 @@ def authorize(
                 f"transaction {tx_id!r} already has a receipt; "
                 "it cannot be re-authorized or re-executed"
             )
+        cap = _stored_max_attempts(record)
+        if (
+            record["status"] == NEEDS_REVIEW
+            and cap is not None
+            and int(record["attempts"]) >= cap
+        ):
+            # Re-authorizing would loop straight back to
+            # needs_review at the next begin_execution. The clean
+            # exits are abort (no receipt yet) or a new transaction
+            # with a fresh attempt budget, decided by a human.
+            raise TransactionError(
+                f"transaction {tx_id!r} reached max_attempts {cap}; "
+                "it cannot be re-authorized, only aborted or superseded"
+            )
         declared = record["payload"].get("requires_approval", False)
         if not isinstance(declared, bool):
             raise TransactionError(
@@ -568,11 +692,11 @@ def begin_execution(
         registry.require(actor, Permission.EXECUTE)
     w = _coerce_world(world)
     current = _validate_record(get_transaction(w, tx_id), tx_id)
-    cap = current["payload"].get("max_attempts")
+    cap = _stored_max_attempts(current)
     if (
         current["status"] == AUTHORIZED
         and cap is not None
-        and int(current["attempts"]) >= int(cap)
+        and int(current["attempts"]) >= cap
     ):
         # Fail closed: flagging is a VERIFY transition, so an
         # EXECUTE-only actor gets PermissionDenied here and the
@@ -594,6 +718,13 @@ def begin_execution(
             raise TransactionError(
                 f"transaction {tx_id!r} already has a receipt; "
                 "refusing to execute it again"
+            )
+        # Re-check the cap against the fresh record: the pre-read
+        # above can race a concurrent attempt.
+        fresh_cap = _stored_max_attempts(record)
+        if fresh_cap is not None and int(record["attempts"]) >= fresh_cap:
+            raise TransactionError(
+                f"transaction {tx_id!r} reached max_attempts {fresh_cap}"
             )
         record = _move(record, EXECUTING)
         record["attempts"] = int(record["attempts"]) + 1
@@ -639,7 +770,16 @@ def record_observation(
         raise TransactionError("receipt idempotency key does not match the transaction")
     if set(receipt) <= {"idempotency_key"}:
         raise TransactionError("receipt carries no outcome beyond its idempotency key")
+    _check_existing_receipt(current, receipt)
     _check_receipt_store_conflict(receipt, receipt_store)
+    # Record in the store BEFORE the transition: if the store
+    # write fails, the transaction is untouched and the caller can
+    # retry; the old order left the transaction observed with no
+    # store receipt when recording raised. If the transition then
+    # fails on a race, the store receipt is still true evidence
+    # that reconciliation can pick up. Pre-validation above keeps
+    # a rejected observation from planting its receipt.
+    _record_receipt_store(receipt, receipt_store)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
         if receipt.get("idempotency_key") != record["idempotency_key"]:
@@ -650,13 +790,12 @@ def record_observation(
             raise TransactionError(
                 "receipt carries no outcome beyond its idempotency key"
             )
+        _check_existing_receipt(record, receipt)
         record = _move(record, OBSERVED)
         record["receipt"] = _deepcopy_state(receipt)
         return record
 
-    updated = _mutate(w, tx_id, actor, f"observe transaction {tx_id}", change)
-    _record_receipt_store(receipt, receipt_store)
-    return updated
+    return _mutate(w, tx_id, actor, f"observe transaction {tx_id}", change)
 
 
 def verify(
@@ -678,7 +817,8 @@ def verify(
     Verification runs only from observed, before the callback is
     invoked, and the callback must return an actual bool: a truthy
     string like "false" is an error with no state change, never a
-    verification.
+    verification. A needs_review transaction carrying a receipt
+    can be re-verified, which is how a failed check resolves.
     """
     _require_str(actor, "actor")
     if registry is not None:
@@ -687,18 +827,24 @@ def verify(
         raise TypeError("check must be callable")
     w = _coerce_world(world)
     current = _validate_record(get_transaction(w, tx_id), tx_id)
-    if current["status"] != OBSERVED:
+    if current["status"] not in (OBSERVED, NEEDS_REVIEW):
         raise TransactionError(
             f"only an observed transaction can be verified, "
             f"this one is {current['status']}"
         )
+    # A needs_review transaction with a receipt re-verifies: that
+    # is the resolution path for a failed check. Without a valid
+    # receipt for this transaction there is nothing to verify,
+    # whatever the status claims.
+    _validate_stored_receipt(current)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
-        if record["status"] != OBSERVED:
+        if record["status"] not in (OBSERVED, NEEDS_REVIEW):
             raise TransactionError(
                 f"only an observed transaction can be verified, "
                 f"this one is {record['status']}"
             )
+        _validate_stored_receipt(record)
         try:
             ok = check(
                 _deepcopy_state(record["receipt"]),
@@ -729,13 +875,12 @@ def commit(
     if registry is not None:
         registry.require(actor, Permission.EXECUTE)
     w = _coerce_world(world)
-    return _mutate(
-        w,
-        tx_id,
-        actor,
-        f"commit transaction {tx_id}",
-        lambda record: _move(record, COMMITTED),
-    )
+
+    def change(record: dict[str, Any]) -> dict[str, Any]:
+        _validate_stored_receipt(record)
+        return _move(record, COMMITTED)
+
+    return _mutate(w, tx_id, actor, f"commit transaction {tx_id}", change)
 
 
 def abort(
@@ -847,6 +992,7 @@ def reconcile(
             registry=registry,
         )
         return "unknown"
+    existing_receipt = current.get("receipt")
     if receipt is None and receipt_store is not None:
         get = getattr(receipt_store, "get", None)
         if not callable(get):
@@ -869,17 +1015,52 @@ def reconcile(
             )
             return "unknown"
 
+        if existing_receipt is not None:
+            try:
+                _check_existing_receipt(current, receipt)
+            except TransactionError:
+                flag_for_review(
+                    w,
+                    tx_id,
+                    actor=actor,
+                    reason=(
+                        "reconciliation receipt conflicts with the "
+                        "receipt already on record; original preserved"
+                    ),
+                    registry=registry,
+                )
+                return "unknown"
         _check_receipt_store_conflict(receipt, receipt_store)
+        # Store first, as in record_observation: a store failure
+        # leaves the transaction executing for a clean retry.
+        _record_receipt_store(receipt, receipt_store)
 
         def found(record: dict[str, Any]) -> dict[str, Any]:
+            _check_existing_receipt(record, receipt)
             record = _move(record, OBSERVED)
             record["receipt"] = _deepcopy_state(receipt)
             record["reconciliations"] = int(record["reconciliations"]) + 1
             return record
 
         _mutate(w, tx_id, actor, f"reconcile transaction {tx_id}", found)
-        _record_receipt_store(receipt, receipt_store)
         return "observed"
+
+    if existing_receipt is not None:
+        # A receipt is already on record but the lookup found
+        # nothing: the action evidently happened, so declaring it
+        # retryable would invite a duplicate execution that
+        # overwrites the stored receipt.
+        flag_for_review(
+            w,
+            tx_id,
+            actor=actor,
+            reason=(
+                "receipt already on record but reconciliation lookup "
+                "found none; outcome needs review"
+            ),
+            registry=registry,
+        )
+        return "unknown"
 
     def absent(record: dict[str, Any]) -> dict[str, Any]:
         record = _move(record, AUTHORIZED)
