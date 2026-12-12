@@ -182,6 +182,49 @@ def _thread_id(config: dict[str, Any]) -> str:
     return _require_id(thread_id, "thread_id")
 
 
+def _checkpoint_ns(config: dict[str, Any]) -> str:
+    """The config checkpoint namespace, defaulting to "".
+
+    LangGraph configs carry ``checkpoint_ns`` alongside
+    ``thread_id``; ignoring it merged every namespace of a
+    thread into one lineage, so a subgraph checkpoint became
+    the parent (and latest) of the main graph.
+    """
+    ns = _configurable(config).get("checkpoint_ns", "")
+    if not isinstance(ns, str):
+        raise TypeError(
+            f"checkpoint_ns must be a string, got {type(ns).__name__}"
+        )
+    if ns:
+        _require_id(ns, "checkpoint_ns")
+    return ns
+
+
+def _section_key(thread_id: str, checkpoint_ns: str) -> str:
+    """Storage key for one (thread, namespace) lineage.
+
+    The default namespace keeps the bare thread_id key existing
+    worlds already store; a named namespace appends it after a
+    NUL separator, which ids are validated to never contain.
+    """
+    return thread_id if not checkpoint_ns else f"{thread_id}\x00{checkpoint_ns}"
+
+
+def _split_section_key(key: str) -> tuple[str, str]:
+    thread_id, sep, checkpoint_ns = key.partition("\x00")
+    return thread_id, checkpoint_ns if sep else ""
+
+
+def _config_dict(
+    thread_id: str, checkpoint_ns: str, checkpoint_id: Any
+) -> dict[str, Any]:
+    configurable: dict[str, Any] = {"thread_id": thread_id}
+    if checkpoint_ns:
+        configurable["checkpoint_ns"] = checkpoint_ns
+    configurable["checkpoint_id"] = checkpoint_id
+    return {"configurable": configurable}
+
+
 def _validate_records(records: Any, thread_id: str) -> list[dict[str, Any]]:
     if not isinstance(records, list):
         raise TypeError(f"checkpoints for thread {thread_id!r} are not a list")
@@ -232,6 +275,7 @@ class LangGraphCheckpointer:
         new_versions: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         thread_id = _thread_id(config)
+        checkpoint_ns = _checkpoint_ns(config)
         if not isinstance(checkpoint, dict):
             raise TypeError("checkpoint must be a dict")
         if metadata is not None and not isinstance(metadata, dict):
@@ -265,7 +309,8 @@ class LangGraphCheckpointer:
         }
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
-            records = _validate_records(section.setdefault(thread_id, []), thread_id)
+            key = _section_key(thread_id, checkpoint_ns)
+            records = _validate_records(section.setdefault(key, []), thread_id)
             if config_parent is not None and all(
                 existing["checkpoint"].get("id") != config_parent
                 for existing in records
@@ -324,21 +369,23 @@ class LangGraphCheckpointer:
             f"langgraph checkpoint {checkpoint_id} thread {thread_id}",
             change,
         )
-        return {
-            "configurable": {
-                "thread_id": thread_id,
-                "checkpoint_id": checkpoint_id,
-            }
-        }
+        return _config_dict(thread_id, checkpoint_ns, checkpoint_id)
 
-    def _records(self, thread_id: str) -> list[dict[str, Any]]:
+    def _records(
+        self, thread_id: str, checkpoint_ns: str = ""
+    ) -> list[dict[str, Any]]:
         section = self._world.state().get(_CHECKPOINT_KEY, {})
         if not isinstance(section, dict):
             raise TypeError(f"document key {_CHECKPOINT_KEY!r} is not a mapping")
-        return _validate_records(section.get(thread_id, []), thread_id)
+        key = _section_key(thread_id, checkpoint_ns)
+        return _validate_records(section.get(key, []), thread_id)
 
     def _tuple(
-        self, thread_id: str, records: list[dict[str, Any]], index: int
+        self,
+        thread_id: str,
+        records: list[dict[str, Any]],
+        index: int,
+        checkpoint_ns: str = "",
     ) -> dict[str, Any]:
         record = records[index]
         checkpoint_id = record["checkpoint"].get("id")
@@ -348,19 +395,9 @@ class LangGraphCheckpointer:
             parent_id = records[index - 1]["checkpoint"].get("id")
         parent_config = None
         if parent_id is not None:
-            parent_config = {
-                "configurable": {
-                    "thread_id": thread_id,
-                    "checkpoint_id": parent_id,
-                }
-            }
+            parent_config = _config_dict(thread_id, checkpoint_ns, parent_id)
         return {
-            "config": {
-                "configurable": {
-                    "thread_id": thread_id,
-                    "checkpoint_id": checkpoint_id,
-                }
-            },
+            "config": _config_dict(thread_id, checkpoint_ns, checkpoint_id),
             "checkpoint": _deepcopy_state(record["checkpoint"]),
             "metadata": _deepcopy_state(record.get("metadata", {})),
             "new_versions": _deepcopy_state(record.get("new_versions", {})),
@@ -369,17 +406,18 @@ class LangGraphCheckpointer:
 
     def get_tuple(self, config: dict[str, Any]) -> dict[str, Any] | None:
         thread_id = _thread_id(config)
-        records = self._records(thread_id)
+        checkpoint_ns = _checkpoint_ns(config)
+        records = self._records(thread_id, checkpoint_ns)
         if not records:
             return None
         wanted = _configurable(config).get("checkpoint_id")
         if wanted is not None:
             _require_id(wanted, "config checkpoint_id")
         if wanted is None:
-            return self._tuple(thread_id, records, len(records) - 1)
+            return self._tuple(thread_id, records, len(records) - 1, checkpoint_ns)
         for index, record in enumerate(records):
             if record["checkpoint"].get("id") == wanted:
-                return self._tuple(thread_id, records, index)
+                return self._tuple(thread_id, records, index, checkpoint_ns)
         return None
 
     def list(
@@ -400,18 +438,18 @@ class LangGraphCheckpointer:
                 # Same clean error as the per-thread path; a corrupt
                 # section used to read as an empty listing here.
                 raise TypeError(f"document key {_CHECKPOINT_KEY!r} is not a mapping")
-            thread_ids = sorted(section)
+            lineages = [_split_section_key(key) for key in sorted(section)]
         else:
-            thread_ids = [_thread_id(config)]
+            lineages = [(_thread_id(config), _checkpoint_ns(config))]
 
         def generate() -> Iterator[dict[str, Any]]:
             emitted = 0
-            for thread_id in thread_ids:
-                records = self._records(thread_id)
+            for thread_id, checkpoint_ns in lineages:
+                records = self._records(thread_id, checkpoint_ns)
                 for index in range(len(records) - 1, -1, -1):
                     if limit is not None and emitted >= limit:
                         return
-                    yield self._tuple(thread_id, records, index)
+                    yield self._tuple(thread_id, records, index, checkpoint_ns)
                     emitted += 1
 
         return generate()
@@ -420,7 +458,11 @@ class LangGraphCheckpointer:
         _require_id(thread_id, "thread_id")
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
-            section.pop(thread_id, None)
+            # Deleting a thread removes every namespace lineage
+            # under it, not only the default namespace.
+            prefix = f"{thread_id}\x00"
+            for key in [k for k in section if k == thread_id or k.startswith(prefix)]:
+                section.pop(key, None)
             return section, None
 
         _mutate_section(
