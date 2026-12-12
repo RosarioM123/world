@@ -112,3 +112,40 @@ def test_simulated_answer_is_truth_order_insensitive():
     a = run_simulated(tasks, arms=("world", "summary"))
     b = run_simulated(permuted, arms=("world", "summary"))
     assert a["arms"] == b["arms"]
+
+
+def test_bootstrap_ci_caps_resamples():
+    with pytest.raises(ValueError):
+        bootstrap_mean_ci([0.5, 1.0], seed=0, resamples=10**9)
+
+
+def test_dataset_fingerprint_rejects_duplicate_ids():
+    tasks = seed_tasks()
+    with pytest.raises(ValueError):
+        dataset_fingerprint(tasks + [tasks[0]])
+
+
+def test_run_simulated_reports_per_bench_breakdown():
+    report = run_simulated(seed_tasks(), arms=("world",))
+    per_bench = report["arms"]["world"]["per_bench"]
+    assert set(per_bench) == {b.value for b in Bench}
+    for bench in per_bench.values():
+        assert bench["tasks"] == 6
+        lo, hi = bench["mean_score_ci95"]
+        assert 0.0 <= lo <= bench["mean_score"] <= hi <= 1.0
+
+
+def test_single_task_ci_is_flagged_degenerate():
+    report = run_simulated(seed_tasks()[:1], arms=("world",))
+    assert report["arms"]["world"]["ci_degenerate"] is True
+    full = run_simulated(seed_tasks(), arms=("world",))
+    assert full["arms"]["world"]["ci_degenerate"] is False
+
+
+def test_whitespace_padded_ids_are_flagged():
+    from dataclasses import replace
+
+    tasks = seed_tasks()
+    padded = replace(tasks[0], ground_truth={"decisions": ["d-1", " d-1"]})
+    problems = validate_dataset([padded, *tasks[1:]])
+    assert any("whitespace" in p for p in problems)

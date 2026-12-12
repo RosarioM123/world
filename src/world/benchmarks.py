@@ -203,6 +203,12 @@ def validate_dataset(tasks: list[BenchTask]) -> list[str]:
                     "empty id: blank truth can never be recovered and "
                     "silently caps every score"
                 )
+            if any(item != item.strip() for item in ids):
+                problems.append(
+                    f"{task.task_id}: ground_truth {key!r} carries a "
+                    "whitespace-padded id: it evades duplicate checks "
+                    "and silently caps recall"
+                )
             duplicates = sorted({item for item in ids if ids.count(item) > 1})
             for item in duplicates:
                 problems.append(
@@ -346,8 +352,14 @@ def bootstrap_mean_ci(
         clean.append(float(value))
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise TypeError("seed must be an int")
-    if isinstance(resamples, bool) or not isinstance(resamples, int) or resamples < 100:
-        raise ValueError("resamples must be an int of at least 100")
+    if (
+        isinstance(resamples, bool)
+        or not isinstance(resamples, int)
+        or not 100 <= resamples <= 100_000
+    ):
+        raise ValueError("resamples must be an int between 100 and 100000")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        raise TypeError("confidence must be a number")
     if not 0.0 < confidence < 1.0:
         raise ValueError("confidence must lie between 0 and 1")
     rng = random.Random(seed)
@@ -372,6 +384,11 @@ def dataset_fingerprint(tasks: list[BenchTask]) -> str:
         raise TypeError("tasks must be a list of BenchTask")
     if not all(isinstance(task, BenchTask) for task in tasks):
         raise TypeError("tasks must contain only BenchTask entries")
+    if not tasks:
+        raise ValueError("tasks must not be empty")
+    ids = [task.task_id for task in tasks]
+    if len(set(ids)) != len(ids):
+        raise ValueError("tasks must not contain duplicate task_id values")
     payload = [
         {
             "task_id": task.task_id,
@@ -663,7 +680,7 @@ def _simulated_answer(task: BenchTask, arm: str) -> set[str]:
     kept = set()
     for item in truth:
         digest = hashlib.sha256(f"{arm}:{task.task_id}:{item}".encode()).digest()
-        if digest[0] % 100 >= drop_percent:
+        if int.from_bytes(digest[:2]) % 100 >= drop_percent:
             kept.add(item)
     if hallucinate:
         kept.add(f"hallucinated-{task.task_id}")
@@ -759,11 +776,29 @@ def run_simulated(
             for task in tasks
         }
         ci_lo, ci_hi = bootstrap_mean_ci(list(per_task.values()), seed=0)
+        per_bench: dict[str, Any] = {}
+        for bench in Bench:
+            bench_scores = [
+                per_task[task.task_id] for task in tasks if task.bench is bench
+            ]
+            if not bench_scores:
+                continue
+            b_lo, b_hi = bootstrap_mean_ci(bench_scores, seed=0)
+            per_bench[bench.value] = {
+                "tasks": len(bench_scores),
+                "mean_score": sum(bench_scores) / len(bench_scores),
+                "mean_score_ci95": [b_lo, b_hi],
+            }
         arm_reports[arm] = {
             "tasks": len(tasks),
             "mean_score": sum(per_task.values()) / len(per_task),
             "mean_score_ci95": [ci_lo, ci_hi],
             "ci_method": "bootstrap percentile, seed 0, 2000 resamples",
+            # A collapsed interval at n=1 or constant scores is a
+            # point score, not evidence; flag it so it cannot be
+            # quoted as a 95 percent interval.
+            "ci_degenerate": ci_lo == ci_hi,
+            "per_bench": per_bench,
             "per_task": per_task,
         }
     return {
