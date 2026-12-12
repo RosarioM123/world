@@ -429,9 +429,7 @@ def _truth_ids(task: BenchTask) -> set[str]:
             f"for bench {task.bench.value!r}"
         )
     if any(not item.strip() for item in ids):
-        raise ValueError(
-            f"{task.task_id}: ground_truth {key!r} carries an empty id"
-        )
+        raise ValueError(f"{task.task_id}: ground_truth {key!r} carries an empty id")
     return set(ids)
 
 
@@ -509,8 +507,7 @@ def run_simulated(
                 "prompt": task.prompt,
                 "stages": list(task.stages),
                 "ground_truth": {
-                    key: sorted(ids)
-                    for key, ids in task.ground_truth.items()
+                    key: sorted(ids) for key, ids in task.ground_truth.items()
                 },
                 "failure_injection": task.failure_injection,
             }

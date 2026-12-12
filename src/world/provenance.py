@@ -651,9 +651,7 @@ def decisions_for_evidence(
     w = _coerce_world(world)
     state = load_state(w, version=version)
     if not any(e.id == evidence_id for e in state.evidence):
-        raise KeyError(
-            f"no evidence with id {evidence_id!r} in world {w.name!r}"
-        )
+        raise KeyError(f"no evidence with id {evidence_id!r} in world {w.name!r}")
     claim_ids = {
         c.id
         for c in state.claims

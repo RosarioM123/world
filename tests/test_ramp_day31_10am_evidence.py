@@ -77,9 +77,7 @@ def test_approve_decision_refuses_second_accepted_revision_in_chain():
 def test_project_state_keeps_challenger_of_kept_evidence():
     state = AgentState(
         objective="o",
-        decisions=[
-            Decision("go", id="d1", status="accepted", evidence_ids=["e1"])
-        ],
+        decisions=[Decision("go", id="d1", status="accepted", evidence_ids=["e1"])],
         evidence=[
             Evidence("support", id="e1", observed_at=FRESH),
             Evidence(
@@ -164,11 +162,7 @@ def test_render_packet_text_rejects_malformed_dependencies():
 
 def test_render_packet_text_unknown_error_kind_not_mislabeled():
     text = render_packet_text(
-        {
-            "known_errors": [
-                {"kind": "disk_full", "id": "x1", "text": "no space left"}
-            ]
-        }
+        {"known_errors": [{"kind": "disk_full", "id": "x1", "text": "no space left"}]}
     )
     assert "disk_full" in text
     assert "no space left" in text
@@ -236,16 +230,25 @@ def test_impact_includes_verifications_and_artifacts():
         artifacts=[Artifact("out.pdf", id="a1", produced_by="t1")],
         verifications=[
             VerificationResult(
-                subject_id="e1", subject_kind="evidence",
-                check="linkage", outcome="passed", id="v1",
+                subject_id="e1",
+                subject_kind="evidence",
+                check="linkage",
+                outcome="passed",
+                id="v1",
             ),
             VerificationResult(
-                subject_id="a1", subject_kind="artifact",
-                check="hash", outcome="passed", id="v2",
+                subject_id="a1",
+                subject_kind="artifact",
+                check="hash",
+                outcome="passed",
+                id="v2",
             ),
             VerificationResult(
-                subject_id="d1", subject_kind="decision",
-                check="support", outcome="failed", id="v3",
+                subject_id="d1",
+                subject_kind="decision",
+                check="support",
+                outcome="failed",
+                id="v3",
             ),
         ],
     )
@@ -280,9 +283,7 @@ def test_benchmark_fingerprint_ignores_ordering():
     second = _bench_task("t2", ["d3"])
     reordered_first = _bench_task("t1", ["d2", "d1"])
     base = run_simulated([first, second], arms=("world", "summary"))
-    shuffled = run_simulated(
-        [second, reordered_first], arms=("summary", "world")
-    )
+    shuffled = run_simulated([second, reordered_first], arms=("summary", "world"))
     assert base["config_fingerprint"] == shuffled["config_fingerprint"]
 
 

@@ -1525,7 +1525,7 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
 
     Raises KeyError if no committed snapshot contains the decision.
     A snapshot whose handoff section or decisions are malformed
-    raises ValueError naming the version: coercing a numeric text
+    raises TypeError naming the version: coercing a numeric text
     or a string of evidence ids into a plausible revision would
     fabricate history.
     """
@@ -1548,20 +1548,20 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
             continue
         raw = doc[HANDOFF_KEY]
         if not isinstance(raw, dict):
-            raise ValueError(
+            raise TypeError(
                 f"malformed handoff section at version {row['seq']}: "
                 f"must be a dict, got {type(raw).__name__}"
             )
         raw_decisions = raw.get("decisions", [])
         if not isinstance(raw_decisions, list):
-            raise ValueError(
+            raise TypeError(
                 f"malformed decisions section at version {row['seq']}: "
                 f"must be a list, got {type(raw_decisions).__name__}"
             )
         match: dict[str, Any] | None = None
         for d in raw_decisions:
             if not isinstance(d, dict):
-                raise ValueError(
+                raise TypeError(
                     f"malformed decisions entry at version {row['seq']}: "
                     f"must be a dict, got {type(d).__name__}"
                 )
@@ -1593,30 +1593,37 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
             continue
         present = True
 
-        def _field(name: str, default: str) -> str:
-            value = match.get(name, default)
+        def _field(
+            name: str,
+            default: str,
+            _match: dict[str, Any] = match,
+            _seq: Any = row["seq"],
+        ) -> str:
+            value = _match.get(name, default)
             if not isinstance(value, str):
-                raise ValueError(
+                raise TypeError(
                     f"malformed decision {decision_id!r} at version "
-                    f"{row['seq']}: {name} must be a string, "
+                    f"{_seq}: {name} must be a string, "
                     f"got {type(value).__name__}"
                 )
             return value
 
-        def _id_list(name: str) -> list[str]:
-            value = match.get(name, [])
+        def _id_list(
+            name: str, _match: dict[str, Any] = match, _seq: Any = row["seq"]
+        ) -> list[str]:
+            value = _match.get(name, [])
             if not isinstance(value, list) or not all(
                 isinstance(v, str) for v in value
             ):
-                raise ValueError(
+                raise TypeError(
                     f"malformed decision {decision_id!r} at version "
-                    f"{row['seq']}: {name} must be a list of strings"
+                    f"{_seq}: {name} must be a list of strings"
                 )
             return list(value)
 
         supersedes = match.get("supersedes")
         if supersedes is not None and not isinstance(supersedes, str):
-            raise ValueError(
+            raise TypeError(
                 f"malformed decision {decision_id!r} at version "
                 f"{row['seq']}: supersedes must be a string or None"
             )
@@ -2167,8 +2174,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
         dependencies = {}
     if not isinstance(dependencies, dict):
         raise TypeError(
-            "packet dependencies must be a dict, "
-            f"got {type(dependencies).__name__}"
+            f"packet dependencies must be a dict, got {type(dependencies).__name__}"
         )
 
     def dep_map(name: str) -> dict[str, Any]:
@@ -2183,9 +2189,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
         return value
 
     def dep_list(name: str, owner: str, value: Any) -> list[str]:
-        if not isinstance(value, list) or not all(
-            isinstance(v, str) for v in value
-        ):
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise TypeError(
                 f"packet dependencies {name!r} entry {owner!r} must "
                 "be a list of strings"
@@ -2276,8 +2280,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
             # fallthrough mislabeled every one a rejected proposal.
             detail = err.get("text") or err.get("title") or err.get("note") or ""
             lines.append(
-                f"  - [{err.get('kind', 'unknown_error')} "
-                f"{err.get('id', '')}] {detail}"
+                f"  - [{err.get('kind', 'unknown_error')} {err.get('id', '')}] {detail}"
             )
     if items("stale_evidence"):
         lines.append("Stale evidence:")
