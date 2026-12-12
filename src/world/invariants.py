@@ -16,7 +16,7 @@ import math
 from collections.abc import Iterator
 from typing import Any
 
-from .core import Invariant, InvariantViolation
+from .core import Invariant, InvariantViolation, _deepcopy_state
 
 __all__ = [
     "all_of",
@@ -127,11 +127,37 @@ def _walk_targets(doc: Any, pfx: _Path = ()) -> Iterator[tuple[_Path, Any]]:
             yield path, node
 
 
+def _walk_all(doc: Any) -> Iterator[tuple[_Path, Any]]:
+    """Every node below the root: containers and leaves alike.
+
+    A leaf-only walk is container-blind with no paths:
+    ``{"a": {"b": 1}} -> {"a": [1]}`` produced only missing-path
+    leaves, so type_stable saw nothing, and
+    ``{"a": 10} -> {"a": {"b": 0}}`` hid the numeric field behind a
+    container so monotonic saw nothing. Yielding each container
+    as its own target makes both transitions visible.
+    """
+    stack: list[tuple[Any, _Path]] = []
+    if isinstance(doc, dict):
+        stack.extend((doc[k], (k,)) for k in reversed(list(doc.keys())))
+    elif isinstance(doc, list):
+        stack.extend((doc[i], (i,)) for i in reversed(range(len(doc))))
+    while stack:
+        node, path = stack.pop()
+        yield path, node
+        if isinstance(node, dict):
+            for key in reversed(list(node.keys())):
+                stack.append((node[key], path + (key,)))
+        elif isinstance(node, list):
+            for i in reversed(range(len(node))):
+                stack.append((node[i], path + (i,)))
+
+
 def _targets(
     new: dict[str, Any], paths: tuple[str, ...]
 ) -> Iterator[tuple[_Path, Any]]:
     if not paths:
-        yield from _walk_targets(new)
+        yield from _walk_all(new)
     else:
         for pattern in paths:
             for path, value in _resolve(new, pattern.split(".")):
@@ -231,29 +257,26 @@ def monotonic(*paths: str, strict: bool = False) -> Invariant:
     treated as negative infinity (first write always passes); a field
     removed in the new state is ignored.
 
-    Bool is not numeric here, and a bool cannot bridge a decrease:
-    ``10 -> True -> 0`` used to pass both steps because each step
-    had a non-numeric side. A transition between a number and a
-    bool (either direction) rejects; bool to bool is not a numeric
-    field and passes.
+    Bool is not numeric here, and no non-number can bridge a
+    decrease: ``10 -> True -> 0`` and ``10 -> "x" -> 0`` used to
+    pass both steps because each step had a non-numeric side. A
+    transition between a number and any non-number (bool, string,
+    null, container) rejects; non-number to non-number is not a
+    numeric field and passes.
     """
     paths = _validate_paths(paths)
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
         for path, new_value in _targets(new, paths):
-            if not _is_number(new_value) and not isinstance(new_value, bool):
-                continue
             old_value = _lookup(old, path)
             if old_value is _MISSING:
                 continue  # first write always passes
-            if isinstance(new_value, bool) != isinstance(old_value, bool) and (
-                _is_number(new_value) or _is_number(old_value)
-            ):
+            if _is_number(new_value) != _is_number(old_value):
                 raise InvariantViolation(
                     f"monotonic: {_display(path)} went {old_value} -> "
-                    f"{new_value} (bool is not numeric)"
+                    f"{new_value} (non-number cannot bridge a decrease)"
                 )
-            if not _is_number(new_value) or not _is_number(old_value):
+            if not _is_number(new_value):
                 continue  # was not numeric: nothing to compare
             ok = new_value > old_value if strict else new_value >= old_value
             if not ok:
@@ -362,8 +385,11 @@ def respect_locks(lock_key: str = "_locks") -> Invariant:
     Convention: ``old[lock_key]`` is a list of path patterns. A locked path's
     value must be identical in the new state, and locked paths cannot be
     removed. Locking and unlocking are ordinary versioned updates (edit the
-    list), so every lock change is itself audited. Missing paths and a
-    missing/non-list lock key are ignored.
+    list), so every lock change is itself audited. A missing lock
+    key means nothing is locked. A present but malformed lock list
+    (not a list, or holding non-string or empty patterns) rejects:
+    silently ignoring it turned ``{"_locks": "budget"}`` into no
+    locks at all, so the locked field could change freely.
     """
     if not isinstance(lock_key, str):
         raise TypeError(f"lock_key must be a string, got {type(lock_key).__name__}")
@@ -371,12 +397,20 @@ def respect_locks(lock_key: str = "_locks") -> Invariant:
         raise ValueError("lock_key must not be empty")
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
-        locked = old.get(lock_key, [])
-        if not isinstance(locked, list):
+        if lock_key not in old:
             return
+        locked = old[lock_key]
+        if not isinstance(locked, list):
+            raise InvariantViolation(
+                f"respect_locks: {lock_key} must be a list of path "
+                f"patterns, got {type(locked).__name__}"
+            )
         for pattern in locked:
-            if not isinstance(pattern, str):
-                continue
+            if not isinstance(pattern, str) or not pattern:
+                raise InvariantViolation(
+                    f"respect_locks: lock patterns must be nonempty "
+                    f"strings, got {pattern!r:.80}"
+                )
             old_vals = dict(_resolve(old, pattern.split(".")))
             new_vals = dict(_resolve(new, pattern.split(".")))
             for path, old_value in old_vals.items():
@@ -415,9 +449,15 @@ def all_of(*invs: Invariant) -> Invariant:
         reasons: list[str] = []
         for inv in invs:
             try:
-                inv(old, new)
+                # Copy isolation: a sub-invariant that mutates its
+                # arguments must not change what later
+                # sub-invariants judge or the caller's dicts.
+                inv(_deepcopy_state(old), _deepcopy_state(new))
             except InvariantViolation as e:
-                reasons.append(e.reason)
+                # A non-string reason used to crash the join with a
+                # raw TypeError, masking every real reason.
+                text = e.reason if isinstance(e.reason, str) else str(e.reason)
+                reasons.append(text.encode("utf-8", "replace").decode("utf-8"))
         if reasons:
             raise InvariantViolation("; ".join(reasons))
 

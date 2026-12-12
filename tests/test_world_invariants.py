@@ -92,9 +92,12 @@ def test_respect_locks_unlock_is_a_versioned_update():
     inv(unlocked, {"budget": 90, "_locks": []})  # then edits pass
 
 
-def test_respect_locks_ignores_missing_key_and_non_list():
+def test_respect_locks_ignores_missing_key_and_rejects_non_list():
     respect_locks()({}, {"a": 1})
-    respect_locks()({"_locks": "budget"}, {"budget": 2})
+    # Pin updated Day 31 10am: a present but malformed lock list was
+    # silently ignored, which unlocked every field it meant to lock.
+    with pytest.raises(InvariantViolation):
+        respect_locks()({"_locks": "budget"}, {"budget": 2})
 
 
 def test_monotonic_allows_increase_and_equal():
@@ -117,7 +120,10 @@ def test_monotonic_strict_rejects_equal():
 
 def test_monotonic_ignores_missing_new_and_non_numbers():
     monotonic("counter")({"counter": 5}, {"other": 1})  # removed: ignored
-    monotonic("counter")({"counter": 5}, {"counter": "high"})  # not numeric: ignored
+    # Pin updated Day 31 10am: number to string used to be ignored,
+    # which let 5 -> "high" -> 0 bridge a decrease in two steps.
+    with pytest.raises(InvariantViolation):
+        monotonic("counter")({"counter": 5}, {"counter": "high"})
     monotonic()({"a": 1}, {"a": 2, "b": 0})  # no paths: all leaves
 
 
