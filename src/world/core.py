@@ -941,6 +941,18 @@ def _parse_tip_fields(
     return name, seq, tip_hash, sig, kid
 
 
+def _require_tip_hash(value: Any) -> str:
+    """Stored tip hash, or a clean error naming the corruption.
+
+    str() on a BLOB hash signed (or pinned) the repr of the bytes,
+    so sign_tip attested to garbage and a checkpoint pin matched
+    the same garbage on read and served the row as verified.
+    """
+    if not _is_hex_hash(value):
+        raise ValueError(f"stored tip hash is not a hex hash: {value!r:.80}")
+    return value
+
+
 class World:
     """A named, durable unit of work-state.
 
@@ -1518,7 +1530,7 @@ class World:
         if pinned_hash is None:
             return
         row = cx.execute("SELECT hash FROM versions WHERE seq = ?", (seq,)).fetchone()
-        current = str(row["hash"]) if row is not None else None
+        current = row["hash"] if row is not None and isinstance(row["hash"], str) else None
         if current != pinned_hash:
             raise InvariantViolation(
                 f"checkpoint {name!r} does not match the chain at seq "
@@ -1557,7 +1569,7 @@ class World:
                 tip = cx.execute(
                     "SELECT hash FROM versions WHERE seq = ?", (seq,)
                 ).fetchone()
-                pinned_hash = str(tip["hash"])
+                pinned_hash = _require_tip_hash(tip["hash"])
                 cx.execute(
                     "INSERT INTO checkpoints(name, seq, timestamp, pinned_hash)"
                     " VALUES (?, ?, ?, ?)",
@@ -1736,6 +1748,12 @@ class World:
     def _blame_hit(
         path: str, row: sqlite3.Row, older_val: Any, newer_val: Any
     ) -> dict[str, Any]:
+        # Same stored-text rule as history/proposal: a BLOB actor
+        # or note used to be returned as bytes, crashing JSON
+        # serialization in the CLI instead of naming the damage.
+        _require_stored_text(row["timestamp"], "timestamp")
+        _require_stored_text(row["actor"], "actor", nullable=True)
+        _require_stored_text(row["note"], "note")
         return {
             "path": path,
             "seq": int(row["seq"]),
@@ -1878,7 +1896,7 @@ class World:
             ).fetchone()
             if row is None:
                 raise ValueError("cannot sign the tip of an empty world")
-            seq, tip_hash = int(row["seq"]), str(row["hash"])
+            seq, tip_hash = int(row["seq"]), _require_tip_hash(row["hash"])
         return {
             "name": self._name,
             "seq": seq,
@@ -1964,7 +1982,7 @@ class World:
             ).fetchone()
             if row is None:
                 raise ValueError("cannot sign the tip of an empty world")
-            seq, tip_hash = int(row["seq"]), str(row["hash"])
+            seq, tip_hash = int(row["seq"]), _require_tip_hash(row["hash"])
         public_key = _ed25519.publickey(private_key)
         sig = _ed25519.signature(
             self._tip_message(self._name, seq, tip_hash),
@@ -2105,7 +2123,7 @@ class World:
             ).fetchone()
             if row is None:
                 raise ValueError("cannot rotate on an empty world")
-            seq, tip_hash = int(row["seq"]), str(row["hash"])
+            seq, tip_hash = int(row["seq"]), _require_tip_hash(row["hash"])
         msg = self._rotation_message(
             self._name, seq, tip_hash, old_fp, new_fp, new_pub.hex()
         )
