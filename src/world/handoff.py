@@ -1524,6 +1524,10 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
     otherwise match an anonymous decision.
 
     Raises KeyError if no committed snapshot contains the decision.
+    A snapshot whose handoff section or decisions are malformed
+    raises ValueError naming the version: coercing a numeric text
+    or a string of evidence ids into a plausible revision would
+    fabricate history.
     """
     if not isinstance(decision_id, str):
         raise TypeError(
@@ -1540,14 +1544,34 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
         if row["status"] != "COMMITTED":
             continue
         doc = w.state(version=int(row["seq"]))
-        raw = doc.get(HANDOFF_KEY)
-        if not isinstance(raw, dict):
+        if HANDOFF_KEY not in doc:
             continue
+        raw = doc[HANDOFF_KEY]
+        if not isinstance(raw, dict):
+            raise ValueError(
+                f"malformed handoff section at version {row['seq']}: "
+                f"must be a dict, got {type(raw).__name__}"
+            )
+        raw_decisions = raw.get("decisions", [])
+        if not isinstance(raw_decisions, list):
+            raise ValueError(
+                f"malformed decisions section at version {row['seq']}: "
+                f"must be a list, got {type(raw_decisions).__name__}"
+            )
         match: dict[str, Any] | None = None
-        for d in raw.get("decisions", []):
-            if isinstance(d, dict) and d.get("id") == decision_id:
+        for d in raw_decisions:
+            if not isinstance(d, dict):
+                raise ValueError(
+                    f"malformed decisions entry at version {row['seq']}: "
+                    f"must be a dict, got {type(d).__name__}"
+                )
+            if d.get("id") == decision_id:
+                if match is not None:
+                    raise ValueError(
+                        f"malformed decisions at version {row['seq']}: "
+                        f"duplicate decision id {decision_id!r}"
+                    )
                 match = d
-                break
         if match is None:
             if present and last_entry is not None:
                 entries.append(
@@ -1568,25 +1592,45 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
                 last_key = None
             continue
         present = True
+
+        def _field(name: str, default: str) -> str:
+            value = match.get(name, default)
+            if not isinstance(value, str):
+                raise ValueError(
+                    f"malformed decision {decision_id!r} at version "
+                    f"{row['seq']}: {name} must be a string, "
+                    f"got {type(value).__name__}"
+                )
+            return value
+
+        def _id_list(name: str) -> list[str]:
+            value = match.get(name, [])
+            if not isinstance(value, list) or not all(
+                isinstance(v, str) for v in value
+            ):
+                raise ValueError(
+                    f"malformed decision {decision_id!r} at version "
+                    f"{row['seq']}: {name} must be a list of strings"
+                )
+            return list(value)
+
+        supersedes = match.get("supersedes")
+        if supersedes is not None and not isinstance(supersedes, str):
+            raise ValueError(
+                f"malformed decision {decision_id!r} at version "
+                f"{row['seq']}: supersedes must be a string or None"
+            )
         entry = {
             "seq": int(row["seq"]),
             "timestamp": row["timestamp"],
             "actor": row["actor"],
             "note": row["note"],
-            "status": str(match.get("status", "accepted")),
-            "text": str(match.get("text", "")),
-            "rationale": str(match.get("rationale", "")),
-            "supersedes": match.get("supersedes"),
-            "evidence_ids": [
-                str(e)
-                for e in match.get("evidence_ids", [])
-                if isinstance(match.get("evidence_ids", []), list)
-            ],
-            "claim_ids": [
-                str(c)
-                for c in match.get("claim_ids", [])
-                if isinstance(match.get("claim_ids", []), list)
-            ],
+            "status": _field("status", "accepted"),
+            "text": _field("text", ""),
+            "rationale": _field("rationale", ""),
+            "supersedes": supersedes,
+            "evidence_ids": _id_list("evidence_ids"),
+            "claim_ids": _id_list("claim_ids"),
         }
         key = (
             entry["status"],
