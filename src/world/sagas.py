@@ -304,7 +304,10 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
             pending.append(step["tx_id"])
     executed = [step for step in saga["steps"] if _executed(records[step["tx_id"]])]
     uncompensatable = [
-        step["tx_id"] for step in executed if step.get("compensation") is None
+        step["tx_id"]
+        for step in executed
+        if step.get("compensation") is None
+        and not _recovered_after_compensation(w, saga, step, records[step["tx_id"]])
     ]
     needs_undo = bool(executed)
     inflight, committed_comp = _compensation_activity(w, saga)
@@ -448,6 +451,55 @@ def _compensation_activity(world: World, saga: dict[str, Any]) -> tuple[bool, bo
     return inflight, committed
 
 
+def _commit_time(record: dict[str, Any]) -> float | None:
+    times = [
+        entry["at"]
+        for entry in record.get("history", [])
+        if isinstance(entry, dict)
+        and entry.get("to") == tx.COMMITTED
+        and isinstance(entry.get("at"), (int, float))
+        and not isinstance(entry.get("at"), bool)
+    ]
+    return max(times) if times else None
+
+
+def _recovered_after_compensation(
+    world: World,
+    saga: dict[str, Any],
+    step: dict[str, Any],
+    record: dict[str, Any],
+) -> bool:
+    """A failed step that later succeeded once compensation landed.
+
+    The saga resolved: the step that triggered compensation
+    recovered and committed after another step's compensation
+    committed, so demanding a compensation for the recovered step
+    too would undo the successful outcome. Timing matters: a step
+    that recovered before any compensation committed is ordinary
+    completed work and still needs undoing if the saga then fails.
+    """
+    if record.get("status") != tx.COMMITTED:
+        return False
+    history = record.get("history", [])
+    if not any(
+        isinstance(entry, dict) and entry.get("to") in _FAILED for entry in history
+    ):
+        return False
+    committed_at = _commit_time(record)
+    if committed_at is None:
+        return False
+    for other in saga["steps"]:
+        if other["tx_id"] == step["tx_id"]:
+            continue
+        for comp in _compensation_records(world, saga["saga_id"], other):
+            if comp.get("status") != tx.COMMITTED:
+                continue
+            comp_at = _commit_time(comp)
+            if comp_at is not None and comp_at < committed_at:
+                return True
+    return False
+
+
 def _live_compensations(
     world: World, saga: dict[str, Any], step: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -483,6 +535,10 @@ def _compensation_blocked(
     for step in saga["steps"]:
         if not _executed(step_records[step["tx_id"]]):
             continue
+        if _recovered_after_compensation(
+            world, saga, step, step_records[step["tx_id"]]
+        ):
+            continue
         if step.get("compensation") is None:
             return True
         if any(
@@ -508,6 +564,10 @@ def _compensation_done(
     done_any = False
     for step in saga["steps"]:
         if not _executed(step_records[step["tx_id"]]):
+            continue
+        if _recovered_after_compensation(
+            world, saga, step, step_records[step["tx_id"]]
+        ):
             continue
         if step.get("compensation") is None:
             return False
@@ -567,6 +627,8 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
     blocked: list[str] = []
     for step in reversed(saga["steps"]):
         if not _executed(records[step["tx_id"]]):
+            continue
+        if _recovered_after_compensation(w, saga, step, records[step["tx_id"]]):
             continue
         compensation = step.get("compensation")
         if compensation is None:
