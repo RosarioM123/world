@@ -144,6 +144,7 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
         if isinstance(node, (dict, list)):
             order.append(node)
             stack.extend(node.values() if isinstance(node, dict) else node)
+
     def plain(item: Any) -> Any:
         if isinstance(item, bool) or item is None:
             return item
@@ -403,7 +404,10 @@ def sign_event(
     prev_hash: str,
     timestamp: str,
 ) -> SignedEvent:
-    if not isinstance(secret_key, (bytes, bytearray, memoryview)) or len(secret_key) != 32:
+    if (
+        not isinstance(secret_key, (bytes, bytearray, memoryview))
+        or len(secret_key) != 32
+    ):
         raise ValueError("secret_key must be 32 bytes")
     # Normalize before signing: SignedEvent lowercases prev_hash,
     # so signing the raw uppercase form produced an event that
@@ -611,7 +615,10 @@ def make_rotation_certificate(
     """
     _require_str("actor_id", actor_id)
     _require_str("timestamp", timestamp)
-    if not isinstance(old_secret_key, (bytes, bytearray, memoryview)) or len(old_secret_key) != 32:
+    if (
+        not isinstance(old_secret_key, (bytes, bytearray, memoryview))
+        or len(old_secret_key) != 32
+    ):
         raise ValueError("old_secret_key must be 32 bytes")
     if not isinstance(new_public_key_hex, str):
         raise TypeError("new_public_key_hex must be a string")
@@ -755,7 +762,10 @@ def append_event(
                 )
             if actor_record.revoked:
                 raise PermissionDenied(f"actor {actor_id!r} is revoked; event refused")
-            if not isinstance(secret_key, (bytes, bytearray, memoryview)) or len(secret_key) != 32:
+            if (
+                not isinstance(secret_key, (bytes, bytearray, memoryview))
+                or len(secret_key) != 32
+            ):
                 raise ValueError("secret_key must be 32 bytes")
             if actor_record.public_key_hex is None or (
                 ed25519.publickey(bytes(secret_key)).hex()

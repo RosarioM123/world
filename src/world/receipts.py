@@ -274,8 +274,10 @@ def _validate_prune_timestamp(timestamp: Any) -> float:
     # it. Clamp to the float range: recorded_at values are real
     # epoch floats, so clamping preserves prune semantics.
     limit = 1.7976931348623157e308
-    return max(-limit, min(limit, float(timestamp))) if abs(timestamp) < 10**308 else (
-        limit if timestamp > 0 else -limit
+    return (
+        max(-limit, min(limit, float(timestamp)))
+        if abs(timestamp) < 10**308
+        else (limit if timestamp > 0 else -limit)
     )
 
 

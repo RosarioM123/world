@@ -29,9 +29,7 @@ def world(tmp_path):
 def _drive(world, tx_id):
     tx.authorize(world, tx_id, actor="a")
     key = tx.begin_execution(world, tx_id, actor="a")
-    tx.record_observation(
-        world, tx_id, {"idempotency_key": key, "ok": 1}, actor="a"
-    )
+    tx.record_observation(world, tx_id, {"idempotency_key": key, "ok": 1}, actor="a")
     tx.verify(world, tx_id, lambda r, p: True, actor="a")
     tx.commit(world, tx_id, actor="a")
 
@@ -397,7 +395,7 @@ def test_registry_non_string_actor_id_fails_cleanly():
         registry.require(["alice"], actors.Permission.ADMIN)
     with pytest.raises(ValueError, match="unknown actor"):
         registry.revoke(["alice"])
-    secret, public = ed25519.create_keypair(b"\x02" * 32)
+    _secret, public = ed25519.create_keypair(b"\x02" * 32)
     with pytest.raises(ValueError, match="unknown actor"):
         registry.rotate_key(["alice"], public.hex())
 

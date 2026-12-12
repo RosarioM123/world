@@ -203,6 +203,7 @@ def _strict_json_copy(value: Any, label: str = "payload") -> dict[str, Any]:
         if isinstance(node, (dict, list)):
             order.append(node)
             stack.extend(node.values() if isinstance(node, dict) else node)
+
     def plain(item: Any) -> Any:
         # Scalar subclasses (str/int/float) serialize as plain
         # JSON scalars; keeping the subclass made the returned
@@ -913,8 +914,7 @@ def verify(
         if (
             _canonical_json(_strict_json_copy(record["receipt"], "receipt"))
             != checked_receipt
-            or _canonical_json(_strict_json_copy(record["payload"]))
-            != checked_payload
+            or _canonical_json(_strict_json_copy(record["payload"])) != checked_payload
         ):
             raise TransactionError(
                 f"transaction {tx_id!r} changed during verification; "
@@ -928,9 +928,7 @@ def verify(
             record.pop("review_reason", None)
             return record
         record = _move(record, NEEDS_REVIEW)
-        record["review_reason"] = (
-            failure_reason or "verification check returned false"
-        )
+        record["review_reason"] = failure_reason or "verification check returned false"
         return record
 
     return _mutate(w, tx_id, actor, f"verify transaction {tx_id}", change)
@@ -1285,7 +1283,11 @@ def stale_executing(
             # side is a huge integer timestamp.
             if isinstance(moment, int) and isinstance(since, float):
                 age: int | float = moment - int(since)
-            elif isinstance(moment, float) and isinstance(since, int) and since < -(10**308):
+            elif (
+                isinstance(moment, float)
+                and isinstance(since, int)
+                and since < -(10**308)
+            ):
                 age = -since
             else:
                 age = moment - since
