@@ -60,7 +60,23 @@ def _require_str(name: str, value: Any) -> str:
         raise ValueError(f"{name} must be nonempty")
     if value != value.strip():
         raise ValueError(f"{name} must not have surrounding whitespace")
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+        raise ValueError(f"{name} must not contain lone surrogates")
     return value
+
+
+def _is_canonical_signature(value: Any) -> bool:
+    """Exactly 128 lowercase hex chars: the only spelling to_dict emits.
+
+    bytes.fromhex ignores whitespace and accepts uppercase, so a
+    spaced or uppercased signature verified as the same evidence
+    under a different spelling. Canonical form only.
+    """
+    return (
+        isinstance(value, str)
+        and len(value) == 128
+        and all(char in _HEX for char in value)
+    )
 
 
 def _require_hash(name: str, value: Any) -> str:
@@ -98,11 +114,19 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
                     raise TypeError(
                         f"payload keys must be strings, got {type(key).__name__}"
                     )
+                if any(0xD800 <= ord(char) <= 0xDFFF for char in key):
+                    raise ValueError("payload key must not contain lone surrogates")
                 stack.append(value)
         elif isinstance(node, list):
             stack.extend(node)
-        elif isinstance(node, (bool, int, str)) or node is None:
+        elif isinstance(node, bool) or node is None:
             pass
+        elif isinstance(node, int):
+            if node.bit_length() > 4096:
+                raise ValueError("payload integer is too large to represent")
+        elif isinstance(node, str):
+            if any(0xD800 <= ord(char) <= 0xDFFF for char in node):
+                raise ValueError("payload string must not contain lone surrogates")
         elif isinstance(node, float):
             if not math.isfinite(node):
                 raise ValueError("payload numbers must be finite")
@@ -326,6 +350,19 @@ class SignedEvent:
         missing = [key for key in required if key not in data]
         if missing:
             raise ValueError(f"signed event record missing {missing}")
+        unknown = set(data) - set(required) - {"event_hash"}
+        if unknown:
+            # Unknown fields are not covered by the signature or
+            # the event hash; loading them silently lets a record
+            # carry smuggled claims beside verified evidence.
+            raise ValueError(f"signed event record has unknown keys {sorted(unknown)}")
+        signature = data["signature_hex"]
+        if isinstance(signature, str) and (
+            any(char.isspace() for char in signature) or signature != signature.lower()
+        ):
+            raise ValueError(
+                "signed event signature_hex is not in canonical form"
+            )
         event = cls(
             actor_id=data["actor_id"],
             event_type=data["event_type"],
@@ -380,7 +417,7 @@ def verify_event(event: SignedEvent, public_key: bytes) -> bool:
         or len(public_key) != 32
     ):
         return False
-    if not isinstance(event.signature_hex, str):
+    if not _is_canonical_signature(event.signature_hex):
         return False
     try:
         signature = bytes.fromhex(event.signature_hex)
@@ -613,6 +650,10 @@ def verify_rotation_certificate(
         timestamp = _require_str("timestamp", certificate["timestamp"])
         if expected_actor_id is not None and actor_id != expected_actor_id:
             return False
+        if not isinstance(expected_old_public_key_hex, str) or any(
+            char.isspace() for char in expected_old_public_key_hex
+        ):
+            return False
         old_key = bytes.fromhex(expected_old_public_key_hex)
         if len(old_key) != 32:
             return False
@@ -629,7 +670,7 @@ def verify_rotation_certificate(
         if not ed25519.is_valid_public_key(bytes.fromhex(new_key)):
             return False
         signature_raw = certificate["signature_hex"]
-        if not isinstance(signature_raw, str):
+        if not _is_canonical_signature(signature_raw):
             return False
         signature = bytes.fromhex(signature_raw)
         if len(signature) != 64:
@@ -707,6 +748,12 @@ def append_event(
         # Validate the whole existing log, not just its tip:
         # appending onto a corrupt or unlinked log would extend a
         # chain that can never verify and bury the corruption.
+        # Linkage alone is not enough: a tampered payload with a
+        # recomputed hash links perfectly and only the signature
+        # exposes it, so existing signatures are verified too
+        # whenever a registry names the keys. Revocation is not
+        # re-litigated here; a revoked actor's historical events
+        # with valid signatures do not freeze the log for others.
         prev_hash = GENESIS_PREV_HASH
         for index, entry in enumerate(raw):
             try:
@@ -720,6 +767,21 @@ def append_event(
                     f"signed event log is corrupt at index {index}: "
                     "prev_hash does not link to the previous event"
                 )
+            if not _is_canonical_signature(existing.signature_hex):
+                raise ValueError(
+                    f"signed event log is corrupt at index {index}: "
+                    "signature is not in canonical form"
+                )
+            if raw_registry is not None:
+                existing_actor = registry.get(existing.actor_id)
+                if existing_actor is None or not any(
+                    verify_event(existing, bytes.fromhex(key))
+                    for key in existing_actor.all_public_key_hexes
+                ):
+                    raise ValueError(
+                        f"signed event log is corrupt at index {index}: "
+                        "signature does not verify for its actor"
+                    )
             prev_hash = existing.event_hash
         event = sign_event(
             actor_id=actor_id,
