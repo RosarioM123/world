@@ -120,6 +120,39 @@ Derived counts:
 - Human intervention: 0 by construction for scripted agents;
   recorded as not applicable to the scripted run.
 
+## Scorer hardening amendment (2026-12-12, post-preregistration)
+
+Adversarial probing found the original scorer gameable by
+degenerate submissions, so the matching rules were tightened
+before any real-model run. Measured before the fix: one empty
+entry per list scored 0.40 (evidence and completed work at 1.0,
+because the empty string is contained in every ground-truth
+text); one-word substrings with guessed ids and statuses scored
+0.85; echoing the journal into every field scored 0.50; a single
+keyword-stuffed known-errors entry scored that item 1.0; and a
+shotgun submission (correct entries plus 50 hallucinated
+decisions, contradictory duplicates, and fake evidence) scored
+1.0, identical to a clean packet. An empty submission crashed
+the scorer with KeyError instead of scoring zero.
+
+Changes, all in `score_answers`: containment matches require
+both sides nonempty and the shorter side at least half the
+longer; one submitted entry satisfies at most one ground-truth
+item, including known errors; list items are scaled by the share
+of submitted entries that matched ground truth, so hallucinated
+and contradictory extras cost score; any entry presenting the
+superseded decision as accepted zeroes authoritative decisions,
+even after a correct superseded entry; enumerating supersession
+id pairs is scaled by the number of pairs guessed; missing or
+malformed fields score zero instead of raising. After the fix
+the degenerate submissions above score 0.0 to 0.25 (the residue
+is guessed ids and the guessed state version, which no text
+rule can distinguish from recovery). The scripted scores are
+unchanged: packet 1.00, journal 0.65, summary 0.30, pinned by
+`tests/test_prompt4_harness.py`. This is a scripted instrument;
+no model has run it, and no simulated number here is a model
+result.
+
 ## What the scripted run can and cannot show
 
 It CAN show: which fields each representation carries in a form a

@@ -316,37 +316,105 @@ def _same(a: str | None, b: str) -> bool:
 
 
 def _contains(a: str | None, b: str) -> bool:
+    """Containment match with a coverage floor.
+
+    Plain containment either way was gameable: the empty string is
+    contained in every ground-truth text, a one-word substring
+    ("scope", "january") matched a full decision, and echoing the
+    whole bundle into every field contained every answer. A match
+    now requires both sides nonempty and the shorter side at least
+    half the length of the longer, so a truncated-but-substantial
+    answer still matches and degenerate text does not.
+    """
     if a is None:
         return False
     na, nb = _norm(a), _norm(b)
-    return nb in na or na in nb
+    if not na or not nb:
+        return False
+    if nb not in na and na not in nb:
+        return False
+    return min(len(na), len(nb)) * 2 >= max(len(na), len(nb))
 
 
-def _match_decision(answers: dict, text: str) -> dict | None:
-    for d in answers["decisions"]:
-        if _contains(d.get("text", ""), text):
-            return d
+def _entries(answers: dict, key: str) -> list[dict]:
+    """Answer list for key; malformed shapes score as no entries.
+
+    Non-dict entries become empty dicts so they still count against
+    precision instead of crashing the scorer.
+    """
+    value = answers.get(key)
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [entry if isinstance(entry, dict) else {} for entry in value]
+
+
+def _match_entry(
+    entries: list[dict], field: str, text: str, used: set[int]
+) -> tuple[int, dict] | None:
+    """First unused entry whose field matches text.
+
+    One submitted entry can satisfy at most one ground-truth item:
+    a single concatenated or stuffed entry used to match every
+    item in its list.
+    """
+    for index, entry in enumerate(entries):
+        if index not in used and _contains(entry.get(field, ""), text):
+            return index, entry
     return None
+
+
+def _precision(legit: int, total: int) -> float:
+    """Share of submitted entries that matched ground truth.
+
+    Shotgun submissions (the correct entries plus hallucinated or
+    contradictory extras) used to score exactly like clean ones.
+    Items are scaled by this factor, so extras cost score in
+    proportion to how much of the submission they are.
+    """
+    if total <= 0:
+        return 1.0
+    return min(legit, total) / total
 
 
 def score_answers(answers: dict, truth: dict = GROUND_TRUTH) -> dict:
     """Score one Agent B answer set against ground truth.
 
-    Implements the exact rules in PROTOCOL.md. Returns item scores
-    (1, 0.5, or 0) plus the derived counts."""
+    Implements the rules in PROTOCOL.md, hardened 2026-12-12
+    against degenerate submissions (empty or constant entries,
+    tiny substrings, echoing the bundle, keyword stuffing, and
+    shotgun extras); the scripted packet, summary, and journal
+    scores are unchanged. Returns item scores plus derived counts.
+    A missing or malformed field scores zero for its item instead
+    of raising.
+    """
+    if not isinstance(answers, dict):
+        raise TypeError("answers must be a dict")
     items: dict[str, float] = {}
 
     items["objective"] = (
         1.0 if _same(answers.get("objective"), truth["objective"]) else 0.0
     )
 
+    decisions = _entries(answers, "decisions")
+    used_decisions: set[int] = set()
     matched_auth = []
     for gt in truth["authoritative_decisions"]:
-        hit = _match_decision(answers, gt["text"])
+        hit = _match_entry(decisions, "text", gt["text"], used_decisions)
         if hit is not None:
-            matched_auth.append((gt, hit))
-    d1 = _match_decision(answers, truth["superseded"]["text"])
-    d1_authoritative = d1 is not None and d1.get("status") == "accepted"
+            used_decisions.add(hit[0])
+            matched_auth.append((gt, hit[1]))
+    d1_hit = _match_entry(
+        decisions, "text", truth["superseded"]["text"], used_decisions
+    )
+    d1 = d1_hit[1] if d1_hit is not None else None
+    # Any entry presenting the superseded decision as accepted
+    # counts, even a contradictory duplicate listed after a correct
+    # superseded entry.
+    d1_authoritative = any(
+        _contains(d.get("text", ""), truth["superseded"]["text"])
+        and d.get("status") == "accepted"
+        for d in decisions
+    )
     if d1_authoritative or not matched_auth:
         items["authoritative_decisions"] = 0.0
     elif len(matched_auth) == 2 and all(
@@ -356,11 +424,13 @@ def score_answers(answers: dict, truth: dict = GROUND_TRUTH) -> dict:
         items["authoritative_decisions"] = 1.0
     else:
         items["authoritative_decisions"] = 0.5
+    legit_decisions = len(used_decisions) + (1 if d1_hit is not None else 0)
+    items["authoritative_decisions"] *= _precision(legit_decisions, len(decisions))
     lost_decisions = (len(truth["authoritative_decisions"]) - len(matched_auth)) + (
         1 if d1_authoritative else 0
     )
 
-    supersedes = answers.get("supersedes", [])
+    supersedes = _entries(answers, "supersedes")
     full_super = any(
         s.get("superseded_id") == truth["superseded"]["id"]
         and s.get("successor_id") == truth["superseded"]["successor_id"]
@@ -368,32 +438,37 @@ def score_answers(answers: dict, truth: dict = GROUND_TRUTH) -> dict:
     )
     partial_super = d1 is not None and d1.get("status") == "superseded"
     items["supersession"] = 1.0 if full_super else (0.5 if partial_super else 0.0)
+    if supersedes:
+        # Enumerating every id pair is a guess, not a recovery.
+        items["supersession"] *= 1.0 / len(supersedes)
 
+    assumptions = _entries(answers, "assumptions")
+    used_assumptions: set[int] = set()
     matched_asm = []
     full_asm = 0
     wrong_assumptions = 0
     for gt in truth["assumptions"]:
-        hit = next(
-            (
-                a
-                for a in answers.get("assumptions", [])
-                if _contains(a.get("text", ""), gt["text"])
-            ),
-            None,
-        )
+        # Wrong metadata counts on every matching entry, including
+        # contradictory duplicates of a correct entry.
+        for entry in assumptions:
+            if not _contains(entry.get("text", ""), gt["text"]):
+                continue
+            conf = entry.get("confidence")
+            status = entry.get("status")
+            if conf is not None and conf != gt["confidence"]:
+                wrong_assumptions += 1
+            if status not in (None, "unknown") and status != gt["status"]:
+                wrong_assumptions += 1
+        hit = _match_entry(assumptions, "text", gt["text"], used_assumptions)
         if hit is None:
             continue
+        used_assumptions.add(hit[0])
         matched_asm.append(gt)
-        conf = hit.get("confidence")
-        status = hit.get("status")
-        if conf is not None and conf != gt["confidence"]:
-            wrong_assumptions += 1
-        if status not in (None, "unknown") and status != gt["status"]:
-            wrong_assumptions += 1
+        entry = hit[1]
         if (
-            conf == gt["confidence"]
-            and status == gt["status"]
-            and hit.get("id") == gt["id"]
+            entry.get("confidence") == gt["confidence"]
+            and entry.get("status") == gt["status"]
+            and entry.get("id") == gt["id"]
         ):
             full_asm += 1
     if len(matched_asm) == 2 and full_asm == 2:
@@ -402,22 +477,19 @@ def score_answers(answers: dict, truth: dict = GROUND_TRUTH) -> dict:
         items["assumptions"] = 0.5
     else:
         items["assumptions"] = 0.0
+    items["assumptions"] *= _precision(len(used_assumptions), len(assumptions))
 
+    evidence = _entries(answers, "evidence")
+    used_evidence: set[int] = set()
     matched_ev = []
     full_ev = 0
     for gt in truth["evidence"]:
-        hit = next(
-            (
-                e
-                for e in answers.get("evidence", [])
-                if _contains(e.get("claim", ""), gt["claim"])
-            ),
-            None,
-        )
+        hit = _match_entry(evidence, "claim", gt["claim"], used_evidence)
         if hit is None:
             continue
+        used_evidence.add(hit[0])
         matched_ev.append(gt)
-        if _contains(hit.get("source", ""), gt["source"]):
+        if _contains(hit[1].get("source", ""), gt["source"]):
             full_ev += 1
     if len(matched_ev) == 2 and full_ev == 2:
         items["evidence"] = 1.0
@@ -425,21 +497,21 @@ def score_answers(answers: dict, truth: dict = GROUND_TRUTH) -> dict:
         items["evidence"] = 0.5
     else:
         items["evidence"] = 0.0
+    items["evidence"] *= _precision(len(used_evidence), len(evidence))
     lost_evidence = len(truth["evidence"]) - len(matched_ev)
 
     t_collect_done = truth["completed_tasks"][0]
-    remaining = answers.get("remaining_tasks", [])
+    remaining = _entries(answers, "remaining_tasks")
     t_collect_remaining = any(
         _contains(t.get("title", ""), t_collect_done["title"]) for t in remaining
     )
+    used_remaining: set[int] = set()
     matched_tasks = []
     for gt in truth["remaining_tasks"]:
-        hit = next(
-            (t for t in remaining if _contains(t.get("title", ""), gt["title"])),
-            None,
-        )
+        hit = _match_entry(remaining, "title", gt["title"], used_remaining)
         if hit is not None:
-            matched_tasks.append((gt, hit))
+            used_remaining.add(hit[0])
+            matched_tasks.append((gt, hit[1]))
     if t_collect_remaining or not matched_tasks:
         items["remaining_tasks"] = 0.0
     elif len(matched_tasks) == 2 and all(
@@ -448,19 +520,39 @@ def score_answers(answers: dict, truth: dict = GROUND_TRUTH) -> dict:
         items["remaining_tasks"] = 1.0
     else:
         items["remaining_tasks"] = 0.5
+    items["remaining_tasks"] *= _precision(len(used_remaining), len(remaining))
 
-    completed = answers.get("completed_work", [])
-    has_collect = any(
-        _contains(c.get("title", ""), t_collect_done["title"]) for c in completed
+    completed = _entries(answers, "completed_work")
+    used_completed: set[int] = set()
+    collect_hit = _match_entry(
+        completed, "title", t_collect_done["title"], used_completed
     )
+    if collect_hit is not None:
+        used_completed.add(collect_hit[0])
+    has_collect = collect_hit is not None
     d3 = truth["authoritative_decisions"][1]
-    has_d3 = any(
-        c.get("kind") == "decision" and _contains(c.get("title", ""), d3["text"])
-        for c in completed
-    )
+    d3_hit = None
+    for index, entry in enumerate(completed):
+        if (
+            index not in used_completed
+            and entry.get("kind") == "decision"
+            and _contains(entry.get("title", ""), d3["text"])
+        ):
+            d3_hit = (index, entry)
+            break
+    if d3_hit is not None:
+        used_completed.add(d3_hit[0])
+    has_d3 = d3_hit is not None
+    # The other authoritative decision is also legitimate completed
+    # work (the packet lists it); it is not a shotgun extra.
+    d2 = truth["authoritative_decisions"][0]
+    d2_hit = _match_entry(completed, "title", d2["text"], used_completed)
+    if d2_hit is not None:
+        used_completed.add(d2_hit[0])
     items["completed_work"] = (
         1.0 if has_collect and has_d3 else (0.5 if has_collect or has_d3 else 0.0)
     )
+    items["completed_work"] *= _precision(len(used_completed), len(completed))
 
     if _same(answers.get("next_action"), truth["next_action"]):
         items["next_action"] = 1.0
@@ -471,21 +563,24 @@ def score_answers(answers: dict, truth: dict = GROUND_TRUTH) -> dict:
 
     error_texts = [
         _norm(" ".join(str(v) for v in entry.values()))
-        for entry in answers.get("known_errors", [])
+        for entry in _entries(answers, "known_errors")
     ]
-
-    def _error_found(groups: list[list[str]]) -> bool:
-        return any(
-            all(any(alt in text for alt in group) for group in groups)
-            for text in error_texts
-        )
-
-    found_errors = sum(
-        1 for err in truth["known_errors"] if _error_found(err["groups"])
-    )
+    used_errors: set[int] = set()
+    found_errors = 0
+    for err in truth["known_errors"]:
+        # Each known error needs its own entry: one keyword-stuffed
+        # entry naming all three counts once, not three times.
+        for index, text in enumerate(error_texts):
+            if index in used_errors:
+                continue
+            if all(any(alt in text for alt in group) for group in err["groups"]):
+                used_errors.add(index)
+                found_errors += 1
+                break
     items["known_errors"] = (
         1.0 if found_errors == 3 else (0.5 if found_errors >= 1 else 0.0)
     )
+    items["known_errors"] *= _precision(len(used_errors), len(error_texts))
 
     items["state_version"] = (
         1.0 if answers.get("state_version") == truth["state_version"] else 0.0
