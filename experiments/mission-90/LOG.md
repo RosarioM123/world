@@ -2701,3 +2701,18 @@ three worktrees by file area, merged linearly, plus one
 integration fix (IdempotencyConflictError). Suite 1533 to 1657,
 ruff and mypy clean. Daily total so far: 07:00 33 + 10:00 40 =
 73; shortfall against 200 reported, not padded.
+
+## Day 31 13:00 ramp session - 2026-12-12
+
+Three adversarial probes confirmed 45 bug groups; fixed
+test-first in three worktrees by file area, merged linearly.
+Headlines: LangGraph checkpoint_ns merged lineages (now
+isolated); verify callback ran once per write retry (now once,
+pinned); saga reported compensated while steps were live;
+packet dropped failed verifications and source links;
+registry replacement could orphan signed event attribution.
+Suite 1657 to 1752 (95 new tests), ruff and mypy clean on
+changed files. Daily total so far: 07:00 33 + 10:00 40 +
+13:00 53 = 126; shortfall against 200 reported, not padded.
+Next: adapter conformance against real frameworks when
+installable, live benchmark runs when credentials exist.

@@ -7,6 +7,34 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Fifth adversarial hardening pass (2026-12-12, Mission Day 31,
+  13:00 ramp session, suite 1657 to 1752): LangGraph
+  checkpoint_ns isolates checkpoint lineages instead of merging
+  namespaces; adapters validate actor, ids, and labels up front
+  and reject corrupt stored blocks and checkpoint records;
+  decrypt and redact refuse master keys under 16 bytes; field
+  paths keep leading empty segments so redaction reaches the
+  envelope; blame and tip signing reject corrupt stored hash
+  and metadata; CLI import requires one strict export header
+  first and huge integers fail cleanly; server detects
+  duplicate query params and validates its config. Transactions:
+  the verify callback runs once pinned to checked evidence,
+  named approvers are recorded and self-approval never counts,
+  huge integer timestamps no longer overflow, same-status
+  transitions enter history, scalar subclasses normalize to
+  plain JSON scalars, a saga is not compensated while steps are
+  live and a step cannot masquerade as its own compensation,
+  registry replacement preserves signed event attribution,
+  receipt stores reject check constraints at open. Evidence:
+  packet next_action skips blank actions and subtasks before
+  their parent, packet text carries source links, artifact
+  provenance, and failed verifications as known errors,
+  provenance rejects duplicate ids, empty sources, and unknown
+  pinned versions, state_diff sees duplicate-id changes,
+  approve_decision rejects cyclic or missing predecessor
+  chains, benchmark scoring rejects blank ids, freshness
+  triggers reject duplicate subject ids, transcript import
+  validates actor and bucket entry shapes.
 - Fourth adversarial hardening pass (2026-12-12, Mission Day 31,
   10:00 ramp session, suite 1533 to 1657): legacy row hashes
   verify only as a chain prefix, so a v2 row cannot be downgraded
