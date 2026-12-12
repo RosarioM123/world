@@ -38,6 +38,7 @@ per-user identity or authorization (ADR 0006 remains open).
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import logging
@@ -420,7 +421,14 @@ def create_app(
             # key is ASCII, and never crashes for non-ASCII keys.
             got_bytes = got.encode("utf-8", "surrogatepass")
             key_bytes = api_key.encode("utf-8", "surrogatepass")
-            if not hmac.compare_digest(got_bytes, key_bytes):
+            # Hash both sides first: compare_digest on the raw
+            # bytes returns early on a length mismatch, leaking
+            # the configured key length through timing. Digests
+            # are fixed-length, so the comparison is not.
+            if not hmac.compare_digest(
+                hashlib.sha256(got_bytes).digest(),
+                hashlib.sha256(key_bytes).digest(),
+            ):
                 return _deny(ip, path, 401, "provide X-API-Key")
         elif not allow_unauthenticated_writes:
             # Fail closed: no key configured and unauthenticated writes
