@@ -1181,16 +1181,21 @@ def stale_executing(
         max_age_seconds, (int, float)
     ):
         raise TypeError("max_age_seconds must be a number")
-    if not math.isfinite(max_age_seconds) or max_age_seconds < 0:
+    # Integers are always finite; math.isfinite on a huge int
+    # raises OverflowError converting it to float. Only floats
+    # need the finite check, and comparisons stay in int space.
+    if (
+        isinstance(max_age_seconds, float) and not math.isfinite(max_age_seconds)
+    ) or max_age_seconds < 0:
         raise ValueError("max_age_seconds must be finite and nonnegative")
     if now is not None and (
         isinstance(now, bool)
         or not isinstance(now, (int, float))
-        or not math.isfinite(now)
+        or (isinstance(now, float) and not math.isfinite(now))
     ):
         raise ValueError("now must be a finite number")
     w = _coerce_world(world)
-    moment = time.time() if now is None else float(now)
+    moment: int | float = time.time() if now is None else now
     stale: list[dict[str, Any]] = []
     for record in list_transactions(w):
         if not isinstance(record, dict) or record.get("status") != EXECUTING:
@@ -1202,12 +1207,21 @@ def stale_executing(
         if (
             isinstance(since, bool)
             or not isinstance(since, (int, float))
-            or not math.isfinite(since)
+            or (isinstance(since, float) and not math.isfinite(since))
             or since > moment
         ):
             record["age_seconds"] = None
             stale.append(record)
-        elif moment - float(since) > max_age_seconds:
-            record["age_seconds"] = moment - float(since)
-            stale.append(record)
+        else:
+            # Age without float conversion overflow when either
+            # side is a huge integer timestamp.
+            if isinstance(moment, int) and isinstance(since, float):
+                age: int | float = moment - int(since)
+            elif isinstance(moment, float) and isinstance(since, int) and since < -(10**308):
+                age = -since
+            else:
+                age = moment - since
+            if age > max_age_seconds:
+                record["age_seconds"] = age
+                stale.append(record)
     return stale

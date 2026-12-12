@@ -241,7 +241,7 @@ def _validate_saga_record(record: Any, saga_id: str) -> dict[str, Any]:
     if created is not None and (
         isinstance(created, bool)
         or not isinstance(created, (int, float))
-        or not math.isfinite(created)
+        or (isinstance(created, float) and not math.isfinite(created))
     ):
         problems.append("created_at must be a finite number")
     steps = record.get("steps")

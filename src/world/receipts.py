@@ -266,9 +266,17 @@ def _parse_receipt_json(raw: str) -> Any:
 def _validate_prune_timestamp(timestamp: Any) -> float:
     if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
         raise TypeError("prune timestamp must be a number")
-    if not math.isfinite(timestamp):
-        raise ValueError("prune timestamp must be finite")
-    return float(timestamp)
+    if isinstance(timestamp, float):
+        if not math.isfinite(timestamp):
+            raise ValueError("prune timestamp must be finite")
+        return timestamp
+    # A huge integer timestamp is finite but float() overflows on
+    # it. Clamp to the float range: recorded_at values are real
+    # epoch floats, so clamping preserves prune semantics.
+    limit = 1.7976931348623157e308
+    return max(-limit, min(limit, float(timestamp))) if abs(timestamp) < 10**308 else (
+        limit if timestamp > 0 else -limit
+    )
 
 
 def _validate_lookup_key(idempotency_key: Any) -> str:
