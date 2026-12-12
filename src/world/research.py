@@ -231,6 +231,29 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
             f"decision {decision_id!r} is {match.status!r}, not proposed: "
             "only a proposed decision can be approved"
         )
+    # The predecessor chain must be a real chain: approving a
+    # self-superseding decision, one in a supersession cycle, or
+    # one whose predecessor is missing would mint an accepted
+    # revision validate_state rejects outright.
+    by_id = {d.id: d for d in out.decisions if d.id}
+    seen_chain = {decision_id}
+    cursor = match.supersedes
+    while cursor is not None:
+        if cursor in seen_chain:
+            raise ValueError(
+                f"decision {decision_id!r} is in a supersession cycle "
+                f"through {cursor!r}: a cycle has no current revision "
+                "to approve"
+            )
+        seen_chain.add(cursor)
+        predecessor = by_id.get(cursor)
+        if predecessor is None:
+            raise ValueError(
+                f"decision {decision_id!r} supersedes unknown decision "
+                f"id {cursor!r}: the missing predecessor must be "
+                "recorded before approval"
+            )
+        cursor = predecessor.supersedes
     # The whole revision chain, in both directions: an accepted
     # predecessor (or ancestor behind a superseded middle revision,
     # or a sibling branch) is still a second accepted revision in
