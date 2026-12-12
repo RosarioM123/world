@@ -192,9 +192,7 @@ def _checkpoint_ns(config: dict[str, Any]) -> str:
     """
     ns = _configurable(config).get("checkpoint_ns", "")
     if not isinstance(ns, str):
-        raise TypeError(
-            f"checkpoint_ns must be a string, got {type(ns).__name__}"
-        )
+        raise TypeError(f"checkpoint_ns must be a string, got {type(ns).__name__}")
     if ns:
         _require_id(ns, "checkpoint_ns")
     return ns
@@ -245,15 +243,12 @@ def _validate_records(records: Any, thread_id: str) -> list[dict[str, Any]]:
             raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
         if checkpoint_id in seen_ids:
             raise TypeError(
-                f"duplicate checkpoint id {checkpoint_id!r} "
-                f"in thread {thread_id!r}"
+                f"duplicate checkpoint id {checkpoint_id!r} in thread {thread_id!r}"
             )
         seen_ids.add(checkpoint_id)
         for field in ("metadata", "new_versions"):
             if field in record and not isinstance(record[field], dict):
-                raise TypeError(
-                    f"malformed checkpoint record in thread {thread_id!r}"
-                )
+                raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
         parent = record.get("parent_checkpoint_id")
         if parent is not None and (not isinstance(parent, str) or not parent):
             raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
@@ -371,9 +366,7 @@ class LangGraphCheckpointer:
         )
         return _config_dict(thread_id, checkpoint_ns, checkpoint_id)
 
-    def _records(
-        self, thread_id: str, checkpoint_ns: str = ""
-    ) -> list[dict[str, Any]]:
+    def _records(self, thread_id: str, checkpoint_ns: str = "") -> list[dict[str, Any]]:
         section = self._world.state().get(_CHECKPOINT_KEY, {})
         if not isinstance(section, dict):
             raise TypeError(f"document key {_CHECKPOINT_KEY!r} is not a mapping")
@@ -554,9 +547,7 @@ class LettaMemoryAdapter:
         if not isinstance(label, str):
             # An unhashable label crashed with a raw TypeError from
             # dict.get, and an int label silently read as absent.
-            raise TypeError(
-                f"block label must be a string, got {type(label).__name__}"
-            )
+            raise TypeError(f"block label must be a string, got {type(label).__name__}")
         block = self._section().get(label)
         return dict(block) if block is not None else None
 

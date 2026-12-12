@@ -259,9 +259,7 @@ def create_app(
             # No HTTP header can carry a lone surrogate, so this
             # key could never match and every write would 401
             # with no hint the configuration itself is broken.
-            raise ValueError(
-                "api_key must not contain lone surrogates"
-            ) from None
+            raise ValueError("api_key must not contain lone surrogates") from None
     for param, flag in (
         ("trust_forwarded_for", trust_forwarded_for),
         ("allow_unauthenticated_writes", allow_unauthenticated_writes),

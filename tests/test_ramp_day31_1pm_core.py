@@ -180,11 +180,18 @@ def test_langgraph_delete_thread_clears_all_namespaces(tmp_path):
     cp = LangGraphCheckpointer(_world(tmp_path))
     cp.put({"configurable": {"thread_id": "t", "checkpoint_ns": "ns1"}}, {"id": "a"})
     cp.put({"configurable": {"thread_id": "t"}}, {"id": "b"})
-    cp.put({"configurable": {"thread_id": "other", "checkpoint_ns": "ns1"}}, {"id": "c"})
+    cp.put(
+        {"configurable": {"thread_id": "other", "checkpoint_ns": "ns1"}}, {"id": "c"}
+    )
     cp.delete_thread("t")
-    assert cp.get_tuple({"configurable": {"thread_id": "t", "checkpoint_ns": "ns1"}}) is None
+    assert (
+        cp.get_tuple({"configurable": {"thread_id": "t", "checkpoint_ns": "ns1"}})
+        is None
+    )
     assert cp.get_tuple({"configurable": {"thread_id": "t"}}) is None
-    kept = cp.get_tuple({"configurable": {"thread_id": "other", "checkpoint_ns": "ns1"}})
+    kept = cp.get_tuple(
+        {"configurable": {"thread_id": "other", "checkpoint_ns": "ns1"}}
+    )
     assert kept["checkpoint"]["id"] == "c"
 
 
@@ -372,7 +379,10 @@ def test_server_empty_forwarded_for_falls_back_to_client_ip(tmp_path):
     )
     client = TestClient(app, raise_server_exceptions=False)
     headers = {"x-api-key": "secret", "x-forwarded-for": ", 2.2.2.2"}
-    assert client.post("/v1/update", json={"state": {"a": 1}}, headers=headers).status_code == 200
+    assert (
+        client.post("/v1/update", json={"state": {"a": 1}}, headers=headers).status_code
+        == 200
+    )
     # No forwarded header: same client IP bucket as the fallback above.
     resp = client.post(
         "/v1/update", json={"state": {"a": 2}}, headers={"x-api-key": "secret"}

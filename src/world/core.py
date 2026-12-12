@@ -851,9 +851,7 @@ def _coerce_key_bytes(value: Any, label: str = "key") -> bytes:
         try:
             return value.encode("utf-8")
         except UnicodeEncodeError:
-            raise ValueError(
-                f"{label} must not contain lone surrogates"
-            ) from None
+            raise ValueError(f"{label} must not contain lone surrogates") from None
     if isinstance(value, (bytes, bytearray, memoryview)):
         return bytes(value)
     raise TypeError(f"{label} must be bytes or str, got {type(value).__name__}")
@@ -994,9 +992,7 @@ class World:
         if isinstance(dir, (bytes, bytearray)) or not isinstance(
             dir, (str, os.PathLike)
         ):
-            raise TypeError(
-                f"dir must be a string or path, got {type(dir).__name__}"
-            )
+            raise TypeError(f"dir must be a string or path, got {type(dir).__name__}")
         raw_dir = os.fspath(dir)
         if not isinstance(raw_dir, str):
             raise TypeError("dir must be a string or path returning a string")
@@ -1530,7 +1526,9 @@ class World:
         if pinned_hash is None:
             return
         row = cx.execute("SELECT hash FROM versions WHERE seq = ?", (seq,)).fetchone()
-        current = row["hash"] if row is not None and isinstance(row["hash"], str) else None
+        current = (
+            row["hash"] if row is not None and isinstance(row["hash"], str) else None
+        )
         if current != pinned_hash:
             raise InvariantViolation(
                 f"checkpoint {name!r} does not match the chain at seq "

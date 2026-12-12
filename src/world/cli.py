@@ -613,8 +613,7 @@ def cmd_import(args: argparse.Namespace) -> int:
                 source_name.encode("utf-8")
             except UnicodeEncodeError:
                 raise ValueError(
-                    "malformed export header: name must not "
-                    "contain lone surrogates"
+                    "malformed export header: name must not contain lone surrogates"
                 ) from None
             seen_content = True
         elif line_type == "field_key":
