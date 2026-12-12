@@ -586,6 +586,7 @@ def cmd_import(args: argparse.Namespace) -> int:
     source_name: str | None = None
     key_records: list[dict[str, Any]] = []
     rows: list[dict[str, Any]] = []
+    seen_content = False
     for line in text.splitlines():
         if not line.strip():
             continue
@@ -594,10 +595,28 @@ def cmd_import(args: argparse.Namespace) -> int:
             raise TypeError("export line must be a JSON object")
         line_type = row.get("type")
         if line_type == "world":
+            # Export writes exactly one header, first. A second
+            # header silently replaced the source name the
+            # decryptability warning reports, and a header after
+            # the rows was accepted as if it headed the file.
+            if seen_content:
+                raise ValueError(
+                    "malformed export: world header must be the "
+                    "first line and appear once"
+                )
             source_name = row.get("name")
-            if not isinstance(source_name, str):
+            if not isinstance(source_name, str) or not source_name:
                 raise ValueError("malformed export header: missing world name")
+            try:
+                source_name.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError(
+                    "malformed export header: name must not "
+                    "contain lone surrogates"
+                ) from None
+            seen_content = True
         elif line_type == "field_key":
+            seen_content = True
             for field in ("key_id", "field", "wrapped_key", "key_fp", "created_at"):
                 if field not in row:
                     raise ValueError(f"malformed field_key record: missing {field!r}")
@@ -620,6 +639,7 @@ def cmd_import(args: argparse.Namespace) -> int:
         elif line_type is not None:
             raise ValueError(f"unknown export line type {line_type!r}")
         else:
+            seen_content = True
             rows.append(row)
     # Validate every row and key record up front so a malformed
     # export aborts before anything is imported, with a clean error
@@ -862,7 +882,17 @@ def _strict_int(text: str) -> int:
     mistyped flag silently became a different number.
     """
     if _STRICT_INT_RE.fullmatch(text) is None:
-        raise argparse.ArgumentTypeError(f"invalid integer: {text!r}")
+        # Truncate the echo: a mistyped flag value can be
+        # thousands of characters and argparse prints it whole.
+        raise argparse.ArgumentTypeError(f"invalid integer: {text[:40]!r}")
+    digits = text.lstrip("+-").lstrip("0") or "0"
+    if len(digits) > 19:
+        # Past SQLite range either way; int() itself refuses
+        # past 4300 digits, which turned a huge --limit into an
+        # argparse error echoing the whole value. A sentinel
+        # keeps the semantics: huge limit reads all, huge
+        # version is unknown, huge port is out of range.
+        return -(10**19) if text.startswith("-") else 10**19
     return int(text)
 
 
@@ -870,7 +900,9 @@ def _port_number(text: str) -> int:
     try:
         value = _strict_int(text)
     except argparse.ArgumentTypeError:
-        raise argparse.ArgumentTypeError(f"invalid port number: {text!r}") from None
+        raise argparse.ArgumentTypeError(
+            f"invalid port number: {text[:40]!r}"
+        ) from None
     if not 1 <= value <= 65535:
         raise argparse.ArgumentTypeError(
             f"port must be between 1 and 65535, got {value}"
