@@ -203,8 +203,9 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
     accepted, superseded, or reversed decision is never silently
     re-approved. An empty id raises KeyError (it would otherwise
     match an anonymous decision), and a proposed decision with an
-    already accepted successor cannot be approved into a second
-    accepted revision.
+    already accepted revision anywhere in its supersession chain
+    (predecessor, ancestor, successor, or sibling branch) cannot be
+    approved into a second accepted revision.
     """
     _require_state(state)
     _require_str(decision_id, "decision_id")
@@ -225,26 +226,39 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
             f"decision {decision_id!r} is {match.status!r}, not proposed: "
             "only a proposed decision can be approved"
         )
-    # Transitive: an accepted grandchild through a superseded or
-    # proposed middle revision is still a second accepted revision
-    # in this chain.
-    descendants: set[str] = set()
+    # The whole revision chain, in both directions: an accepted
+    # predecessor (or ancestor behind a superseded middle revision,
+    # or a sibling branch) is still a second accepted revision in
+    # this chain, not just an accepted successor. Walk the
+    # supersession links as an undirected component so no direction
+    # or branch escapes the check.
+    neighbours: dict[str, set[str]] = {}
+    for d in out.decisions:
+        if d.id and d.supersedes:
+            neighbours.setdefault(d.id, set()).add(d.supersedes)
+            neighbours.setdefault(d.supersedes, set()).add(d.id)
+    chain: set[str] = set()
     frontier = [decision_id]
     while frontier:
         current = frontier.pop()
-        for d in out.decisions:
-            if d.supersedes == current and d.id and d.id not in descendants:
-                descendants.add(d.id)
-                frontier.append(d.id)
-    accepted_successor = next(
-        (d for d in out.decisions if d.id in descendants and d.status == "accepted"),
+        if current in chain:
+            continue
+        chain.add(current)
+        frontier.extend(neighbours.get(current, ()))
+    accepted_other = next(
+        (
+            d
+            for d in out.decisions
+            if d.id in chain and d.id != decision_id and d.status == "accepted"
+        ),
         None,
     )
-    if accepted_successor is not None:
+    if accepted_other is not None:
         raise ValueError(
-            f"decision {decision_id!r} already has an accepted successor "
-            f"{accepted_successor.id!r}: approving it would leave two "
-            "accepted decisions in one revision chain"
+            f"decision {decision_id!r} shares a revision chain with "
+            f"accepted decision {accepted_other.id!r}: approving it "
+            "would leave two accepted decisions in one revision chain; "
+            "retire the accepted revision first"
         )
     match.status = "accepted"
     return out
