@@ -114,6 +114,12 @@ def decrypt(master_key: bytes, envelope: dict, aad: bytes) -> bytes:
             f"malformed envelope: expected a dict, got {type(envelope).__name__}"
         )
     master = _require_key(master_key)
+    if len(master) < 16:
+        # encrypt refuses keys under 16 bytes, so no legitimately
+        # produced envelope (v1 or v2) was made with one; accepting
+        # a 1-byte or empty key here only authenticated envelopes
+        # forged around a guessable key.
+        raise ValueError("master key must be at least 16 bytes")
     if not isinstance(aad, (bytes, bytearray, memoryview)):
         raise TypeError(f"aad must be bytes, got {type(aad).__name__}")
     version = envelope.get("__enc")

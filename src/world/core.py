@@ -860,6 +860,19 @@ def _require_bytes_like(value: Any, label: str) -> bytes:
     raise TypeError(f"{label} must be bytes, got {type(value).__name__}")
 
 
+def _require_master_key(value: Any) -> bytes:
+    """Master key bytes, at least 16 bytes, as encrypt_fields demands.
+
+    Decrypt and redact paths used to accept a short key and only
+    fail (or, with a forged envelope, succeed) at unwrap time;
+    validate up front so every entry point states the same rule.
+    """
+    master = _require_bytes_like(value, "master_key")
+    if len(master) < 16:
+        raise ValueError("master key must be at least 16 bytes")
+    return master
+
+
 _HEX_HASH_RE = re.compile(r"[0-9a-fA-F]{64}")
 
 
@@ -2180,9 +2193,7 @@ class World:
         decrypted. ``master_key`` must be at least 16 bytes; it is never
         written to the database.
         """
-        master = _require_bytes_like(master_key, "master_key")
-        if len(master) < 16:
-            raise ValueError("master key must be at least 16 bytes")
+        master = _require_master_key(master_key)
         if not isinstance(state, dict):
             raise TypeError(f"state must be a dict, got {type(state).__name__}")
         # Dot paths cannot resolve against non-string keys; without
@@ -2436,7 +2447,7 @@ class World:
         list indices, e.g. ``"items.0.secret"``), so it can be passed
         straight to :meth:`redact_field`.
         """
-        master = _require_bytes_like(master_key, "master_key")
+        master = _require_master_key(master_key)
         if not isinstance(state, dict):
             raise TypeError(f"state must be a dict, got {type(state).__name__}")
         _require_string_keys(state)
@@ -2520,7 +2531,7 @@ class World:
         receipt and no key row exists for the ``key_id``.
         """
         _require_str(field, "field")
-        master = _require_bytes_like(master_key, "master_key")
+        master = _require_master_key(master_key)
         # A dotted key and a nested path can both carry an envelope
         # for the same field name ({"a.b": env1, "a": {"b": env2}}).
         # Shredding only the first left the second decryptable while
@@ -2626,7 +2637,7 @@ class World:
         version would leave it shreddable in name only.
         """
         _require_str(field, "field")
-        master = _require_bytes_like(master_key, "master_key")
+        master = _require_master_key(master_key)
         # One streaming pass over the states in a single connection
         # (Prompt 8 perf): the previous loop called proposal() per
         # seq, opening a fresh connection per row, so a sweep over N
