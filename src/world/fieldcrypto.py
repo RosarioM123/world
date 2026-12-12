@@ -121,7 +121,7 @@ def decrypt(master_key: bytes, envelope: dict, aad: bytes) -> bytes:
         raise DecryptionError("not a world-enc envelope")
     try:
         for name in ("nonce", "ct", "tag"):
-            if not isinstance(envelope[name], str):
+            if type(envelope[name]) is not str:
                 raise DecryptionError(f"malformed envelope: {name} must be a string")
         nonce = _unb64(envelope["nonce"])
         ct = _unb64(envelope["ct"])
@@ -167,9 +167,9 @@ def is_full_envelope(value) -> bool:
         return False
     try:
         return (
-            isinstance(value["nonce"], str)
-            and isinstance(value["ct"], str)
-            and isinstance(value["tag"], str)
+            type(value["nonce"]) is str
+            and type(value["ct"]) is str
+            and type(value["tag"]) is str
             and len(_unb64(value["nonce"])) == NONCE_BYTES
             and len(_unb64(value["tag"])) == MAC_BYTES
             and _unb64(value["ct"]) is not None
@@ -180,6 +180,13 @@ def is_full_envelope(value) -> bool:
 
 def key_fingerprint(key: bytes) -> str:
     return hashlib.sha256(_require_key(key, "key")).hexdigest()[:16]
+
+
+def _reject_surrogates(value: str) -> None:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("value must not contain lone surrogates") from None
 
 
 def _require_strict_json(value) -> None:
@@ -200,19 +207,21 @@ def _require_strict_json(value) -> None:
             seen.add(id(node))
         if isinstance(node, dict):
             for key, item in node.items():
-                if not isinstance(key, str):
+                # Exact str only: a str subclass key used to pass
+                # here while a str subclass value was rejected, and
+                # a surrogate key encoded to an escaped form that
+                # decoded back to a lone surrogate.
+                if type(key) is not str:
                     raise TypeError(
                         f"value keys must be strings, got {type(key).__name__}"
                     )
+                _reject_surrogates(key)
                 stack.append(item)
         elif isinstance(node, list):
             stack.extend(node)
-        elif (
-            isinstance(node, bool)
-            or node is None
-            or type(node) is int
-            or type(node) is str
-        ):
+        elif type(node) is str:
+            _reject_surrogates(node)
+        elif isinstance(node, bool) or node is None or type(node) is int:
             pass
         elif type(node) is float:
             if not math.isfinite(node):
