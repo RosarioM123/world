@@ -296,6 +296,11 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
             "retire the accepted revision first"
         )
     match.status = "accepted"
+    # Never mint an invalid accepted revision: a proposed
+    # predecessor (or any other chain defect) makes the output
+    # fail validate_state, so the documented next step, saving
+    # it, was guaranteed to fail. Refuse here instead.
+    validate_state(out)
     return out
 
 
