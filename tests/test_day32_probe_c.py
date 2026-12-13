@@ -79,3 +79,35 @@ def test_dead_claim_in_decision_basis_flagged_despite_other_support(claim_kwargs
     assert "c1" in unsupported[0]["detail"]
     triggers = reverification_triggers(state, now=NOW)
     assert any(t["subject_id"] == "d1" for t in triggers)
+
+
+def test_packet_rejects_duplicate_entity_ids(tmp_path):
+    from world.core import World
+    from world.handoff import Artifact, Source, continuation_packet, packet_from_state
+
+    dupes = [
+        AgentState(
+            objective="o",
+            sources=[Source("real.pdf", id="s1"), Source("fake.pdf", id="s1")],
+        ),
+        AgentState(
+            objective="o",
+            artifacts=[Artifact("real.xlsx", id="a1"), Artifact("fake.xlsx", id="a1")],
+        ),
+        AgentState(
+            objective="o",
+            verifications=[
+                VerificationResult("a1", "content_hash", "passed", id="v1",
+                                   subject_kind="artifact"),
+                VerificationResult("a1", "content_hash", "failed", id="v1",
+                                   subject_kind="artifact"),
+            ],
+        ),
+    ]
+    for state in dupes:
+        with pytest.raises(ValueError, match="duplicate"):
+            packet_from_state(state, state_version=1)
+    world = World("raw", dir=str(tmp_path))
+    world.update({"handoff": dupes[0].to_dict()}, actor="writer", note="raw")
+    with pytest.raises(ValueError, match="duplicate source id"):
+        continuation_packet(world)
