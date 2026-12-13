@@ -121,6 +121,28 @@ def _coerce_world(world: World | str) -> World:
     return world if isinstance(world, World) else World(world)
 
 
+def _by_unique_id(items: list[Any], label: str) -> dict[str, Any]:
+    """Id map that refuses duplicates instead of last-wins.
+
+    A duplicated evidence or claim id made every verdict depend
+    on list order: the supports copy or the contradicts copy won
+    by position. Sibling guards (duplicate decision in
+    explain_decision, duplicate ids in freshness and
+    validate_state) already reject this shape.
+    """
+    out: dict[str, Any] = {}
+    for item in items:
+        if not item.id:
+            continue
+        if item.id in out:
+            raise ValueError(
+                f"duplicate {label} id {item.id!r}: lookup by id "
+                "would flip on list order"
+            )
+        out[item.id] = item
+    return out
+
+
 def _snapshots(
     w: World, *, version: int | None = None
 ) -> list[tuple[int, dict[str, Any], AgentState | None]]:
@@ -353,7 +375,7 @@ def _challenged_evidence(state: AgentState) -> dict[str, tuple[str, str]]:
     purely structural: it reads the recorded stances, it does not
     judge which side is right.
     """
-    by_id = {e.id: e for e in state.evidence if e.id}
+    by_id = _by_unique_id(state.evidence, "evidence")
     challenged: dict[str, tuple[str, str]] = {}
     for claim in state.claims:
         # Dead claims are history: co-citation on a retracted,
@@ -411,7 +433,7 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
     decisions (superseded, reversed) are not judged here; callers
     skip them.
     """
-    claims_by_id = {c.id: c for c in state.claims if c.id}
+    claims_by_id = _by_unique_id(state.claims, "claim")
     missing_claims = [cid for cid in decision.claim_ids if cid not in claims_by_id]
     if missing_claims:
         return (
@@ -438,7 +460,7 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
                 "decision rests only on retracted, superseded, or refuted claims",
             )
         return "no_evidence", "accepted decision cites no evidence"
-    evidence_by_id = {e.id: e for e in state.evidence if e.id}
+    evidence_by_id = _by_unique_id(state.evidence, "evidence")
     missing: list[str] = []
     for eid in cited:
         if eid not in evidence_by_id and eid not in missing:
@@ -546,8 +568,8 @@ def explain_decision(
     introduced = provenance["decisions"].get(decision_id)
     if introduced is None:
         raise KeyError(f"no provenance for decision id {decision_id!r}")
-    by_id = {e.id: e for e in state.evidence if e.id}
-    claims_by_id = {c.id: c for c in state.claims if c.id}
+    by_id = _by_unique_id(state.evidence, "evidence")
+    claims_by_id = _by_unique_id(state.claims, "claim")
     evidence: list[dict[str, Any]] = []
     seen_evidence: set[str] = set()
     claims_out: list[dict[str, Any]] = []
@@ -659,7 +681,7 @@ def evidence_for_assumption(
     evidence: dict[str, Any] | None = None
     validated_at: dict[str, Any] | None = None
     if assumption.validated_by:
-        by_id = {e.id: e for e in state.evidence if e.id}
+        by_id = _by_unique_id(state.evidence, "evidence")
         found = by_id.get(assumption.validated_by)
         if found is not None:
             evidence = {
@@ -727,6 +749,8 @@ def decisions_for_evidence(
         raise KeyError("no decision rests on an empty evidence id")
     w = _coerce_world(world)
     state = load_state(w, version=version)
+    _by_unique_id(state.evidence, "evidence")
+    _by_unique_id(state.claims, "claim")
     if not any(e.id == evidence_id for e in state.evidence):
         raise KeyError(f"no evidence with id {evidence_id!r} in world {w.name!r}")
     claim_ids = {
@@ -766,6 +790,8 @@ def decisions_for_source(
         raise KeyError("no decision rests on an empty source")
     w = _coerce_world(world)
     state = load_state(w, version=version)
+    _by_unique_id(state.evidence, "evidence")
+    _by_unique_id(state.claims, "claim")
     if not any(e.source == source for e in state.evidence):
         raise KeyError(f"no evidence from source {source!r} in world {w.name!r}")
     linked = {e.id for e in state.evidence if e.id and e.source == source}

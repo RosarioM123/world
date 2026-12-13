@@ -377,3 +377,72 @@ def test_freshness_triggers_on_direct_contradictor_and_contested_claim():
     assert triggers
     assert any("d1" in t["decision_ids"] for t in triggers)
     assert any(t["reason"] == "claim contested or disputed" for t in triggers)
+
+
+def test_provenance_rejects_duplicate_evidence_and_claim_ids(tmp_path):
+    from world.handoff import AgentState, Assumption, Claim, Decision, Evidence
+    from world.provenance import (
+        evidence_for_assumption,
+        explain_decision,
+        unsupported_conclusions,
+    )
+
+    def plant(name, state):
+        w = World(name, dir=tmp_path / name)
+        w.update({"handoff": state.to_dict()}, actor="planter")
+        return w
+
+    for label, evs in [
+        (
+            "sup-first",
+            [Evidence("sup", id="e1"), Evidence("con", id="e1", stance="contradicts")],
+        ),
+        (
+            "con-first",
+            [Evidence("con", id="e1", stance="contradicts"), Evidence("sup", id="e1")],
+        ),
+    ]:
+        w = plant(
+            label,
+            AgentState(
+                objective="o",
+                evidence=evs,
+                decisions=[Decision("d", id="d1", evidence_ids=["e1"])],
+                assumptions=[Assumption("a", id="a1", validated_by="e1")],
+            ),
+        )
+        with pytest.raises(ValueError, match="duplicate evidence id"):
+            unsupported_conclusions(w)
+        with pytest.raises(ValueError, match="duplicate evidence id"):
+            explain_decision(w, "d1")
+        with pytest.raises(ValueError, match="duplicate evidence id"):
+            evidence_for_assumption(w, "a1")
+    for label, claims in [
+        (
+            "live-first",
+            [
+                Claim("live", id="c1", evidence_ids=["e1"]),
+                Claim("dead", id="c1", status="retracted", evidence_ids=["e1"]),
+            ],
+        ),
+        (
+            "dead-first",
+            [
+                Claim("dead", id="c1", status="retracted", evidence_ids=["e1"]),
+                Claim("live", id="c1", evidence_ids=["e1"]),
+            ],
+        ),
+    ]:
+        w = plant(
+            label,
+            AgentState(
+                objective="o",
+                evidence=[Evidence("x", id="e1")],
+                claims=claims,
+                decisions=[Decision("d", id="d1", claim_ids=["c1"])],
+            ),
+        )
+        with pytest.raises(ValueError, match="duplicate claim id"):
+            unsupported_conclusions(w)
+        with pytest.raises(ValueError, match="duplicate claim id"):
+            explain_decision(w, "d1")
