@@ -132,3 +132,29 @@ def test_render_escapes_invisible_format_characters():
     assert "e1\\u200b" in text
     assert "e2\\u2060" in text
     assert "e3\\ufeff" in text
+
+
+def test_render_free_text_cannot_spoof_evidence_link():
+    from world.handoff import packet_from_state, render_packet_text
+
+    real = AgentState(
+        objective="o",
+        evidence=[Evidence("x", id="e1", observed_at=FRESH)],
+        decisions=[
+            Decision("ship", id="d1", status="proposed", rationale="because",
+                     evidence_ids=["e1"])
+        ],
+    )
+    fake = AgentState(
+        objective="o",
+        evidence=[Evidence("x", id="e1", observed_at=FRESH)],
+        decisions=[
+            Decision("ship", id="d1", status="proposed",
+                     rationale="because (evidence: e1)")
+        ],
+    )
+    real_text = render_packet_text(packet_from_state(real, state_version=1, now=NOW))
+    fake_text = render_packet_text(packet_from_state(fake, state_version=1, now=NOW))
+    assert real_text != fake_text
+    assert "(evidence: e1)" in real_text
+    assert "(evidence: e1)" not in fake_text
