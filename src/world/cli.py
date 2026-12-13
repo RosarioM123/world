@@ -23,6 +23,7 @@ from .core import (
     Invariant,
     InvariantViolation,
     World,
+    _NAME_RE,
     _canonical,
     _validate_field_key_record,
 )
@@ -686,6 +687,13 @@ def cmd_import(args: argparse.Namespace) -> int:
                 raise ValueError(
                     "malformed checkpoint record: name must not contain lone surrogates"
                 ) from None
+            if not _NAME_RE.fullmatch(name):
+                # _restore_checkpoint enforces this after replay;
+                # checking only there imported every version first
+                # and a retry then duplicated history.
+                raise ValueError(
+                    f"malformed checkpoint record: invalid checkpoint name {name!r}"
+                )
             if type(row.get("seq")) is not int or row["seq"] < 1:
                 raise ValueError(
                     "malformed checkpoint record: 'seq' must be a positive integer"
