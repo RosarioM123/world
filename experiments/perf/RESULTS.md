@@ -141,3 +141,33 @@ The validate_state roundtrip gate is the visible new cost: it
 re-parses the serialized state so a mutated object cannot save
 unloadable. At handoff scale this is milliseconds; states with
 thousands of entities pay linearly, recorded rather than hidden.
+
+## Scale ceilings (2026-12-13, Day 32 13:00, T5)
+
+Measured with `experiments/perf/bench_scale.py` on the mission VM,
+Python 3.12.3. Local yardstick, not a published claim.
+
+Hub impact (one evidence item bearing on N claims, each resting
+one decision): 100 claims 2.7 ms, 1000 claims 38 ms, 5000 claims
+488 ms. Superlinear; profiled and addressed in the same session
+(see below).
+
+LangGraph checkpoint accumulation in one thread (200-byte memo
+per checkpoint): 100 checkpoints put-mean 6.2 ms, DB 1.9 MB;
+500 checkpoints put-mean 28.8 ms, DB 44 MB; 1000 checkpoints
+put-mean 48.9 ms, DB 176 MB (176 KB per checkpoint stored).
+This is the quadratic snapshot growth, measured: every put
+rewrites the whole lineage section into a new ledger snapshot,
+so storage is O(n^2) in checkpoint count and put latency grows
+linearly with lineage size. list and get_latest at 1000
+checkpoints cost 95 ms and 85 ms (full section parse and
+validation). Bound, not fix: prune keep_latest collapses the
+live lineage to one checkpoint (ledger history retains pruned
+records), and long-lived threads should prune or rotate
+threads. A delta-encoded checkpoint store is the real fix and
+is recorded as the known scaling limit, not hidden.
+
+Concurrent OCC writers, 25 commits each: 2 writers 50 commits
+in 0.42 s; 8 writers 200 commits in 6.0 s, final version exact,
+chain verifies, no errors. Contention cost is retry churn on
+one document; correctness holds.
