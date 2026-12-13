@@ -157,3 +157,15 @@ def test_redact_receipt_attests_verified_key_fingerprint(world):
     # unwrapped and shredded, not the tampered escrow value.
     assert receipt["key_fp"] == envelope_fp
     assert world.field_keys() == []
+
+
+def test_root_envelope_is_not_silently_plaintext(world):
+    from world import fieldcrypto
+
+    encrypted, _records = world.encrypt_fields(MASTER, {"s": "secret"}, ["s"])
+    root_envelope = encrypted["s"]
+    with pytest.raises(fieldcrypto.DecryptionError):
+        world.decrypt_fields(MASTER, root_envelope)
+    with pytest.raises(ValueError, match="pre-encrypted envelope"):
+        world.update_encrypted(MASTER, root_envelope, [])
+    assert world.version == 0

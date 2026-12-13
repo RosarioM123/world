@@ -677,9 +677,13 @@ def _envelopes_in_state(state: Any) -> list[tuple[str, dict[str, Any]]]:
     """Every envelope in ``state`` as ``(dotted_path, envelope)``.
 
     Iterative, and never descends into an envelope (its members are
-    ciphertext metadata, not nested fields). The root itself is not
-    an envelope candidate, matching decrypt_fields.
+    ciphertext metadata, not nested fields). A root-level envelope
+    is reported at path "": it is not a field, but the escrow guard
+    must still see it instead of committing an undecryptable
+    whole-document envelope.
     """
+    if isinstance(state, dict) and _fieldcrypto.is_envelope(state):
+        return [("", state)]
     found: list[tuple[str, dict[str, Any]]] = []
     stack: list[tuple[Any, str]] = (
         [(v, str(k)) for k, v in reversed(list(state.items()))]
@@ -2993,6 +2997,13 @@ class World:
         if not isinstance(state, dict):
             raise TypeError(f"state must be a dict, got {type(state).__name__}")
         _require_string_keys(state)
+        if _fieldcrypto.is_envelope(state):
+            # A whole-document envelope has no field path and no
+            # AAD binding; returning it unchanged presented
+            # ciphertext as plaintext.
+            raise _fieldcrypto.DecryptionError(
+                "root-level envelope is not a decryptable field"
+            )
         # Unshared copy: aliased envelopes each decrypt in place
         # without one occurrence's plaintext overwriting the other.
         out = _deepcopy_unshared(state)
