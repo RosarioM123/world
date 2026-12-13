@@ -40,7 +40,12 @@ _MISSING: Any = object()
 
 
 def _display(path: _Path) -> str:
-    return ".".join(str(part) for part in path)
+    # A planted surrogate key must not make the violation reason
+    # itself unencodable evidence.
+    text = ".".join(
+        str.__str__(part) if isinstance(part, str) else str(part) for part in path
+    )
+    return "".join("\ufffd" if 0xD800 <= ord(char) <= 0xDFFF else char for char in text)
 
 
 def _is_index_part(part: str) -> bool:
@@ -69,17 +74,25 @@ def _resolve(doc: Any, parts: list[str]) -> Iterator[tuple[_Path, Any]]:
         head = parts[index]
         if head == "*":
             if isinstance(node, dict):
-                children: Any = list(node.items())
+                children: Any = list(dict.items(node))
             elif isinstance(node, list):
-                children = list(enumerate(node))
+                children = [
+                    (i, list.__getitem__(node, i)) for i in range(list.__len__(node))
+                ]
             else:
                 children = []
             for key, value in reversed(children):
                 stack.append((value, index + 1, pfx + (key,)))
-        elif isinstance(node, dict) and head in node:
-            stack.append((node[head], index + 1, pfx + (head,)))
-        elif isinstance(node, list) and _is_index_part(head) and int(head) < len(node):
-            stack.append((node[int(head)], index + 1, pfx + (int(head),)))
+        elif isinstance(node, dict) and dict.__contains__(node, head):
+            stack.append((dict.__getitem__(node, head), index + 1, pfx + (head,)))
+        elif (
+            isinstance(node, list)
+            and _is_index_part(head)
+            and int(head) < list.__len__(node)
+        ):
+            stack.append(
+                (list.__getitem__(node, int(head)), index + 1, pfx + (int(head),))
+            )
 
 
 def _walk_leaves(doc: Any) -> Iterator[tuple[_Path, Any]]:
@@ -95,11 +108,11 @@ def _walk_leaves(doc: Any) -> Iterator[tuple[_Path, Any]]:
     while stack:
         node, pfx = stack.pop()
         if isinstance(node, dict):
-            for key in reversed(list(node.keys())):
-                stack.append((node[key], pfx + (key,)))
+            for key in reversed(list(dict.keys(node))):
+                stack.append((dict.__getitem__(node, key), pfx + (key,)))
         elif isinstance(node, list):
-            for i in reversed(range(len(node))):
-                stack.append((node[i], pfx + (i,)))
+            for i in reversed(range(list.__len__(node))):
+                stack.append((list.__getitem__(node, i), pfx + (i,)))
         else:
             yield pfx, node
 
@@ -119,18 +132,24 @@ def _walk_descendants(doc: Any, pfx: _Path) -> Iterator[tuple[_Path, Any]]:
     """
     stack: list[tuple[Any, _Path]] = []
     if isinstance(doc, dict):
-        stack.extend((doc[k], pfx + (k,)) for k in reversed(list(doc.keys())))
+        stack.extend(
+            (dict.__getitem__(doc, k), pfx + (k,))
+            for k in reversed(list(dict.keys(doc)))
+        )
     elif isinstance(doc, list):
-        stack.extend((doc[i], pfx + (i,)) for i in reversed(range(len(doc))))
+        stack.extend(
+            (list.__getitem__(doc, i), pfx + (i,))
+            for i in reversed(range(list.__len__(doc)))
+        )
     while stack:
         node, path = stack.pop()
         yield path, node
         if isinstance(node, dict):
-            for key in reversed(list(node.keys())):
-                stack.append((node[key], path + (key,)))
+            for key in reversed(list(dict.keys(node))):
+                stack.append((dict.__getitem__(node, key), path + (key,)))
         elif isinstance(node, list):
-            for i in reversed(range(len(node))):
-                stack.append((node[i], path + (i,)))
+            for i in reversed(range(list.__len__(node))):
+                stack.append((list.__getitem__(node, i), path + (i,)))
 
 
 def _walk_all(doc: Any) -> Iterator[tuple[_Path, Any]]:
@@ -145,18 +164,22 @@ def _walk_all(doc: Any) -> Iterator[tuple[_Path, Any]]:
     """
     stack: list[tuple[Any, _Path]] = []
     if isinstance(doc, dict):
-        stack.extend((doc[k], (k,)) for k in reversed(list(doc.keys())))
+        stack.extend(
+            (dict.__getitem__(doc, k), (k,)) for k in reversed(list(dict.keys(doc)))
+        )
     elif isinstance(doc, list):
-        stack.extend((doc[i], (i,)) for i in reversed(range(len(doc))))
+        stack.extend(
+            (list.__getitem__(doc, i), (i,)) for i in reversed(range(list.__len__(doc)))
+        )
     while stack:
         node, path = stack.pop()
         yield path, node
         if isinstance(node, dict):
-            for key in reversed(list(node.keys())):
-                stack.append((node[key], path + (key,)))
+            for key in reversed(list(dict.keys(node))):
+                stack.append((dict.__getitem__(node, key), path + (key,)))
         elif isinstance(node, list):
-            for i in reversed(range(len(node))):
-                stack.append((node[i], path + (i,)))
+            for i in reversed(range(list.__len__(node))):
+                stack.append((list.__getitem__(node, i), path + (i,)))
 
 
 def _targets(
@@ -204,31 +227,40 @@ def _pattern_matches(doc: Any, parts: list[str]) -> Iterator[tuple[_Path, Any, b
         head = parts[index]
         if head == "*":
             if isinstance(node, dict):
-                children: Any = list(node.items())
+                children: Any = list(dict.items(node))
             elif isinstance(node, list):
-                children = list(enumerate(node))
+                children = [
+                    (i, list.__getitem__(node, i)) for i in range(list.__len__(node))
+                ]
             else:
                 yield pfx, node, True
                 continue
             for key, value in reversed(children):
                 stack.append((value, index + 1, pfx + (key,), shadowed))
         elif isinstance(node, dict):
-            if head in node:
-                stack.append((node[head], index + 1, pfx + (head,), shadowed))
+            if dict.__contains__(node, head):
+                stack.append(
+                    (dict.__getitem__(node, head), index + 1, pfx + (head,), shadowed)
+                )
             # Absent key: the field is genuinely not there (removal
             # or never set), not shadowed.
         elif isinstance(node, list):
             if _is_index_part(head):
-                if int(head) < len(node):
+                if int(head) < list.__len__(node):
                     stack.append(
-                        (node[int(head)], index + 1, pfx + (int(head),), shadowed)
+                        (
+                            list.__getitem__(node, int(head)),
+                            index + 1,
+                            pfx + (int(head),),
+                            shadowed,
+                        )
                     )
             else:
                 # Restructured parent: the named field can only be
                 # inside the elements now. Descend transparently
                 # and mark anything found as shadowed.
-                for i in reversed(range(len(node))):
-                    stack.append((node[i], index, pfx + (i,), True))
+                for i in reversed(range(list.__len__(node))):
+                    stack.append((list.__getitem__(node, i), index, pfx + (i,), True))
         else:
             # A scalar where the pattern expects a container blocks
             # the path; the scalar itself is the shadow target.
@@ -301,10 +333,10 @@ def _lookup(doc: Any, path: _Path) -> Any:
     cur = doc
     for part in path:
         if isinstance(cur, dict):
-            if part in cur:
-                cur = cur[part]
-            elif isinstance(part, int) and str(part) in cur:
-                cur = cur[str(part)]
+            if dict.__contains__(cur, part):
+                cur = dict.__getitem__(cur, part)
+            elif isinstance(part, int) and dict.__contains__(cur, str(part)):
+                cur = dict.__getitem__(cur, str(part))
             else:
                 return _MISSING
         elif isinstance(cur, list):
@@ -314,9 +346,9 @@ def _lookup(doc: Any, path: _Path) -> Any:
                 idx = int(part)
             else:
                 return _MISSING
-            if idx < 0 or idx >= len(cur):
+            if idx < 0 or idx >= list.__len__(cur):
                 return _MISSING
-            cur = cur[idx]
+            cur = list.__getitem__(cur, idx)
         else:
             return _MISSING
     return cur
@@ -360,7 +392,19 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _plain_number(value: Any) -> int | float:
+    """Underlying numeric value, bypassing subclass comparisons.
+
+    An int subclass with lying __lt__/__ge__ passed no_negative
+    and monotonic while carrying a negative or decreased value.
+    """
+    if isinstance(value, float):
+        return float.__float__(value)
+    return int.__int__(value)
+
+
 def _validate_paths(paths: tuple[Any, ...]) -> tuple[str, ...]:
+    plain_paths: list[str] = []
     for path in paths:
         if not isinstance(path, str):
             raise TypeError(f"path must be a string, got {type(path).__name__}")
@@ -374,7 +418,10 @@ def _validate_paths(paths: tuple[Any, ...]) -> tuple[str, ...]:
             # in a violation reason made the reason itself
             # unencodable. Fail at construction, naming the cause.
             raise ValueError("path must not contain lone surrogates") from None
-    return paths
+        # Plain text only: a str subclass overriding split()
+        # redirected the check to a different field entirely.
+        plain_paths.append(str.__str__(path))
+    return tuple(plain_paths)
 
 
 def no_negative(*paths: str) -> Invariant:
@@ -386,10 +433,10 @@ def no_negative(*paths: str) -> Invariant:
         # a restructured parent is still the scoped field's value
         # in hiding, not an unrelated number.
         for path, value in _targets(new, paths):
-            if _is_number(value) and value < 0:
+            if _is_number(value) and _plain_number(value) < 0:
                 raise InvariantViolation(f"no_negative: {_display(path)} = {value}")
         for path, value in _shadow_targets(new, paths):
-            if _is_number(value) and value < 0:
+            if _is_number(value) and _plain_number(value) < 0:
                 raise InvariantViolation(
                     f"no_negative: {_display(path)} = {value} "
                     "(shadowed by a restructured parent)"
@@ -432,7 +479,9 @@ def monotonic(*paths: str, strict: bool = False) -> Invariant:
                 )
             if not _is_number(new_value):
                 continue  # was not numeric: nothing to compare
-            ok = new_value > old_value if strict else new_value >= old_value
+            plain_new = _plain_number(new_value)
+            plain_old = _plain_number(old_value)
+            ok = plain_new > plain_old if strict else plain_new >= plain_old
             if not ok:
                 raise InvariantViolation(
                     f"monotonic: {_display(path)} went {old_value} -> {new_value}"
@@ -516,10 +565,10 @@ def finite_numbers(*paths: str) -> Invariant:
             # Ints are always finite; math.isfinite converts to float
             # and overflows on huge ints (10**400) with a raw
             # OverflowError and no REJECTED row.
-            if isinstance(value, float) and not math.isfinite(value):
+            if isinstance(value, float) and not math.isfinite(float.__float__(value)):
                 raise InvariantViolation(f"finite_numbers: {_display(path)} = {value}")
         for path, value in _shadow_targets(new, paths):
-            if isinstance(value, float) and not math.isfinite(value):
+            if isinstance(value, float) and not math.isfinite(float.__float__(value)):
                 raise InvariantViolation(
                     f"finite_numbers: {_display(path)} = {value} "
                     "(shadowed by a restructured parent)"
@@ -554,6 +603,7 @@ def respect_locks(lock_key: str = "_locks") -> Invariant:
     """
     if not isinstance(lock_key, str):
         raise TypeError(f"lock_key must be a string, got {type(lock_key).__name__}")
+    lock_key = str.__str__(lock_key)
     if not lock_key:
         raise ValueError("lock_key must not be empty")
     try:
@@ -562,15 +612,22 @@ def respect_locks(lock_key: str = "_locks") -> Invariant:
         raise ValueError("lock_key must not contain lone surrogates") from None
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
-        if lock_key not in old:
+        if not dict.__contains__(old, lock_key):
             return
-        locked = old[lock_key]
+        locked = dict.__getitem__(old, lock_key)
         if not isinstance(locked, list):
             raise InvariantViolation(
                 f"respect_locks: {lock_key} must be a list of path "
                 f"patterns, got {type(locked).__name__}"
             )
-        for pattern in locked:
+        for raw_pattern in [
+            list.__getitem__(locked, i) for i in range(list.__len__(locked))
+        ]:
+            pattern = (
+                str.__str__(raw_pattern)
+                if isinstance(raw_pattern, str)
+                else raw_pattern
+            )
             if not isinstance(pattern, str) or not pattern:
                 raise InvariantViolation(
                     f"respect_locks: lock patterns must be nonempty "
