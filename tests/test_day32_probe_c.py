@@ -427,3 +427,21 @@ def test_legacy_checkpoint_parent_blocks_cycle_reput(tmp_path):
         checkpointer.put(_checkpoint_config("b"), {"id": "a", "v": 1})
     assert world.version == version
     assert checkpointer.get_tuple(_checkpoint_config())["checkpoint"]["id"] == "b"
+
+
+def test_checkpoint_list_is_a_consistent_snapshot(tmp_path):
+    from world.adapters import LangGraphCheckpointer
+    from world.core import World
+
+    world = World("w", dir=str(tmp_path))
+    checkpointer = LangGraphCheckpointer(world)
+    checkpointer.put(_checkpoint_config(), {"id": "a"})
+    listed_thread = checkpointer.list(_checkpoint_config())
+    listed_all = checkpointer.list(None)
+    checkpointer.put(_checkpoint_config(), {"id": "b"})
+    checkpointer.put({"configurable": {"thread_id": "new"}}, {"id": "z"})
+    assert [x["checkpoint"]["id"] for x in listed_thread] == ["a"]
+    assert [
+        (x["config"]["configurable"]["thread_id"], x["checkpoint"]["id"])
+        for x in listed_all
+    ] == [("t", "a")]
