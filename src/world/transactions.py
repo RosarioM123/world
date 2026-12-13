@@ -575,6 +575,7 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
                 isinstance(at, bool)
                 or not isinstance(at, (int, float))
                 or (isinstance(at, float) and not math.isfinite(at))
+                or at < 0
             ):
                 problems.append(f"history entry {index} at is malformed")
             previous_to = to_status
@@ -591,6 +592,18 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
         executions = sum(1 for entry in history if entry.get("to") == EXECUTING)
         if record["attempts"] != executions:
             problems.append("attempts does not match executions in history")
+        if record["reconciliations"] > record["transitions"]:
+            # Each reconciliation lands exactly one transition;
+            # a larger counter was planted, not lived.
+            problems.append("reconciliations exceeds transitions in history")
+        approver = record.get("approver")
+        if approver is not None:
+            if approver == record.get("actor"):
+                problems.append("approver must differ from the proposing actor")
+            if not any(entry.get("to") == AUTHORIZED for entry in history):
+                problems.append(
+                    "approver on record but history never reached authorization"
+                )
         if record.get("receipt") is not None and executions == 0:
             # A receipt reports an external outcome, so some attempt
             # must have begun. A needs_review, verified, or committed
@@ -618,6 +631,16 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
                 )
             elif approver == record["actor"]:
                 problems.append("approver must differ from the proposing actor")
+    for field_name in ("created_at", "updated_at", "executing_since"):
+        if field_name in record:
+            value = record[field_name]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or (isinstance(value, float) and not math.isfinite(value))
+                or value < 0
+            ):
+                problems.append(f"{field_name} must be a finite nonnegative number")
     # Receipt and status must agree (model properties T3/T4, and
     # the same rule the saga layer already enforces on step
     # records). Observed, verified, and committed claim an external
@@ -724,6 +747,22 @@ def _mutate(
         except KeyError:
             raise KeyError(f"unknown transaction {tx_id!r}") from None
         _validate_record(current, tx_id)
+        for other_id, other in records.items():
+            if other_id == tx_id or not isinstance(other, dict):
+                continue
+            other_key = other.get("idempotency_key")
+            if (
+                isinstance(other_key, str)
+                and str.__str__(other_key) == current["idempotency_key"]
+            ):
+                # Two transactions naming one external action:
+                # the same receipt would reconcile both, and a
+                # retry of either could duplicate the action.
+                raise TransactionError(
+                    f"duplicate idempotency key "
+                    f"{current['idempotency_key']!r} also held by "
+                    f"transaction {other_id!r}; refusing to transition"
+                )
         updated = change(_deepcopy_state(current))
         updated["updated_at"] = time.time()
         # Same-status moves (needs_review to needs_review on a
@@ -883,6 +922,18 @@ def propose(
         records = _records(doc)
         if tx_id in records:
             raise TransactionError(f"transaction {tx_id!r} already exists")
+        for other_id, other in records.items():
+            if isinstance(other, dict):
+                other_key = other.get("idempotency_key")
+                if (
+                    isinstance(other_key, str)
+                    and str.__str__(other_key) == record["idempotency_key"]
+                ):
+                    raise TransactionError(
+                        f"duplicate idempotency key "
+                        f"{record['idempotency_key']!r} already held by "
+                        f"transaction {other_id!r}"
+                    )
         new_records = dict(records)
         new_records[tx_id] = record
         new_doc = dict(doc)
@@ -1326,6 +1377,7 @@ def abort(
     if not isinstance(reason, str):
         raise TypeError("reason must be a string")
     reason = str.__str__(reason)
+    _reject_surrogates(reason, "reason")
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
@@ -1364,6 +1416,7 @@ def flag_for_review(
     if not isinstance(reason, str):
         raise TypeError("reason must be a string")
     reason = str.__str__(reason)
+    _reject_surrogates(reason, "reason")
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
@@ -1642,6 +1695,16 @@ def stale_executing(
         max_age_seconds, (int, float)
     ):
         raise TypeError("max_age_seconds must be a number")
+    # Plain values before any comparison: a float subclass with
+    # lying __lt__ smuggled a negative or infinite bound past
+    # validation, the same lie receipt pruning already rejects.
+    max_age_seconds = (
+        float.__float__(max_age_seconds)
+        if isinstance(max_age_seconds, float)
+        else int.__int__(max_age_seconds)
+    )
+    if now is not None and isinstance(now, (int, float)) and not isinstance(now, bool):
+        now = float.__float__(now) if isinstance(now, float) else int.__int__(now)
     # Integers are always finite; math.isfinite on a huge int
     # raises OverflowError converting it to float. Only floats
     # need the finite check, and comparisons stay in int space.
@@ -1662,6 +1725,10 @@ def stale_executing(
         if not isinstance(record, dict) or record.get("status") != EXECUTING:
             continue
         since = record.get("executing_since")
+        if isinstance(since, float):
+            since = float.__float__(since)
+        elif isinstance(since, int) and not isinstance(since, bool):
+            since = int.__int__(since)
         # Missing, non-numeric, boolean, non-finite, or future
         # timestamps (clock skew) have unknown age: always report,
         # never silently assume fresh, never crash the scan.

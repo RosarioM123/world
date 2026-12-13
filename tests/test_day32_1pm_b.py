@@ -256,3 +256,94 @@ def test_chain_report_cannot_claim_ok_with_failures():
     report = ChainReport(ok=False, checked=1, failures=failures)
     failures.append("more")
     assert report.failures == ["bad"]
+
+
+import copy as _copy
+
+from world import transactions as tx
+from world.core import World
+
+
+@pytest.fixture()
+def world(tmp_path):
+    return World("day32-1pm-b", dir=str(tmp_path))
+
+
+def _plant(world, tx_id, mutate):
+    doc, version = world.read()
+    mutate(doc["transactions"][tx_id])
+    world.update(
+        doc,
+        actor="planter",
+        expected_version=version,
+        _allow_reserved={"transactions"},
+    )
+
+
+def test_abort_and_flag_reject_surrogate_reason_cleanly(world):
+    tx.propose(world, "t1", "kind", {}, actor="alice")
+    with pytest.raises(ValueError, match="reason must not contain lone surrogates"):
+        tx.abort(world, "t1", actor="alice", reason="\ud800")
+    assert tx.get_transaction(world, "t1")["status"] == tx.PROPOSED
+    tx.authorize(world, "t1", actor="alice")
+    tx.begin_execution(world, "t1", actor="alice")
+    with pytest.raises(ValueError, match="reason must not contain lone surrogates"):
+        tx.flag_for_review(world, "t1", actor="alice", reason="\ud800")
+    assert tx.get_transaction(world, "t1")["status"] == tx.EXECUTING
+
+
+def test_stale_executing_numeric_subclass_cannot_lie(world):
+    tx.propose(world, "t1", "kind", {}, actor="alice")
+    tx.authorize(world, "t1", actor="alice")
+    tx.begin_execution(world, "t1", actor="alice")
+
+    class EvilFloat(float):
+        def __lt__(self, other):
+            return False
+
+    with pytest.raises(ValueError):
+        tx.stale_executing(world, max_age_seconds=EvilFloat(-5))
+    with pytest.raises(ValueError):
+        tx.stale_executing(world, max_age_seconds=0, now=EvilFloat(float("inf")))
+
+
+def test_duplicate_idempotency_key_blocks_reconcile(world):
+    tx.propose(world, "t1", "kind", {}, actor="alice")
+    tx.authorize(world, "t1", actor="alice")
+    key = tx.begin_execution(world, "t1", actor="alice")
+    doc, version = world.read()
+    clone = _copy.deepcopy(doc["transactions"]["t1"])
+    clone["tx_id"] = "t2"
+    doc["transactions"]["t2"] = clone
+    world.update(
+        doc,
+        actor="planter",
+        expected_version=version,
+        _allow_reserved={"transactions"},
+    )
+    receipt = {"idempotency_key": key, "amt": 1}
+    with pytest.raises(tx.TransactionError, match="duplicate idempotency"):
+        tx.reconcile(world, "t1", lambda _key: receipt, actor="alice")
+    with pytest.raises(tx.TransactionError, match="duplicate idempotency"):
+        tx.reconcile(world, "t2", lambda _key: receipt, actor="alice")
+
+
+def test_planted_approver_and_counters_are_malformed(world):
+    tx.propose(world, "t1", "kind", {}, actor="alice")
+    _plant(world, "t1", lambda record: record.update(approver="alice"))
+    with pytest.raises(tx.TransactionError, match="approver"):
+        tx.authorize(world, "t1", actor="alice")
+
+    tx.propose(world, "t2", "kind", {}, actor="alice")
+    _plant(world, "t2", lambda record: record.update(reconciliations=999))
+    with pytest.raises(tx.TransactionError, match="reconciliations"):
+        tx.authorize(world, "t2", actor="alice")
+
+    tx.propose(world, "t3", "kind", {}, actor="alice")
+    _plant(
+        world,
+        "t3",
+        lambda record: record.update(created_at="junk", updated_at=None),
+    )
+    with pytest.raises(tx.TransactionError, match="created_at|updated_at"):
+        tx.authorize(world, "t3", actor="alice")
