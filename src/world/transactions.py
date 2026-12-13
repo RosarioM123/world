@@ -787,6 +787,17 @@ def authorize(
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
+        if record["status"] not in (PROPOSED, NEEDS_REVIEW):
+            # Executing to authorized is reconcile()'s move, and it
+            # requires lookup evidence that the external action did
+            # not happen. Authorizing an executing transaction
+            # directly would return a possibly-completed action to
+            # the retry pool with no proof of absence.
+            raise TransactionError(
+                f"transaction {tx_id!r} cannot be authorized from "
+                f"{record['status']}; an executing transaction must "
+                "be reconciled, not re-authorized"
+            )
         if record.get("receipt") is not None:
             # The external action already happened and its receipt
             # is recorded. Re-authorizing would invite a duplicate
