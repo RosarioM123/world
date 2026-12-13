@@ -950,21 +950,26 @@ def _compensation_done(
         # in saga_status precedes the progressing branch, so done
         # itself must refuse while anything is live.
         return False
-    done_any = False
+    saw_executed = False
     for step in saga["steps"]:
         if not _executed(step_records[step["tx_id"]]):
             continue
+        saw_executed = True
         if _recovered_after_compensation(
             world, saga, step, step_records[step["tx_id"]]
         ):
+            # Recovered steps need no undo, and recovery itself
+            # required another step's compensation to have
+            # committed, so a saga whose executed steps all
+            # recovered is done, not needs_compensation forever
+            # with an empty plan.
             continue
         if step.get("compensation") is None:
             return False
         comps = _compensation_records(world, saga["saga_id"], step, _step_tx_ids(saga))
         if not any(c.get("status") == tx.COMMITTED for c in comps):
             return False
-        done_any = True
-    return done_any
+    return saw_executed
 
 
 def _fresh_compensation_id(world: World, step_tx_id: str) -> str:
