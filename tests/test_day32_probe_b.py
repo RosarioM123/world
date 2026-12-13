@@ -301,3 +301,38 @@ def test_non_nfc_actor_id_rejected_consistently():
     assert registry.actor_ids() == ["caf\u00e9"]
     with pytest.raises(ValueError, match="NFC"):
         Actor.from_dict({"actor_id": decomposed, "roles": ["admin"]})
+
+
+# --- 7: ActorRegistry constructor must not bypass registration checks ---
+
+
+def test_registry_constructor_rejects_mismatched_key_and_shared_key():
+    from world import ed25519
+    from world.actors import Actor, ActorRegistry, Role
+
+    _secret, public = ed25519.create_keypair(b"\x08" * 32)
+    key = public.hex()
+    with pytest.raises(ValueError, match="does not match"):
+        ActorRegistry(
+            _actors={"mallory": Actor("alice", roles={Role.ADMIN}, public_key_hex=key)}
+        )
+    with pytest.raises(ValueError, match="already bound"):
+        ActorRegistry(
+            _actors={
+                "alice": Actor("alice", roles={Role.ADMIN}, public_key_hex=key),
+                "eve": Actor("eve", roles={Role.VIEWER}, public_key_hex=key),
+            }
+        )
+    with pytest.raises(ValueError, match="duplicate"):
+        ActorRegistry(
+            _actors={
+                "alice": Actor("alice", roles={Role.VIEWER}),
+                _IdentityKeyStr("alice"): Actor("alice", roles={Role.ADMIN}),
+            }
+        )
+    with pytest.raises(TypeError, match="Actor"):
+        ActorRegistry(_actors={"alice": "alice"})
+    with pytest.raises(TypeError, match="dict"):
+        ActorRegistry(_actors=[("alice", Actor("alice"))])
+    valid = ActorRegistry(_actors={"alice": Actor("alice", roles={Role.VIEWER})})
+    assert valid.actor_ids() == ["alice"]
