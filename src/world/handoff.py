@@ -2218,6 +2218,114 @@ def render_packet_text(packet: dict[str, Any]) -> str:
         "next_actions",
     }
 
+    # Scalar fields each section renders. Without this check a
+    # malformed packet either crashed raw (an int content_hash is
+    # not subscriptable) or silently stringified a dict/int into
+    # the text a successor reads as fact. Fields not listed are
+    # ignored for forward compatibility; a missing field keeps
+    # the older-packet tolerance.
+    _SCALAR_FIELDS: dict[str, tuple[str, ...]] = {
+        "completed_work": ("kind", "id", "title", "owner", "text", "rationale"),
+        "remaining_tasks": ("id", "status", "owner", "title", "parent_id"),
+        "dropped_tasks": ("id", "status", "owner", "title", "parent_id"),
+        "decisions": ("id", "status", "text", "rationale", "supersedes"),
+        "evidence": (
+            "id",
+            "kind",
+            "claim",
+            "source",
+            "source_id",
+            "stance",
+            "challenges",
+            "observed_at",
+            "valid_until",
+        ),
+        "claims": (
+            "id",
+            "status",
+            "confidence",
+            "verification",
+            "text",
+            "supersedes",
+            "asserted_by",
+            "asserted_at",
+        ),
+        "sources": (
+            "id",
+            "kind",
+            "reference",
+            "title",
+            "content_hash",
+            "retrieved_by",
+            "retrieved_at",
+        ),
+        "verifications": (
+            "id",
+            "outcome",
+            "check",
+            "subject_kind",
+            "subject_id",
+            "detail",
+            "verified_by",
+            "verified_at",
+        ),
+        "assumptions": ("id", "confidence", "status", "text", "validated_by"),
+        "artifacts": (
+            "id",
+            "kind",
+            "location",
+            "title",
+            "produced_by",
+            "content_hash",
+            "reference",
+        ),
+        "known_errors": (
+            "kind",
+            "id",
+            "title",
+            "text",
+            "subject_kind",
+            "subject_id",
+            "check",
+            "detail",
+            "actor",
+            "note",
+        ),
+        "reverification_triggers": ("subject_kind", "subject_id", "reason"),
+        "transactions": ("tx_id", "id", "kind", "status", "idempotency_key"),
+    }
+    _NULLABLE_FIELDS = {
+        "parent_id",
+        "supersedes",
+        "source_id",
+        "challenges",
+        "validated_by",
+        "produced_by",
+        "idempotency_key",
+    }
+
+    for _top in ("format", "world", "objective"):
+        if _top in packet and not isinstance(packet[_top], str):
+            raise TypeError(
+                f"packet {_top!r} must be a string, "
+                f"got {type(packet[_top]).__name__}"
+            )
+    if packet.get("next_action") is not None and not isinstance(
+        packet["next_action"], str
+    ):
+        raise TypeError(
+            "packet 'next_action' must be a string or None, "
+            f"got {type(packet['next_action']).__name__}"
+        )
+    if "state_version" in packet and (
+        isinstance(packet["state_version"], bool)
+        or not isinstance(packet["state_version"], int)
+    ):
+        raise TypeError(
+            "packet 'state_version' must be an int, "
+            f"got {type(packet['state_version']).__name__}"
+        )
+
     def items(key: str) -> list[Any]:
         value = packet.get(key)
         if value is None:
@@ -2239,6 +2347,29 @@ def render_packet_text(packet: dict[str, Any]) -> str:
                     f"got {type(entry).__name__}"
                 )
             else:
+                for scalar_field in _SCALAR_FIELDS.get(key, ()):
+                    if scalar_field not in entry:
+                        continue
+                    scalar_value = entry[scalar_field]
+                    if scalar_value is None and scalar_field in _NULLABLE_FIELDS:
+                        continue
+                    if not isinstance(scalar_value, str):
+                        raise TypeError(
+                            f"packet {key!r} entry {scalar_field!r} must "
+                            f"be a string, got {type(scalar_value).__name__}"
+                        )
+                if key == "known_errors" and "seq" in entry:
+                    seq = entry["seq"]
+                    if isinstance(seq, bool) or not isinstance(seq, int):
+                        raise TypeError(
+                            "packet 'known_errors' entry 'seq' must be "
+                            f"an int, got {type(seq).__name__}"
+                        )
+                if key == "transactions":
+                    # A hand-built packet bypasses the build-time
+                    # check; a set payload would render in set
+                    # order, nondeterministically.
+                    _require_json_transaction(entry)
                 for list_field in (
                     "depends_on",
                     "serves",
@@ -2419,6 +2550,12 @@ def render_packet_text(packet: dict[str, Any]) -> str:
                 f"packet dependencies {name!r} must be a dict, "
                 f"got {type(value).__name__}"
             )
+        for owner in value:
+            if not isinstance(owner, str):
+                raise TypeError(
+                    f"packet dependencies {name!r} keys must be "
+                    f"strings, got {type(owner).__name__}"
+                )
         return value
 
     def dep_list(name: str, owner: str, value: Any) -> list[str]:

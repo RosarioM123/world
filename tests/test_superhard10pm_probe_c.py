@@ -773,3 +773,24 @@ def test_c13_packet_transactions_must_be_strict_json():
     assert json.loads(json.dumps(packet))["transactions"][0]["payload"] == {
         "a": [1, "x", None, True]
     }
+
+
+def test_c14_render_packet_text_validates_scalars():
+    from world.handoff import render_packet_text
+
+    cases = [
+        ({"sources": [{"id": "s", "content_hash": 123}]}, "content_hash"),
+        ({"objective": {"a": 1}}, "objective"),
+        ({"next_action": {"a": 1}}, "next_action"),
+        ({"decisions": [{"id": "d", "text": 42}]}, "text"),
+        ({"world": 7}, "world"),
+        ({"state_version": "3"}, "state_version"),
+        ({"remaining_tasks": [{"id": "t", "title": ["x"]}]}, "title"),
+        ({"known_errors": [{"kind": "rejected_proposal", "seq": "1"}]}, "seq"),
+        ({"transactions": [{"tx_id": "t", "payload": {"s": {1, 2}}}]}, "transaction"),
+    ]
+    for packet, needle in cases:
+        with pytest.raises(TypeError, match=needle):
+            render_packet_text(packet)
+    # A minimal older packet still renders.
+    assert "Objective: o" in render_packet_text({"objective": "o"})
