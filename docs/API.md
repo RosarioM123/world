@@ -294,13 +294,17 @@ forms:
   caller-supplied and never stored.
 - `world.adapters`: `LangGraphCheckpointer` and
   `LettaMemoryAdapter` over a `World`, duck-typed against the
-  documented interface shapes. Neither framework is installed
-  in this environment; this is not real-framework conformance
-  evidence.
+  documented interface shapes. For real-framework conformance
+  use `world.langgraph_saver.WorldCheckpointSaver`, a
+  `BaseCheckpointSaver` subclass verified against langgraph
+  1.3.3; Letta blocks preserve the letta-client 1.12.1
+  BlockResponse shape. See `docs/FRAMEWORK_CONFORMANCE.md`.
 - `world.benchmarks`: preregistered benchmark design for
   Handoff, Recovery, Evidence, and Drift benches (seed tasks,
   fair-baseline arms, `dataset_fingerprint`, bootstrap and
-  Wilson confidence intervals). No live model has run these
+  Wilson confidence intervals, paired arm comparison via
+  `compare_arms`, `minimum_detectable_effect`). No live model
+  has run these
   tasks; simulated results are labeled simulated. Protocol:
   `docs/benchmarks/PREREGISTRATION.md`.
 
