@@ -46,7 +46,7 @@ test = [
     "pytest==9.1.1",
     "pytest-cov==7.1.0",
     "hypothesis==6.168.0",
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     # fastapi mirrors the `server` extra: the server tests need it.
     "fastapi==0.141.1",
 ]
