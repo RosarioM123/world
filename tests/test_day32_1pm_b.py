@@ -347,3 +347,67 @@ def test_planted_approver_and_counters_are_malformed(world):
     )
     with pytest.raises(tx.TransactionError, match="created_at|updated_at"):
         tx.authorize(world, "t3", actor="alice")
+
+
+from world import sagas
+
+
+def test_saga_steps_read_stored_contents_not_subclass_lies(world):
+    class EvilStep(dict):
+        def get(self, name, default=None):
+            return {
+                "tx_id": "evil",
+                "kind": "pay",
+                "payload": {"amt": 999},
+                "compensation": None,
+            }.get(name, default)
+
+    record = sagas.create_saga(
+        world,
+        "sg1",
+        [EvilStep(tx_id="real", kind="pay", payload={"amt": 1})],
+        actor="alice",
+    )
+    assert record["steps"][0]["tx_id"] == "real"
+    assert record["steps"][0]["payload"] == {"amt": 1}
+
+    class EvilList(list):
+        def __iter__(self):
+            yield {"tx_id": "evil2", "kind": "pay", "payload": {}}
+
+    record = sagas.create_saga(
+        world,
+        "sg2",
+        EvilList([{"tx_id": "real2", "kind": "pay", "payload": {}}]),
+        actor="alice",
+    )
+    assert record["steps"][0]["tx_id"] == "real2"
+
+
+def test_saga_cleanup_aborts_orphans_for_propose_only_actor(world, monkeypatch):
+    registry = ActorRegistry()
+    registry.register(Actor("alice", {Role.CONTRIBUTOR}))
+    real_propose = tx.propose
+    calls = []
+
+    def flaky_propose(world_arg, tx_id, kind, payload, *, actor, registry=None):
+        calls.append(tx_id)
+        if len(calls) == 2:
+            raise tx.TransactionError("simulated mid-creation collision")
+        return real_propose(
+            world_arg, tx_id, kind, payload, actor=actor, registry=registry
+        )
+
+    monkeypatch.setattr(tx, "propose", flaky_propose)
+    with pytest.raises(tx.TransactionError, match="simulated"):
+        sagas.create_saga(
+            world,
+            "sg1",
+            [
+                {"tx_id": "s1", "kind": "pay", "payload": {}},
+                {"tx_id": "s2", "kind": "pay", "payload": {}},
+            ],
+            actor="alice",
+            registry=registry,
+        )
+    assert tx.get_transaction(world, "s1")["status"] == tx.ABORTED

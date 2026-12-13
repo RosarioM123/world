@@ -131,14 +131,33 @@ def _records(doc: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
+def _snapshot_mapping(value: dict, label: str) -> dict[str, Any]:
+    """Plain copy of a step mapping through unbound slots.
+
+    A dict subclass overriding get() declared one step while
+    storing another; the stored items are the declaration.
+    """
+    out: dict[str, Any] = {}
+    for key, item in dict.items(value):
+        plain_key = str.__str__(key) if isinstance(key, str) else key
+        if plain_key in out:
+            raise ValueError(f"{label} has duplicate key {plain_key!r}")
+        out[plain_key] = item
+    return out
+
+
 def _validate_steps(steps: Any, *, stored: bool = False) -> list[dict[str, Any]]:
-    if not isinstance(steps, list) or not steps:
+    if not isinstance(steps, list) or not list.__len__(steps):
         raise ValueError("steps must be a non-empty list")
+    # Stored elements only: a list subclass __iter__ yielded
+    # steps the caller never stored in the list.
+    steps = [list.__getitem__(steps, i) for i in range(list.__len__(steps))]
     seen: set[str] = set()
     clean: list[dict[str, Any]] = []
-    for i, step in enumerate(steps):
-        if not isinstance(step, dict):
+    for i, raw_step in enumerate(steps):
+        if not isinstance(raw_step, dict):
             raise TypeError(f"step {i} must be a dict")
+        step = _snapshot_mapping(raw_step, f"step {i}")
         unknown = set(step) - {"tx_id", "kind", "payload", "compensation"}
         if unknown:
             raise ValueError(f"step {i} has unknown keys {_unknown_keys_text(unknown)}")
@@ -173,6 +192,7 @@ def _validate_steps(steps: Any, *, stored: bool = False) -> list[dict[str, Any]]
         if compensation is not None:
             if not isinstance(compensation, dict):
                 raise TypeError(f"step {i} compensation must be a dict or None")
+            compensation = _snapshot_mapping(compensation, f"step {i} compensation")
             unknown = set(compensation) - {"kind", "payload"}
             if unknown:
                 raise ValueError(
@@ -265,12 +285,16 @@ def create_saga(
             try:
                 current = tx.get_transaction(w, step_tx_id)
                 if current.get("status") == tx.PROPOSED:
+                    # No registry gate for cleanup: the actor was
+                    # already PROPOSE-gated and created this step
+                    # in this call, while abort demands APPROVE.
+                    # Gating cleanup on APPROVE orphaned proposed
+                    # steps for every propose-only creator.
                     tx.abort(
                         w,
                         step_tx_id,
                         actor=actor,
                         reason="saga creation failed; orphan cleanup",
-                        registry=registry,
                     )
                 elif current.get("status") != tx.ABORTED:
                     unaborted.append(step_tx_id)
