@@ -257,3 +257,28 @@ def test_signed_payload_duplicate_canonical_keys_rejected():
             timestamp="2026-01-01",
             signature_hex="00" * 64,
         )
+
+
+# --- 5: control and format characters in transaction identities ---
+
+
+def test_zero_width_approver_does_not_bypass_separation(world):
+    tx.propose(world, "t1", "pay", {"requires_approval": True}, actor="alice")
+    with pytest.raises(ValueError, match="control or format"):
+        tx.authorize(world, "t1", actor="alice", approver="alice\u200b")
+    assert tx.get_transaction(world, "t1")["status"] == "proposed"
+
+
+@pytest.mark.parametrize(
+    "tx_id,actor",
+    [
+        ("t1\nFAKE", "alice"),
+        ("t1", "alice\nadmin"),
+        ("t1\u2028FAKE", "alice"),
+        ("t1", "alice\ufeff"),
+        ("t1\u2029FAKE", "alice"),
+    ],
+)
+def test_control_characters_rejected_in_tx_id_and_actor(world, tx_id, actor):
+    with pytest.raises(ValueError, match="control or format"):
+        tx.propose(world, tx_id, "pay", {}, actor=actor)
