@@ -337,6 +337,20 @@ def _lookup(doc: Any, path: _Path) -> Any:
                 cur = dict.__getitem__(cur, part)
             elif isinstance(part, int) and dict.__contains__(cur, str(part)):
                 cur = dict.__getitem__(cur, str(part))
+            elif isinstance(part, int):
+                # A leading-zero key ("01") names the same index
+                # the dotted pattern resolved in the other
+                # document; without this, restructuring dict to
+                # list hid the old value and monotonic/type_stable
+                # passed a decrease. Scan only on the miss path.
+                match = _MISSING
+                for key in dict.keys(cur):
+                    if type(key) is str and _is_index_part(key) and int(key) == part:
+                        match = dict.__getitem__(cur, key)
+                        break
+                if match is _MISSING:
+                    return _MISSING
+                cur = match
             else:
                 return _MISSING
         elif isinstance(cur, list):
