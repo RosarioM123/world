@@ -30,6 +30,7 @@ import json
 import math
 import threading
 import time
+import unicodedata
 from typing import Any, Protocol, Self
 
 from .core import _BUSY_TIMEOUT_MS, _deepcopy_state
@@ -39,16 +40,36 @@ class ReceiptConflictError(Exception):
     """A different receipt already exists for this idempotency key."""
 
 
+def _require_canonical_key(plain: str) -> str:
+    """Shared identity policy for idempotency keys.
+
+    A control, format, or decomposed spelling displays as an
+    existing key but compares unequal, minting a second
+    deduplication identity for the same external action.
+    """
+    if not plain.strip() or plain != plain.strip():
+        raise ValueError(
+            "idempotency_key must not be empty or padded with whitespace"
+        )
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in plain):
+        raise ValueError("idempotency_key must not contain lone surrogates")
+    for char in plain:
+        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
+            raise ValueError(
+                "idempotency_key must not contain control or format characters"
+            )
+    if plain != unicodedata.normalize("NFC", plain):
+        raise ValueError("idempotency_key must be in NFC normalized form")
+    return plain
+
+
 def _validate_receipt(receipt: Any) -> str:
     if not isinstance(receipt, dict):
         raise TypeError(f"receipt must be a dict, got {type(receipt).__name__}")
     key = receipt.get("idempotency_key")
     if not isinstance(key, str) or isinstance(key, bool):
         raise TypeError("receipt idempotency_key must be a string")
-    if not key.strip() or key != key.strip():
-        raise ValueError(
-            "receipt idempotency_key must not be empty or padded with whitespace"
-        )
+    key = _require_canonical_key(str.__str__(key))
     if set(receipt) <= {"idempotency_key"}:
         # An outcome-less receipt recorded first poisons the key:
         # the real receipt later conflicts with the empty one and
@@ -56,7 +77,7 @@ def _validate_receipt(receipt: Any) -> str:
         # the store must too, since it is also written directly.
         raise ValueError("receipt carries no outcome beyond its idempotency key")
     _require_strict_json(receipt)
-    return str(key)
+    return key
 
 
 def _require_strict_json(receipt: dict[str, Any]) -> None:
@@ -394,11 +415,7 @@ def _validate_lookup_key(idempotency_key: Any) -> str:
     # __hash__/__eq__/__str__, which would make the in-memory and
     # SQLite lookups disagree about which receipt a key names.
     plain = _plain_scalar(idempotency_key)
-    if not plain.strip() or plain != plain.strip():
-        raise ValueError("idempotency_key must not be empty or padded with whitespace")
-    if any(0xD800 <= ord(char) <= 0xDFFF for char in plain):
-        raise ValueError("idempotency_key must not contain lone surrogates")
-    return plain
+    return _require_canonical_key(plain)
 
 
 class ReceiptStore(Protocol):
