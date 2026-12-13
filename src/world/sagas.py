@@ -611,10 +611,29 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
         overall = "compensating"
     elif failed and needs_undo:
         overall = "needs_compensation"
+    elif inflight:
+        # A live compensation is visible even when no executed
+        # step needs undoing (a manual compensation for a step
+        # that never executed can still refund money that never
+        # moved). Plain failed or active would hide it.
+        overall = "compensating"
+    elif committed_comp and not needs_undo:
+        # A compensation committed although nothing executed:
+        # a refund without a charge. No new transaction fixes
+        # that; a human verdict is the path out.
+        overall = "compensation_blocked"
+    elif committed_comp and done:
+        # Every executed step is undone but the saga neither
+        # failed nor completed: unsettled steps may yet execute
+        # and need undoing, so this is still compensating, not
+        # active work proceeding as if nothing was rolled back.
+        overall = "compensating"
+    elif committed_comp and blocked:
+        overall = "compensation_blocked"
+    elif committed_comp:
+        overall = "needs_compensation"
     elif failed:
         overall = "failed"
-    elif inflight:
-        overall = "compensating"
     else:
         overall = "active"
     return {
