@@ -496,3 +496,40 @@ def test_storage_dir_and_db_are_private(tmp_path):
         assert stat.S_IMODE(os.stat(w.path).st_mode) == 0o600
     finally:
         os.umask(old_umask)
+
+
+def test_update_many_judges_the_document_it_commits(tmp_path):
+    # An invariant mutating a later batch item through a closure
+    # alias: item 2 was judged as {"x": 999} while the committed
+    # text, canonicalized before judging, said {"x": 1}. The
+    # judged document must be the committed document.
+    s2 = {"x": 1}
+    seen = []
+
+    def evil(old, new):
+        if new.get("x") == 0:
+            s2["x"] = 999
+
+    def record(old, new):
+        seen.append((dict(old), dict(new)))
+
+    w = World("w", dir=str(tmp_path), invariants=[evil, record])
+    assert w.update_many([{"x": 0}, s2]) == [1, 2]
+    assert seen == [({}, {"x": 0}), ({"x": 0}, {"x": 1})]
+    assert w.state(version=2) == {"x": 1}
+
+    # Same aliasing through plain update: the caller's dict
+    # mutated during judging must not change what was judged.
+    s3 = {"x": 5}
+    seen2 = []
+
+    def evil2(old, new):
+        s3["x"] = 777
+
+    def record2(old, new):
+        seen2.append(dict(new))
+
+    w2 = World("w2", dir=str(tmp_path), invariants=[evil2, record2])
+    assert w2.update(s3) == 1
+    assert seen2 == [{"x": 5}]
+    assert w2.state() == {"x": 5}
