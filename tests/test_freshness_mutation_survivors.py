@@ -190,3 +190,64 @@ def test_assumption_stale_and_invalidated():
         ],
     )
     assert _triggers(active) == []
+
+
+def test_now_wrong_type_and_int_max_age():
+    # Kills `now is not None` -> `is` (line 53) and max-age
+    # `isinstance float and not isfinite` -> `or` (line 61): an
+    # int max_age is finite by construction and must pass.
+    state = AgentState(objective="x", evidence=[_ev("e1")])
+    with pytest.raises(TypeError, match="now must be a datetime"):
+        freshness.evidence_freshness(state, now="2026-12-13")  # type: ignore[arg-type]
+    report = freshness.evidence_freshness(state, now=NOW, max_age_seconds=86400)
+    assert report[0]["status"] == "fresh"
+    with pytest.raises(ValueError, match="finite"):
+        freshness.evidence_freshness(state, now=NOW, max_age_seconds=float("inf"))
+
+
+def test_contested_or_disputed_claim_triggers_despite_fresh_support():
+    # Kills `contested or disputed` -> `and` (line 211).
+    for status, verification in [("contested", "unverified"), ("asserted", "disputed")]:
+        state = AgentState(
+            objective="x",
+            evidence=[_ev("e1")],
+            claims=[
+                Claim(
+                    text="c",
+                    id="c1",
+                    status=status,
+                    verification=verification,
+                    evidence_ids=["e1"],
+                )
+            ],
+        )
+        triggers = _triggers(state)
+        assert triggers[0]["reason"] == "claim contested or disputed", (
+            status,
+            verification,
+        )
+
+
+def test_decision_trigger_not_duplicated_unless_direct_citation_adds():
+    # Kills direct-support/direct-missing mutants (lines 296,
+    # 302): claim trigger alone names the decision; a direct
+    # supporting or missing citation is new information and emits
+    # a decision trigger as well.
+    stale = _ev("e-stale", age_hours=24 * 30, valid_days=-1)
+    base = AgentState(
+        objective="x",
+        evidence=[stale, _ev("e1")],
+        claims=[Claim(text="c", id="c1", evidence_ids=["e-stale"])],
+        decisions=[Decision(text="d", id="d1", claim_ids=["c1"])],
+    )
+    triggers = _triggers(base)
+    assert [t["subject_kind"] for t in triggers] == ["claim"]
+    assert triggers[0]["decision_ids"] == ["d1"]
+
+    base.decisions[0].evidence_ids = ["e1"]
+    kinds = [t["subject_kind"] for t in _triggers(base)]
+    assert kinds == ["claim", "decision"]
+
+    base.decisions[0].evidence_ids = ["ghost"]
+    kinds = [t["subject_kind"] for t in _triggers(base)]
+    assert kinds == ["claim", "decision"]
