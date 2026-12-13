@@ -483,3 +483,42 @@ def test_planted_verified_prefix_cache_cannot_skip_signature_check(world):
             payload={},
             timestamp="t2",
         )
+
+
+def test_completed_saga_with_review_compensation_is_blocked_not_compensating(
+    world,
+):
+    sagas.create_saga(
+        world,
+        "sg",
+        [
+            {
+                "tx_id": "s1",
+                "kind": "pay",
+                "payload": {"amt": 10},
+                "compensation": {"kind": "refund", "payload": {"amt": 10}},
+            }
+        ],
+        actor="alice",
+    )
+
+    def drive(tx_id, verdict=True):
+        tx.authorize(world, tx_id, actor="alice")
+        key = tx.begin_execution(world, tx_id, actor="alice")
+        tx.record_observation(
+            world, tx_id, {"idempotency_key": key, "ok": True}, actor="alice"
+        )
+        tx.verify(world, tx_id, lambda _r, _p: verdict, actor="alice")
+
+    drive("s1")
+    tx.commit(world, "s1", actor="alice")
+    tx.propose(
+        world,
+        "c1",
+        "refund",
+        {"amt": 10, "saga_id": "sg", "compensates": "s1"},
+        actor="alice",
+    )
+    drive("c1", verdict=False)
+    assert sagas.plan_compensation(world, "sg")["blocked"] == ["s1"]
+    assert sagas.saga_status(world, "sg")["overall"] == "compensation_blocked"

@@ -629,7 +629,13 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
     blocked = _compensation_blocked(w, saga, records)
     done = _compensation_done(w, saga, records)
     if len(completed) == len(saga["steps"]):
-        if inflight:
+        if inflight and blocked:
+            # A compensation stuck in needs_review cannot progress
+            # without a human verdict; plan_compensation already
+            # names it blocked, so status must not promise
+            # compensating forever.
+            overall = "compensation_blocked"
+        elif inflight:
             overall = "compensating"
         elif committed_comp and done:
             overall = "compensated"
