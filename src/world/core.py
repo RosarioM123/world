@@ -1867,7 +1867,15 @@ class World:
         # through a closure alias mid-judgment, so later invariants
         # judged a different document than the canonical text
         # being appended.
-        judged_state = _deepcopy_unshared(state)
+        # Judge the document parsed back from the canonical text,
+        # not a copy of the caller's objects: str/int subclasses
+        # with lying __hash__/__bool__/__gt__ survived deepcopy,
+        # bypassed the reserved-key gate and invariants, and then
+        # committed their real values (a duplicate key variant
+        # bricked the ledger with duplicate JSON keys). The parsed
+        # document is plain JSON types only, and duplicate keys in
+        # the canonical text are rejected here.
+        judged_state = _loads_state(state_text)
         while True:
             with closing(self._connect()) as cx:
                 cur = self._latest_committed(cx)
@@ -2036,7 +2044,9 @@ class World:
             # invariant mutate a later item through a closure alias
             # and have it judged as a different document than the
             # text committed for it.
-            validated.append((_deepcopy_unshared(state), state_text))
+            # Parsed back from canonical text, as in update():
+            # lying subclass keys/values must not be judged.
+            validated.append((_loads_state(state_text), state_text))
         if not validated:
             if expected_version is not None:
                 current = self.version
@@ -4146,6 +4156,14 @@ class World:
         zero-knowledge proofs, is the recommended audit-privacy
         primitive here.
         """
+        # Leaves are stored hash-column values; without a chain
+        # check, editing a row's state left the root unchanged and
+        # inclusion proofs still verified over tampered content.
+        # Refuse to attest a chain that does not verify.
+        if not self.verify():
+            raise ValueError(
+                "chain does not verify; refusing a Merkle root over tampered rows"
+            )
         with closing(self._connect()) as cx:
             leaves = [
                 _leaf_bytes(r["hash"], int(r["seq"]))
@@ -4173,6 +4191,10 @@ class World:
         seq = _require_int(seq, "seq")
         if seq < _SQLITE_INT_MIN or seq > _SQLITE_INT_MAX:
             raise KeyError(f"no row with seq {seq}")
+        if not self.verify():
+            raise ValueError(
+                "chain does not verify; refusing an inclusion proof over tampered rows"
+            )
         with closing(self._connect()) as cx:
             rows = cx.execute("SELECT seq, hash FROM versions ORDER BY seq").fetchall()
         seqs = [int(r["seq"]) for r in rows]
