@@ -498,12 +498,17 @@ class LangGraphCheckpointer:
             isinstance(limit, bool) or not isinstance(limit, int) or limit < 0
         ):
             raise TypeError("limit must be a nonnegative int or None")
+        # One snapshot at call time for both paths: lineages used
+        # to be captured eagerly while records were read lazily
+        # at iteration, so a listing created before a put mixed
+        # the old thread set with the new checkpoints, a hybrid
+        # state that never existed.
+        section = self._world.state().get(_CHECKPOINT_KEY, {})
+        if not isinstance(section, dict):
+            # Same clean error as the per-thread path; a corrupt
+            # section used to read as an empty listing here.
+            raise TypeError(f"document key {_CHECKPOINT_KEY!r} is not a mapping")
         if config is None:
-            section = self._world.state().get(_CHECKPOINT_KEY, {})
-            if not isinstance(section, dict):
-                # Same clean error as the per-thread path; a corrupt
-                # section used to read as an empty listing here.
-                raise TypeError(f"document key {_CHECKPOINT_KEY!r} is not a mapping")
             lineages = []
             for key in sorted(section):
                 thread_id, checkpoint_ns = _split_section_key(key)
@@ -528,17 +533,16 @@ class LangGraphCheckpointer:
                 _require_id(wanted, "config checkpoint_id")
             lineages = [(_thread_id(config), _checkpoint_ns(config))]
 
-        def generate() -> Iterator[dict[str, Any]]:
-            emitted = 0
-            for thread_id, checkpoint_ns in lineages:
-                records = self._records(thread_id, checkpoint_ns)
-                for index in range(len(records) - 1, -1, -1):
-                    if limit is not None and emitted >= limit:
-                        return
-                    yield self._tuple(thread_id, records, index, checkpoint_ns)
-                    emitted += 1
-
-        return generate()
+        snapshot: list[dict[str, Any]] = []
+        for thread_id, checkpoint_ns in lineages:
+            records = _validate_records(
+                section.get(_section_key(thread_id, checkpoint_ns), []), thread_id
+            )
+            for index in range(len(records) - 1, -1, -1):
+                if limit is not None and len(snapshot) >= limit:
+                    return iter(snapshot)
+                snapshot.append(self._tuple(thread_id, records, index, checkpoint_ns))
+        return iter(snapshot)
 
     def delete_thread(self, thread_id: str) -> None:
         _require_id(thread_id, "thread_id")
