@@ -665,7 +665,7 @@ def verify_chain(
         return ChainReport(ok=False, checked=0, failures=["malformed events container"])
     try:
         events = list(events)
-    except TypeError:
+    except Exception:  # noqa: BLE001 - a hostile iterable fails closed
         return ChainReport(ok=False, checked=0, failures=["malformed events container"])
     failures: list[str] = []
     if not isinstance(registry, ActorRegistry):
