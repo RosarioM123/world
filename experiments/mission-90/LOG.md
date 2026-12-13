@@ -2821,3 +2821,15 @@ saga compensation order, planted schema, stored inf, CLI import
 pre-validation, verified-claim gate, and more). Suite 2271 to
 2429. Track state: T1, T2, T3, T4, T5, T7, T8, T9 touched; T6
 at zero. Next: T6 real framework conformance.
+
+Day 32 13:00 super hard session (2026-12-13, T6 real framework
+conformance plus T5 scale): WorldCheckpointSaver verified
+against langgraph 1.3.3 (pending writes, orphan-write holding,
+copy/prune/delete_for_runs, serde round-trip, interrupt/resume,
+async); Letta BlockResponse fields preserved; conformance CI
+job. Scale ceilings measured: checkpoint storage quadratic
+(1000 checkpoints, 176 MB), hub impact 488 to 156 ms at 5000
+claims, 8 OCC writers exact. Three probes confirmed 51 bugs,
+all fixed test-first. Suite 2429 to 2526, 61 commits, remote
+tip d2b2711, tree verified. Daily total 218 of 200. All nine
+tracks touched.
