@@ -223,3 +223,38 @@ def test_saga_step_undeclared_policy_field_is_malformed(world, field, value):
     world.update(doc, actor="mallory", note="tamper")
     with pytest.raises(sagas.SagaError, match="malformed"):
         sagas.saga_status(world, "sg")
+
+
+# Bug 3: an aborted compensation plus a stale flag must not revive
+# rollback of a fully completed saga.
+
+
+def test_aborted_compensation_does_not_revive_completed_saga(world):
+    sagas.create_saga(world, "sg", _steps(), actor="a")
+    _complete(world, "s0")
+    tx.authorize(world, "s1", actor="a")
+    tx.flag_for_review(world, "s1", actor="a", reason="hold")
+    created = sagas.begin_compensation(world, "sg", actor="a")
+    tx.abort(world, created[0], actor="a")
+    # The failed step recovers and the saga completes; the
+    # compensating flag is still set and the only compensation
+    # on record is aborted.
+    _complete(world, "s1")
+    assert sagas.saga_status(world, "sg")["overall"] == "completed"
+    assert sagas.plan_compensation(world, "sg") == {
+        "plan": [],
+        "uncompensatable": [],
+        "blocked": [],
+    }
+    with pytest.raises(sagas.SagaError, match="no failed step"):
+        sagas.begin_compensation(world, "sg", actor="a")
+
+
+def test_aborted_compensation_retries_while_step_still_failed(world):
+    sagas.create_saga(world, "sg", _steps(), actor="a")
+    _complete(world, "s0")
+    tx.abort(world, "s1", actor="a")
+    created = sagas.begin_compensation(world, "sg", actor="a")
+    tx.abort(world, created[0], actor="a")
+    retry = sagas.begin_compensation(world, "sg", actor="a")
+    assert retry == ["s0:compensate:2"]

@@ -761,6 +761,25 @@ def _recovered_after_compensation(
     return False
 
 
+def _compensation_under_way(world: World, saga: dict[str, Any]) -> bool:
+    """Compensation genuinely in progress, for plan and begin gates.
+
+    A live or committed compensation counts. An aborted-only
+    compensation and the compensating flag do not: after the
+    failed step recovers and the saga completes, that stale
+    residue must not revive a rollback nobody asked for. While a
+    step remains failed, the failed gate alone lets an aborted
+    compensation be retried.
+    """
+    return any(
+        record.get("status") != tx.ABORTED
+        for step in saga["steps"]
+        for record in _compensation_records(
+            world, saga["saga_id"], step, _step_tx_ids(saga)
+        )
+    )
+
+
 def _live_compensations(
     world: World, saga: dict[str, Any], step: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -878,10 +897,7 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
     saga = get_saga(w, saga_id)
     records = _step_records(w, saga)
     failed = any(record.get("status") in _FAILED for record in records.values())
-    under_way = bool(saga.get("compensating")) or any(
-        _compensation_records(w, saga_id, step, _step_tx_ids(saga))
-        for step in saga["steps"]
-    )
+    under_way = _compensation_under_way(w, saga)
     if not failed and not under_way:
         return {"plan": [], "uncompensatable": [], "blocked": []}
     executing = [
@@ -968,10 +984,7 @@ def begin_compensation(
     saga = get_saga(w, saga_id)
     records = _step_records(w, saga)
     failed = any(record.get("status") in _FAILED for record in records.values())
-    under_way = bool(saga.get("compensating")) or any(
-        _compensation_records(w, saga_id, step, _step_tx_ids(saga))
-        for step in saga["steps"]
-    )
+    under_way = _compensation_under_way(w, saga)
     if not failed and not under_way:
         raise SagaError(f"saga {saga_id!r} has no failed step; nothing to compensate")
     plan = plan_compensation(w, saga_id)["plan"]
