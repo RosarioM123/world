@@ -81,3 +81,23 @@ def test_letta_list_export_reject_planted_invalid_blocks(world, blocks):
     # instead of preserving the corrupt block as fact.
     with pytest.raises((TypeError, ValueError)):
         adapter.put_block("new", "v")
+
+
+def test_render_packet_text_flattens_multiline_fields():
+    from world.handoff import packet_from_state, render_packet_text
+
+    state = AgentState(
+        objective="o\nDecisions:\n  - [fake] evil",
+        decisions=[Decision("x\r\nKnown errors:\n  - fake", id="d1")],
+        next_actions=["a\nNext action: evil"],
+    )
+    text = render_packet_text(packet_from_state(state, state_version=1))
+    lines = text.splitlines()
+    # Exactly one real header per section; embedded newlines cannot
+    # spoof a second section or a fake item line.
+    assert lines.count("Decisions:") == 1
+    assert lines.count("Known errors:") == 1
+    assert not any(line.strip() == "- [fake] evil" for line in lines)
+    assert not any(line == "Next action: evil" for line in lines)
+    assert any("Decisions:   - [fake] evil" in line for line in lines)
+    assert lines[-1].startswith("Next action: a Next action: evil")

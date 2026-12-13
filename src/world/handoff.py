@@ -2376,4 +2376,11 @@ def render_packet_text(packet: dict[str, Any]) -> str:
         for action in items("next_actions"):
             lines.append(f"  - {action}")
     lines.append(f"Next action: {packet.get('next_action') or 'none recorded'}")
+    # One line per item, enforced at the boundary: a field carrying
+    # embedded newlines (objective, decision text, a next action)
+    # used to render extra lines indistinguishable from real
+    # section headers and items, so stored text could spoof the
+    # packet structure a successor reads. Flatten every line;
+    # splitlines also covers CR, VT, FF, NEL, and U+2028/U+2029.
+    lines = [" ".join(line.splitlines()) for line in lines]
     return "\n".join(lines) + "\n"
