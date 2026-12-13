@@ -1304,6 +1304,12 @@ class World:
         raw_dir = os.fspath(dir)
         if not isinstance(raw_dir, str):
             raise TypeError("dir must be a string or path returning a string")
+        if not raw_dir:
+            # Path("") is ".", so an empty dir (or WORLD_DIR="")
+            # silently created the world in the process cwd and
+            # tightened the cwd mode to 0o700. Empty means unset
+            # configuration, never the current directory.
+            raise ValueError("dir must not be empty")
         _reject_surrogates(raw_dir, "dir")
         base = Path(raw_dir).expanduser()
         try:

@@ -53,6 +53,10 @@ def _storage_dir(args: argparse.Namespace) -> Path:
     else:
         raw = os.environ.get(_DIR_ENV_VAR, str(Path.home() / _DEFAULT_DIRNAME))
         source = f"${_DIR_ENV_VAR}"
+    if not raw:
+        # Path("") is ".": an empty --dir or WORLD_DIR listed (and
+        # exported against) whatever worlds sit in the cwd.
+        raise ValueError(f"storage dir must not be empty (check {source})")
     base = Path(raw).expanduser()
     if base.exists() and not base.is_dir():
         raise ValueError(f"storage dir {base} is not a directory (check {source})")
