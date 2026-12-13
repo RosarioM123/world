@@ -75,11 +75,32 @@ def _preorder(node: ast.AST):
         yield from _preorder(child)
 
 
+def _annotation_node_ids(tree: ast.AST) -> set[int]:
+    # Mutants inside type annotations are equivalent under
+    # `from __future__ import annotations` (never evaluated), so
+    # they are excluded rather than counted as survivors.
+    skip: set[int] = set()
+    for node in _preorder(tree):
+        annotation = None
+        if isinstance(node, ast.AnnAssign):
+            annotation = node.annotation
+        elif isinstance(node, ast.arg):
+            annotation = node.annotation
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            annotation = node.returns
+        if annotation is not None:
+            skip.update(id(child) for child in _preorder(annotation))
+    return skip
+
+
 def _sites(tree: ast.AST, source: str) -> list[Mutant]:
     sites: list[Mutant] = []
+    skip = _annotation_node_ids(tree)
     # Preorder, matching _Apply's counting exactly. ast.walk is
     # breadth-first and would label mutants with the wrong site.
     for node in _preorder(tree):
+        if id(node) in skip:
+            continue
         segment = ast.get_source_segment(source, node) or ""
         segment = " ".join(segment.split())[:100]
         if isinstance(node, ast.Compare):
@@ -168,11 +189,14 @@ class _Apply(ast.NodeTransformer):
     site per operator, every other node at most one.
     """
 
-    def __init__(self, target_index: int) -> None:
+    def __init__(self, target_index: int, skip: set[int]) -> None:
         self.target = target_index
         self.counter = 0
+        self.skip = skip
 
-    def _hit(self) -> bool:
+    def _hit(self, node: ast.AST) -> bool:
+        if id(node) in self.skip:
+            return False
         hit = self.counter == self.target
         self.counter += 1
         return hit
@@ -180,7 +204,7 @@ class _Apply(ast.NodeTransformer):
     def visit_Compare(self, node: ast.Compare) -> ast.AST:
         new_ops = []
         for op in node.ops:
-            if type(op) in _COMPARE_SWAPS and self._hit():
+            if type(op) in _COMPARE_SWAPS and self._hit(node):
                 new_ops.append(_COMPARE_SWAPS[type(op)]())
             else:
                 new_ops.append(op)
@@ -189,19 +213,19 @@ class _Apply(ast.NodeTransformer):
         return node
 
     def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
-        if type(node.op) in _BINOP_SWAPS and self._hit():
+        if type(node.op) in _BINOP_SWAPS and self._hit(node):
             node.op = _BINOP_SWAPS[type(node.op)]()
         self.generic_visit(node)
         return node
 
     def visit_BoolOp(self, node: ast.BoolOp) -> ast.AST:
-        if self._hit():
+        if self._hit(node):
             node.op = ast.Or() if isinstance(node.op, ast.And) else ast.And()
         self.generic_visit(node)
         return node
 
     def visit_UnaryOp(self, node: ast.UnaryOp) -> ast.AST:
-        hit = isinstance(node.op, (ast.Not, ast.USub)) and self._hit()
+        hit = isinstance(node.op, (ast.Not, ast.USub)) and self._hit(node)
         self.generic_visit(node)
         if hit:
             return node.operand
@@ -209,10 +233,10 @@ class _Apply(ast.NodeTransformer):
 
     def visit_Constant(self, node: ast.Constant) -> ast.AST:
         if isinstance(node.value, bool):
-            if self._hit():
+            if self._hit(node):
                 node.value = not node.value
         elif isinstance(node.value, int):
-            if self._hit():
+            if self._hit(node):
                 node.value = node.value + 1
         return node
 
@@ -220,7 +244,7 @@ class _Apply(ast.NodeTransformer):
 def apply_mutant(source: str, mutant: Mutant) -> str:
     """Return ``source`` with exactly ``mutant`` applied."""
     tree = ast.parse(source)
-    mutated = _Apply(mutant.index).visit(tree)
+    mutated = _Apply(mutant.index, _annotation_node_ids(tree)).visit(tree)
     ast.fix_missing_locations(mutated)
     return ast.unparse(mutated) + "\n"
 
