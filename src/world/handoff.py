@@ -2192,13 +2192,12 @@ def packet_from_state(
                         "must be a string"
                     )
     elif projected:
-        projection = {
-            "compacted": {"decisions": [], "assumptions": [], "tasks": []},
-            "dropped_evidence_ids": [],
-            "dropped_verifications": [],
-            "dropped_failed_verifications": [],
-            "pruned_links": [],
-        }
+        # Fabricating an empty manifest claimed nothing was
+        # dropped when the caller simply forgot the accounting.
+        raise ValueError(
+            "projected=True requires the projection manifest; "
+            "an invented empty manifest would claim nothing was dropped"
+        )
     completed: list[dict[str, Any]] = [
         {"kind": "task", "id": t.id, "title": t.title, "owner": t.owner}
         for t in state.tasks
@@ -2309,6 +2308,18 @@ def packet_from_state(
         {"kind": "invalidated_assumption", "id": a.id, "text": a.text}
         for a in state.assumptions
         if a.status == "invalidated"
+    )
+    # Evidence citing a Source absent from state: a provenance
+    # gap that otherwise reads as fully supported.
+    _source_ids = {src.id for src in state.sources if src.id}
+    known_errors.extend(
+        {
+            "kind": "dangling_source",
+            "id": e.id,
+            "source_id": e.source_id,
+        }
+        for e in state.evidence
+        if e.source_id is not None and e.source_id not in _source_ids
     )
     # An outstanding failed verification is a known error: leaving
     # it only in the verifications section let known_errors read

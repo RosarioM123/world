@@ -521,6 +521,24 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
             "evidence_missing",
             "cited evidence no longer in state: " + ", ".join(missing),
         )
+    # Evidence citing a Source that is not in state is a
+    # provenance gap symmetric with missing evidence: it read as
+    # fully supported everywhere before.
+    source_ids = {src.id for src in state.sources if src.id}
+    dangling = sorted(
+        {
+            evidence_by_id[eid].source_id
+            for eid in cited
+            if evidence_by_id[eid].source_id is not None
+            and evidence_by_id[eid].source_id not in source_ids
+        }
+    )
+    if dangling:
+        return (
+            "source_missing",
+            "cited evidence references source no longer in state: "
+            + ", ".join(dangling),
+        )
     # A dead claim in the basis is not erased by other support:
     # the decision still records resting on a refuted, retracted,
     # or superseded claim, the same flag a contested claim earns.
