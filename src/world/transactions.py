@@ -181,7 +181,23 @@ def _require_str(value: Any, label: str) -> str:
     for char in value:
         if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
             raise ValueError(f"{label} must not contain control or format characters")
+    if value != unicodedata.normalize("NFC", value):
+        # Canonically equivalent spellings display identically
+        # but compare unequal: a decomposed approver or tx_id
+        # would be a second identity beside the composed one.
+        raise ValueError(f"{label} must be in NFC normalized form")
     return value
+
+
+def _is_canonical_identity(value: Any) -> bool:
+    """Stored-record form of the _require_str identity policy."""
+    if type(value) is not str:
+        return False
+    try:
+        _require_str(value, "identity")
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def _recheck_permission(
@@ -421,7 +437,7 @@ def _records(doc: dict[str, Any]) -> dict[str, Any]:
 
 def get_transaction(world: World | str, tx_id: str) -> dict[str, Any]:
     """Return a copy of one transaction record. KeyError if unknown."""
-    _require_str(tx_id, "tx_id")
+    tx_id = _require_str(tx_id, "tx_id")
     w = _coerce_world(world)
     records = _records(w.state())
     try:
@@ -497,10 +513,14 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
             problems.append(f"{field_name} must be a nonnegative integer")
     if not isinstance(record.get("payload"), dict):
         problems.append("payload must be a mapping")
+    if not _is_canonical_identity(tx_id):
+        problems.append("tx_id must be a canonical string")
     for field_name in ("kind", "actor", "idempotency_key"):
-        value = record.get(field_name)
-        if not isinstance(value, str) or not value.strip() or value != value.strip():
+        if not _is_canonical_identity(record.get(field_name)):
             problems.append(f"{field_name} must be a canonical string")
+    approver = record.get("approver")
+    if approver is not None and not _is_canonical_identity(approver):
+        problems.append("approver must be a canonical string")
     history = record.get("history")
     if not isinstance(history, list) or not all(
         isinstance(entry, dict) for entry in history
@@ -549,13 +569,7 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
                 problems.append(f"history entry {index} is not a legal transition")
             if not isinstance(to_status, str) or to_status not in _TRANSITIONS:
                 problems.append(f"history entry {index} has an unknown status")
-            entry_actor = entry.get("actor")
-            if (
-                not isinstance(entry_actor, str)
-                or not entry_actor.strip()
-                or entry_actor != entry_actor.strip()
-                or any(0xD800 <= ord(char) <= 0xDFFF for char in entry_actor)
-            ):
+            if not _is_canonical_identity(entry.get("actor")):
                 problems.append(f"history entry {index} actor is malformed")
             if (
                 isinstance(at, bool)
@@ -838,9 +852,9 @@ def propose(
     system already saw. The same intent proposed again under the
     same tx_id is rejected rather than silently duplicated.
     """
-    _require_str(tx_id, "tx_id")
-    _require_str(kind, "kind")
-    _require_str(actor, "actor")
+    tx_id = _require_str(tx_id, "tx_id")
+    kind = _require_str(kind, "kind")
+    actor = _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.PROPOSE)
     payload = _strict_json_copy(payload)
@@ -916,10 +930,10 @@ def authorize(
     distinct from the proposing actor is required. This is a recorded
     policy check, not authentication.
     """
-    _require_str(tx_id, "tx_id")
-    _require_str(actor, "actor")
+    tx_id = _require_str(tx_id, "tx_id")
+    actor = _require_str(actor, "actor")
     if approver is not None:
-        _require_str(approver, "approver")
+        approver = _require_str(approver, "approver")
     if registry is not None:
         # The caller is gated, not only the approver string: naming
         # a registered approver must not let an unregistered caller
@@ -1011,8 +1025,8 @@ def begin_execution(
     The caller performs the external action itself, presenting this key
     to the external system. This function never performs the action.
     """
-    _require_str(tx_id, "tx_id")
-    _require_str(actor, "actor")
+    tx_id = _require_str(tx_id, "tx_id")
+    actor = _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.EXECUTE)
     w = _coerce_world(world)
@@ -1091,8 +1105,8 @@ def record_observation(
     store (conflict raises, absence records); without it, keeping
     the two records in agreement is the caller's responsibility.
     """
-    _require_str(tx_id, "tx_id")
-    _require_str(actor, "actor")
+    tx_id = _require_str(tx_id, "tx_id")
+    actor = _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.EXECUTE)
     receipt = _strict_json_copy(receipt, "receipt")
@@ -1187,8 +1201,8 @@ def verify(
     verification. A needs_review transaction carrying a receipt
     can be re-verified, which is how a failed check resolves.
     """
-    _require_str(tx_id, "tx_id")
-    _require_str(actor, "actor")
+    tx_id = _require_str(tx_id, "tx_id")
+    actor = _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.VERIFY)
     if not callable(check):
@@ -1278,8 +1292,8 @@ def commit(
     registry: ActorRegistry | None = None,
 ) -> dict[str, Any]:
     """Move verified to committed: the outcome enters durable history."""
-    _require_str(tx_id, "tx_id")
-    _require_str(actor, "actor")
+    tx_id = _require_str(tx_id, "tx_id")
+    actor = _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.EXECUTE)
     w = _coerce_world(world)
@@ -1305,12 +1319,13 @@ def abort(
     external action happened, and aborting would record that it
     did not. Compensate it instead.
     """
-    _require_str(tx_id, "tx_id")
-    _require_str(actor, "actor")
+    tx_id = _require_str(tx_id, "tx_id")
+    actor = _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.APPROVE)
     if not isinstance(reason, str):
         raise TypeError("reason must be a string")
+    reason = str.__str__(reason)
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
@@ -1342,12 +1357,13 @@ def flag_for_review(
     registry: ActorRegistry | None = None,
 ) -> dict[str, Any]:
     """Move an in-flight transaction to needs_review."""
-    _require_str(tx_id, "tx_id")
-    _require_str(actor, "actor")
+    tx_id = _require_str(tx_id, "tx_id")
+    actor = _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.VERIFY)
     if not isinstance(reason, str):
         raise TypeError("reason must be a string")
+    reason = str.__str__(reason)
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
@@ -1393,8 +1409,8 @@ def reconcile(
     fail closed: PermissionDenied propagates and the transaction
     stays executing.
     """
-    _require_str(tx_id, "tx_id")
-    _require_str(actor, "actor")
+    tx_id = _require_str(tx_id, "tx_id")
+    actor = _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.EXECUTE)
     if not callable(lookup):
@@ -1554,7 +1570,7 @@ def reconcile_all(
     external action: ``retryable`` only means the record is back in
     ``authorized`` for a deliberate retry by the caller.
     """
-    _require_str(actor, "actor")
+    actor = _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.EXECUTE)
     if not callable(lookup):
