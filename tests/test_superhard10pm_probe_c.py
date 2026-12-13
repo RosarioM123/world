@@ -104,3 +104,21 @@ def test_hallucinated_marker_cannot_collide_with_truth_id():
         # Both arms hallucinate, so neither may score a perfect 1.0
         # by having its marker already present in ground truth.
         assert arm["per_task"]["t1"] < 1.0
+
+
+def test_bench_task_deepcopy_and_pickle_roundtrip_stay_immutable():
+    import copy
+    import pickle
+
+    from world.benchmarks import seed_tasks
+
+    task = seed_tasks()[0]
+    for clone in (copy.deepcopy(task), pickle.loads(pickle.dumps(task))):
+        assert clone == task
+        assert clone is not task
+        assert clone.ground_truth is not task.ground_truth
+        key = next(iter(clone.ground_truth))
+        with pytest.raises(TypeError, match="immutable"):
+            clone.ground_truth[key].append("x")
+        with pytest.raises(TypeError, match="immutable"):
+            clone.ground_truth["new"] = ["x"]

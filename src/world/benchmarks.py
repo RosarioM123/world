@@ -84,6 +84,20 @@ class _FrozenDict(dict):
     def _refuse(self, *args: Any, **kwargs: Any) -> Any:
         raise TypeError("ground_truth is immutable")
 
+    # Rebuild through the constructor: the default reduce for dict
+    # and list subclasses replays __setitem__/append, which refuse,
+    # so BenchTask could not be deep-copied or pickled at all.
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (_FrozenDict, (dict(self),))
+
+    def __copy__(self) -> _FrozenDict:
+        return _FrozenDict(self)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> _FrozenDict:
+        import copy
+
+        return _FrozenDict(copy.deepcopy(dict(self), memo))
+
     __setitem__ = _refuse
     __delitem__ = _refuse
     clear = _refuse
@@ -99,6 +113,17 @@ class _FrozenList(list):
 
     def _refuse(self, *args: Any, **kwargs: Any) -> Any:
         raise TypeError("ground_truth is immutable")
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (_FrozenList, (list(self),))
+
+    def __copy__(self) -> _FrozenList:
+        return _FrozenList(self)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> _FrozenList:
+        import copy
+
+        return _FrozenList(copy.deepcopy(list(self), memo))
 
     __setitem__ = _refuse
     __delitem__ = _refuse
