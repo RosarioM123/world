@@ -1802,11 +1802,10 @@ class World:
         """
         if pinned_hash is None:
             return
-        row = cx.execute("SELECT hash FROM versions WHERE seq = ?", (seq,)).fetchone()
-        current = (
-            row["hash"] if row is not None and isinstance(row["hash"], str) else None
-        )
-        if current != pinned_hash:
+        # Recompute the segment from genesis: comparing only the
+        # stored hash column served state edited in place under an
+        # untouched hash, and resume then re-committed the tamper.
+        if not self._chain_segment_ok(cx, seq, pinned_hash):
             raise InvariantViolation(
                 f"checkpoint {name!r} does not match the chain at seq "
                 f"{seq}: pinned hash was changed or the checkpoint was "
@@ -1845,6 +1844,11 @@ class World:
                     "SELECT hash FROM versions WHERE seq = ?", (seq,)
                 ).fetchone()
                 pinned_hash = _require_tip_hash(tip["hash"])
+                if not self._chain_segment_ok(cx, seq, pinned_hash):
+                    raise ValueError(
+                        "refusing to checkpoint: chain content does not "
+                        f"verify up to seq {seq}"
+                    )
                 cx.execute(
                     "INSERT INTO checkpoints(name, seq, timestamp, pinned_hash)"
                     " VALUES (?, ?, ?, ?)",
@@ -2210,6 +2214,72 @@ class World:
             "new": None if newer_val is _MISSING else newer_val,
         }
 
+    @staticmethod
+    def _row_match_kind(
+        row: Any, prev_hash: str, seen_v2_only: bool
+    ) -> str | None:
+        """Which hash scheme row content matches: "v2", "legacy", None.
+
+        The stored hash column alone proves nothing: an attacker who
+        edits state in place leaves the column untouched, so every
+        consumer of a row hash (tip verify, checkpoint pin, rotation
+        cert) must recompute it from content. Legacy v1 hashes match
+        only in the prefix before the first v2-only row, exactly as
+        verify_report has always ruled.
+        """
+        if type(row["seq"]) is not int or row["prev_hash"] != prev_hash:
+            return None
+        fields_ok = (
+            isinstance(row["timestamp"], str)
+            and (row["actor"] is None or isinstance(row["actor"], str))
+            and isinstance(row["note"], str)
+            and isinstance(row["status"], str)
+            and isinstance(row["state"], str)
+            and isinstance(row["hash"], str)
+        )
+        if not fields_ok:
+            return None
+        kwargs = {
+            "prev_hash": prev_hash,
+            "seq": row["seq"],
+            "timestamp": row["timestamp"],
+            "actor": row["actor"],
+            "note": row["note"],
+            "status": row["status"],
+            "state_text": row["state"],
+        }
+        try:
+            if row["hash"] == _row_hash(**kwargs):
+                return "v2"
+            if not seen_v2_only and row["hash"] == _row_hash_legacy(**kwargs):
+                return "legacy"
+        except (UnicodeEncodeError, ValueError):
+            return None
+        return None
+
+    def _chain_segment_ok(
+        self, cx: sqlite3.Connection, upto_seq: int, expected_hash: str
+    ) -> bool:
+        """True iff rows up to upto_seq form an intact chain segment
+        from genesis whose final recomputed hash is expected_hash."""
+        prev_hash = _genesis_prev_hash(self._name)
+        seen_v2_only = False
+        last_seq: int | None = None
+        rows = cx.execute(
+            "SELECT seq, timestamp, actor, note, status, state, prev_hash, hash"
+            " FROM versions WHERE seq <= ? ORDER BY seq ASC",
+            (upto_seq,),
+        )
+        for row in rows:
+            kind = self._row_match_kind(row, prev_hash, seen_v2_only)
+            if kind is None:
+                return False
+            if kind == "v2":
+                seen_v2_only = True
+            prev_hash = row["hash"]
+            last_seq = row["seq"]
+        return last_seq == upto_seq and prev_hash == expected_hash
+
     def verify(self) -> bool:
         """Walk the hash chain; True iff every row is intact and linked.
 
@@ -2248,42 +2318,14 @@ class World:
                         "seq": int(r["seq"]),
                         "reason": "prev_hash mismatch",
                     }
-                # A tampered row can hold BLOBs or other non-text in
+                # Recompute from content (see _row_match_kind): a
+                # tampered row can hold BLOBs or other non-text in
                 # text columns; report a mismatch instead of crashing
                 # the hash computation on raw bytes.
-                fields_ok = (
-                    isinstance(r["timestamp"], str)
-                    and (r["actor"] is None or isinstance(r["actor"], str))
-                    and isinstance(r["note"], str)
-                    and isinstance(r["status"], str)
-                    and isinstance(r["state"], str)
-                    and isinstance(r["hash"], str)
-                )
-                matched = False
-                if fields_ok:
-                    try:
-                        kwargs = {
-                            "prev_hash": r["prev_hash"],
-                            "seq": int(r["seq"]),
-                            "timestamp": r["timestamp"],
-                            "actor": r["actor"],
-                            "note": r["note"],
-                            "status": r["status"],
-                            "state_text": r["state"],
-                        }
-                        if r["hash"] == _row_hash(**kwargs):
-                            matched = True
-                            seen_v2_only = True
-                        elif not seen_v2_only and r["hash"] == _row_hash_legacy(
-                            **kwargs
-                        ):
-                            # Legacy prefix only: after the first
-                            # v2-only row, a v1-only hash is a
-                            # downgrade, not history.
-                            matched = True
-                    except (UnicodeEncodeError, ValueError):
-                        matched = False
-                if not matched:
+                kind = self._row_match_kind(r, prev_hash, seen_v2_only)
+                if kind == "v2":
+                    seen_v2_only = True
+                if kind is None:
                     return {
                         "ok": False,
                         "seq": int(r["seq"]),
@@ -2336,6 +2378,11 @@ class World:
             if row is None:
                 raise ValueError("cannot sign the tip of an empty world")
             seq, tip_hash = int(row["seq"]), _require_tip_hash(row["hash"])
+            if not self._chain_segment_ok(cx, seq, tip_hash):
+                raise ValueError(
+                    "refusing to sign: chain content does not verify "
+                    f"up to seq {seq} (stored hash does not match row content)"
+                )
         return {
             "name": self._name,
             "seq": seq,
@@ -2387,10 +2434,9 @@ class World:
         if not hmac.compare_digest(self._tip_mac(raw, name, seq, tip_hash), sig):
             return False
         with closing(self._connect()) as cx:
-            row = cx.execute(
-                "SELECT hash FROM versions WHERE seq = ?", (seq,)
-            ).fetchone()
-        return row is not None and str(row["hash"]) == tip_hash
+            # Content, not the stored hash column: a state edited in
+            # place under its original hash must not verify.
+            return self._chain_segment_ok(cx, seq, tip_hash)
 
     @staticmethod
     def _tip_message(name: str, seq: int, tip_hash: str) -> bytes:
@@ -2422,6 +2468,11 @@ class World:
             if row is None:
                 raise ValueError("cannot sign the tip of an empty world")
             seq, tip_hash = int(row["seq"]), _require_tip_hash(row["hash"])
+            if not self._chain_segment_ok(cx, seq, tip_hash):
+                raise ValueError(
+                    "refusing to sign: chain content does not verify "
+                    f"up to seq {seq} (stored hash does not match row content)"
+                )
         public_key = _ed25519.publickey(private_key)
         sig = _ed25519.signature(
             self._tip_message(self._name, seq, tip_hash),
@@ -2484,10 +2535,9 @@ class World:
         if not _ed25519.checkvalid(sig, self._tip_message(name, seq, tip_hash), pub):
             return False
         with closing(self._connect()) as cx:
-            row = cx.execute(
-                "SELECT hash FROM versions WHERE seq = ?", (seq,)
-            ).fetchone()
-        return row is not None and str(row["hash"]) == tip_hash
+            # Content, not the stored hash column: a state edited in
+            # place under its original hash must not verify.
+            return self._chain_segment_ok(cx, seq, tip_hash)
 
     @staticmethod
     def _rotation_message(
@@ -2563,6 +2613,11 @@ class World:
             if row is None:
                 raise ValueError("cannot rotate on an empty world")
             seq, tip_hash = int(row["seq"]), _require_tip_hash(row["hash"])
+            if not self._chain_segment_ok(cx, seq, tip_hash):
+                raise ValueError(
+                    "refusing to sign: chain content does not verify "
+                    f"up to seq {seq} (stored hash does not match row content)"
+                )
         msg = self._rotation_message(
             self._name, seq, tip_hash, old_fp, new_fp, new_pub.hex()
         )
@@ -2659,10 +2714,9 @@ class World:
             if not _ed25519.checkvalid(sig, legacy, old_pub):
                 return False
         with closing(self._connect()) as cx:
-            row = cx.execute(
-                "SELECT hash FROM versions WHERE seq = ?", (seq,)
-            ).fetchone()
-        return row is not None and str(row["hash"]) == tip_hash
+            # Content, not the stored hash column: a state edited in
+            # place under its original hash must not verify.
+            return self._chain_segment_ok(cx, seq, tip_hash)
 
     # ------------------------------------------------------------------
     # Per-field encryption and cryptographic redaction.
