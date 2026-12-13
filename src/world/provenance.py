@@ -504,6 +504,25 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
             "evidence_missing",
             "cited evidence no longer in state: " + ", ".join(missing),
         )
+    # A dead claim in the basis is not erased by other support:
+    # the decision still records resting on a refuted, retracted,
+    # or superseded claim, the same flag a contested claim earns.
+    # (Dead-only basis already returned no_evidence above.)
+    dead_claims = [
+        f"{cid} ({'refuted' if claims_by_id[cid].verification == 'refuted' else claims_by_id[cid].status})"
+        for cid in dict.fromkeys(decision.claim_ids)
+        if cid in claims_by_id
+        and (
+            claims_by_id[cid].status not in ("asserted", "contested")
+            or claims_by_id[cid].verification == "refuted"
+        )
+    ]
+    if dead_claims:
+        return (
+            "evidence_challenged",
+            "decision rests on refuted, retracted, or superseded "
+            "claim(s): " + ", ".join(dead_claims),
+        )
     # A failed verification on cited evidence is not settled
     # support: the record's own check failed, so the decision
     # reads challenged however fresh or uncontradicted it is.

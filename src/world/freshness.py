@@ -260,7 +260,33 @@ def reverification_triggers(
         missing_claim_ids = list(
             dict.fromkeys(cid for cid in decision.claim_ids if cid not in claims_by_id)
         )
+        dead_claim_ids = list(
+            dict.fromkeys(
+                cid
+                for cid in decision.claim_ids
+                if cid in claims_by_id
+                and (
+                    claims_by_id[cid].status not in ("asserted", "contested")
+                    or claims_by_id[cid].verification == "refuted"
+                )
+            )
+        )
         verdict = assess(cited)
+        if verdict is None and dead_claim_ids and cited:
+            # Other fresh support does not erase a refuted,
+            # retracted, or superseded claim from the recorded
+            # basis. Dead-only basis reaches assess with no cited
+            # evidence and already triggers there.
+            supporting = [
+                eid
+                for eid in dict.fromkeys(cited)
+                if eid in freshness and stance.get(eid) == "supports"
+            ]
+            verdict = (
+                "cited claim refuted, retracted, or superseded",
+                supporting,
+                [],
+            )
         if verdict is None and missing_claim_ids:
             # Fresh direct evidence does not cover a cited claim
             # that no longer exists; the basis is partly missing.
@@ -279,6 +305,7 @@ def reverification_triggers(
         direct_missing = any(eid not in freshness for eid in decision.evidence_ids)
         if (
             not missing_claim_ids
+            and not dead_claim_ids
             and not direct_adds_support
             and not direct_missing
             and live_claims
@@ -304,6 +331,8 @@ def reverification_triggers(
             trigger["missing_evidence_ids"] = missing
         if missing_claim_ids:
             trigger["missing_claim_ids"] = missing_claim_ids
+        if dead_claim_ids:
+            trigger["dead_claim_ids"] = dead_claim_ids
         triggers.append(trigger)
     for assumption in state.assumptions:
         if assumption.status == "stale":
