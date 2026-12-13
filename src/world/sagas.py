@@ -865,6 +865,31 @@ def _compensation_progressing(world: World, saga: dict[str, Any]) -> bool:
     )
 
 
+def _anomalous_compensation(
+    world: World,
+    saga: dict[str, Any],
+    step_records: dict[str, dict[str, Any]],
+) -> bool:
+    """A review or committed compensation for a step that never ran.
+
+    A refund without a charge, or one stuck in review that may
+    still land: no status claim (compensated, completed, active,
+    failed) may hide it, and no new compensation transaction
+    fixes it. A merely live compensation is not anomalous here;
+    it already surfaces as compensating while it can still move.
+    """
+    return any(
+        not _executed(step_records[step["tx_id"]])
+        and any(
+            record.get("status") in (tx.NEEDS_REVIEW, tx.COMMITTED)
+            for record in _compensation_records(
+                world, saga["saga_id"], step, _step_tx_ids(saga)
+            )
+        )
+        for step in saga["steps"]
+    )
+
+
 def _compensation_blocked(
     world: World,
     saga: dict[str, Any],
@@ -877,8 +902,12 @@ def _compensation_blocked(
     refunded; without one a human must still release or abort
     it): planning a second compensation could refund twice, so
     the saga is blocked on a human verdict, matching the blocked
-    naming in plan_compensation, never compensating forever.
+    naming in plan_compensation, never compensating forever. An
+    anomalous compensation for a step that never executed blocks
+    the same way.
     """
+    if _anomalous_compensation(world, saga, step_records):
+        return True
     for step in saga["steps"]:
         if not _executed(step_records[step["tx_id"]]):
             continue
@@ -907,8 +936,12 @@ def _compensation_done(
 
     An executed uncompensatable step, an executed needs_review
     step without a committed compensation, or a duplicate live
-    compensation that could still execute all mean not done.
+    compensation that could still execute all mean not done. So
+    does an anomalous review or committed compensation for a
+    step that never executed.
     """
+    if _anomalous_compensation(world, saga, step_records):
+        return False
     done_any = False
     for step in saga["steps"]:
         if not _executed(step_records[step["tx_id"]]):
