@@ -199,3 +199,22 @@ def test_benchtask_rejects_lone_surrogate_ids():
     assert any("lone surrogates" in problem for problem in problems)
     with pytest.raises(ValueError, match="invalid dataset"):
         run_simulated([task])
+
+
+def test_per_bench_ci_carries_degenerate_flag():
+    from world.benchmarks import Bench, BenchTask, run_simulated
+
+    task = BenchTask(
+        task_id="t1",
+        bench=Bench.HANDOFF,
+        domain="d",
+        prompt="p",
+        stages=("s",),
+        ground_truth={"decisions": ["a"]},
+    )
+    report = run_simulated([task])
+    per_bench = report["arms"]["world"]["per_bench"]["handoff"]
+    # One task: the interval collapses to a point, same as the
+    # overall arm CI, and must be flagged the same way.
+    assert per_bench["mean_score_ci95"][0] == per_bench["mean_score_ci95"][1]
+    assert per_bench["ci_degenerate"] is True

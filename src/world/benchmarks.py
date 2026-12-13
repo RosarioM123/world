@@ -857,6 +857,10 @@ def run_simulated(
                 "tasks": len(bench_scores),
                 "mean_score": sum(bench_scores) / len(bench_scores),
                 "mean_score_ci95": [b_lo, b_hi],
+                # Same collapsed-interval flag as the overall arm
+                # CI: a per-bench point score must not be quoted
+                # as a 95 percent interval either.
+                "ci_degenerate": b_lo == b_hi,
             }
         arm_reports[arm] = {
             "tasks": len(tasks),
