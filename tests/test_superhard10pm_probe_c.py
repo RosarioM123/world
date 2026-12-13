@@ -183,3 +183,27 @@ def test_bench_task_id_stage_and_failure_injection_hygiene():
         with pytest.raises(ValueError):
             BenchTask(**{**base, **override})
     assert BenchTask(**base).task_id == "t1"
+
+
+def test_transcript_restore_after_partial_deletion_preserves_order(world):
+    from world.producers.transcript import import_transcript
+
+    text = (
+        "Agent A: Decision: first decision here.\n\n"
+        "Agent A: Decision: second decision here.\n\n"
+        "Agent A: Decision: third decision here.\n"
+    )
+    import_transcript(world, text)
+    doc = world.state()
+    doc["transcript"]["decisions"] = [
+        {"speaker": "Other", "text": "foreign entry."},
+        doc["transcript"]["decisions"][2],
+    ]
+    world.update(doc)
+    import_transcript(world, text)
+    assert [d["text"] for d in world.state()["transcript"]["decisions"]] == [
+        "foreign entry.",
+        "first decision here.",
+        "second decision here.",
+        "third decision here.",
+    ]

@@ -116,6 +116,68 @@ def _missing_items(
     return missing
 
 
+def _merge_restoring_order(
+    state: dict[str, Any], items: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Merge *items*, restoring deleted ones at their original place.
+
+    Appending missing items at the end reversed the transcript
+    order after a partial deletion (delete the first decision,
+    re-import, and it landed after the second). A restored item is
+    inserted before the next surviving item from the same
+    transcript; entries that did not come from this transcript
+    keep their relative order. Presence is counted with
+    multiplicity, matching :func:`_missing_items`, so exactly the
+    missing copies are inserted, never duplicates.
+    """
+    merged = _merge_items(state, [])
+    bucket = merged["transcript"]
+    by_kind: dict[str, list[tuple[Any, Any]]] = {}
+    for item in items:
+        kind_key = _KIND_KEYS.get(item.get("kind", ""), "notes")
+        by_kind.setdefault(kind_key, []).append(
+            (item.get("speaker", ""), item.get("text", ""))
+        )
+    for kind_key, desired in by_kind.items():
+        existing = bucket.get(kind_key, [])
+        present_counts: dict[tuple[Any, Any], int] = {}
+        existing_positions: dict[tuple[Any, Any], list[int]] = {}
+        for position, entry in enumerate(existing):
+            marker = (entry.get("speaker", ""), entry.get("text", ""))
+            present_counts[marker] = present_counts.get(marker, 0) + 1
+            existing_positions.setdefault(marker, []).append(position)
+        missing = []
+        present_at: dict[int, int] = {}
+        for index, marker in enumerate(desired):
+            if present_counts.get(marker, 0) > 0:
+                present_counts[marker] -= 1
+                present_at[index] = existing_positions[marker].pop(0)
+            else:
+                missing.append(index)
+        if not missing:
+            continue
+        before: dict[int, list[dict[str, Any]]] = {}
+        tail: list[dict[str, Any]] = []
+        for index in missing:
+            speaker, text = desired[index]
+            entry = {"speaker": speaker, "text": text}
+            anchor = next(
+                (present_at[j] for j in range(index + 1, len(desired)) if j in present_at),
+                None,
+            )
+            if anchor is None:
+                tail.append(entry)
+            else:
+                before.setdefault(anchor, []).append(entry)
+        restored: list[dict[str, Any]] = []
+        for position, entry in enumerate(existing):
+            restored.extend(before.get(position, []))
+            restored.append(entry)
+        restored.extend(tail)
+        bucket[kind_key] = restored
+    return merged
+
+
 def import_transcript(work: World, text: str, *, actor: str | None = None) -> int:
     """Parse *text* and merge its items into the world's document."""
     if not isinstance(work, World):
@@ -143,7 +205,7 @@ def import_transcript(work: World, text: str, *, actor: str | None = None) -> in
             return version
         try:
             return work.update(
-                _merge_items(state, missing),
+                _merge_restoring_order(state, items),
                 actor=actor,
                 note=note,
                 # Scope the key to the version the missing items were
