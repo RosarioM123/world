@@ -177,7 +177,14 @@ Functions:
   pinned to the committed version it was built from
   (`state_version` in the packet). Format
   `"world-continuation/1"`. REJECTED proposals at or before
-  that version are carried in `known_errors`.
+  that version are carried in `known_errors`. Every packet
+  carries additive `projected` (bool) and `projection` fields
+  within that format: a full packet has `projected` False and
+  `projection` None; a `projected=True` packet has
+  `projected` True and a manifest naming compacted items,
+  dropped evidence and verifications (failed ones stay in
+  `known_errors`), and pruned links, so it cannot be mistaken
+  for the full state.
 - `packet_from_state(state: AgentState, *, state_version: int, world_name: str = "", rejected: list[dict[str, Any]] | None = None) -> dict[str, Any]`
   Pure builder for the same packet from an in-memory state.
 - `render_packet_text(packet: dict[str, Any]) -> str`

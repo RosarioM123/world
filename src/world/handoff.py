@@ -1846,6 +1846,8 @@ def packet_from_state(
     rejected: list[dict[str, Any]] | None = None,
     transactions: list[dict[str, Any]] | None = None,
     now: datetime | None = None,
+    projected: bool = False,
+    projection: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the provider-neutral continuation packet for a handoff state.
 
@@ -1906,6 +1908,21 @@ def packet_from_state(
     next action sends the successor at work it cannot do. The
     packet is a reading view, not a state to
     save back: it is built from the state, never written into it.
+
+    ``projected`` and ``projection`` mark a packet built from the
+    :func:`project_state` view: ``projected`` is True and
+    ``projection`` is the manifest of what the projection
+    compacted, dropped, or pruned (see
+    :func:`continuation_packet`). A full packet carries
+    ``projected`` False and ``projection`` None, so a projected
+    packet can never be mistaken for the full state at the same
+    version. Both fields are additive within the
+    ``world-continuation/1`` format, like the sections added
+    before them; readers that predate them ignore them, and the
+    renderer tolerates their absence in older packets. Failed
+    verifications the projection dropped stay in
+    ``known_errors``: compacting history must not erase a
+    recorded failure.
     """
     if not isinstance(state, AgentState):
         raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
@@ -1981,6 +1998,38 @@ def packet_from_state(
                     f"transaction records must be dicts, got {type(tx).__name__}"
                 )
             _require_json_transaction(tx)
+    if not isinstance(projected, bool):
+        raise TypeError(f"projected must be a bool, got {type(projected).__name__}")
+    if projection is not None:
+        if not isinstance(projection, dict):
+            raise TypeError(
+                f"projection must be a dict or None, got {type(projection).__name__}"
+            )
+        if not projected:
+            raise ValueError("projection manifest requires projected=True")
+        _require_json_transaction({"projection": projection})
+        dropped_failed = projection.get("dropped_failed_verifications", [])
+        if not isinstance(dropped_failed, list) or not all(
+            isinstance(entry, dict) for entry in dropped_failed
+        ):
+            raise TypeError(
+                "projection dropped_failed_verifications must be a list of dicts"
+            )
+        for entry in dropped_failed:
+            for field_name in ("id", "subject_kind", "subject_id", "check", "detail"):
+                if field_name in entry and not isinstance(entry[field_name], str):
+                    raise TypeError(
+                        f"projection dropped_failed_verifications {field_name} "
+                        "must be a string"
+                    )
+    elif projected:
+        projection = {
+            "compacted": {"decisions": [], "assumptions": [], "tasks": []},
+            "dropped_evidence_ids": [],
+            "dropped_verifications": [],
+            "dropped_failed_verifications": [],
+            "pruned_links": [],
+        }
     completed: list[dict[str, Any]] = [
         {"kind": "task", "id": t.id, "title": t.title, "owner": t.owner}
         for t in state.tasks
@@ -2107,6 +2156,30 @@ def packet_from_state(
         for v in state.verifications
         if v.outcome == "failed"
     )
+    if projection is not None:
+        present_failed = {
+            (e.get("id"), e.get("subject_kind"), e.get("subject_id"), e.get("check"))
+            for e in known_errors
+            if e.get("kind") == "failed_verification"
+        }
+        for entry in projection.get("dropped_failed_verifications", []):
+            key = (
+                entry.get("id", ""),
+                entry.get("subject_kind", ""),
+                entry.get("subject_id", ""),
+                entry.get("check", ""),
+            )
+            if key not in present_failed:
+                known_errors.append(
+                    {
+                        "kind": "failed_verification",
+                        "id": entry.get("id", ""),
+                        "subject_kind": entry.get("subject_kind", ""),
+                        "subject_id": entry.get("subject_id", ""),
+                        "check": entry.get("check", ""),
+                        "detail": entry.get("detail", ""),
+                    }
+                )
     for row in rejected or []:
         known_errors.append(
             {
@@ -2160,6 +2233,8 @@ def packet_from_state(
         "artifacts": artifacts,
         "dependencies": dependencies,
         "known_errors": known_errors,
+        "projected": projected,
+        "projection": _deepcopy_state(projection) if projection is not None else None,
         "next_action": next_action,
         "next_actions": list(state.next_actions),
     }
@@ -2180,6 +2255,79 @@ def packet_from_state(
     return packet
 
 
+def _projection_manifest(
+    full: AgentState, projected_state: AgentState
+) -> dict[str, Any]:
+    """What the projection compacted, dropped, or pruned.
+
+    Without this, a projected packet was indistinguishable from
+    the full packet of a state that never held the dropped
+    items: a failed verification on dropped evidence vanished
+    from ``known_errors`` and a compacted decision read as if
+    it never had a rationale or evidence links.
+    """
+    from collections import Counter
+
+    compacted: dict[str, list[str]] = {}
+    for name, before_items, after_items in (
+        ("decisions", full.decisions, projected_state.decisions),
+        ("assumptions", full.assumptions, projected_state.assumptions),
+        ("tasks", full.tasks, projected_state.tasks),
+    ):
+        compacted[name] = [
+            before.id
+            for before, after in zip(before_items, after_items, strict=True)
+            if before.to_dict() != after.to_dict()
+        ]
+    kept_evidence = Counter(e.id for e in projected_state.evidence if e.id)
+    dropped_evidence_ids: list[str] = []
+    for e in full.evidence:
+        if not e.id:
+            continue
+        if kept_evidence[e.id] > 0:
+            kept_evidence[e.id] -= 1
+        else:
+            dropped_evidence_ids.append(e.id)
+    kept_verifications = Counter(
+        json.dumps(v.to_dict(), sort_keys=True) for v in projected_state.verifications
+    )
+    dropped_verifications: list[dict[str, Any]] = []
+    for v in full.verifications:
+        key = json.dumps(v.to_dict(), sort_keys=True)
+        if kept_verifications[key] > 0:
+            kept_verifications[key] -= 1
+        else:
+            dropped_verifications.append(v.to_dict())
+    pruned_links: list[dict[str, Any]] = []
+    for before, after in zip(
+        full.assumptions, projected_state.assumptions, strict=True
+    ):
+        if before.validated_by is not None and after.validated_by is None:
+            pruned_links.append(
+                {
+                    "kind": "assumption_validated_by",
+                    "id": before.id,
+                    "target": before.validated_by,
+                }
+            )
+    projected_evidence = {e.id: e for e in projected_state.evidence if e.id}
+    for e in full.evidence:
+        kept = projected_evidence.get(e.id) if e.id else None
+        if kept is not None and e.challenges is not None and kept.challenges is None:
+            pruned_links.append(
+                {"kind": "evidence_challenges", "id": e.id, "target": e.challenges}
+            )
+    return {
+        "compacted": compacted,
+        "dropped_evidence_ids": dropped_evidence_ids,
+        "dropped_verifications": dropped_verifications,
+        "dropped_failed_verifications": [
+            v for v in dropped_verifications if v.get("outcome") == "failed"
+        ],
+        "pruned_links": pruned_links,
+    }
+
+
 def continuation_packet(
     world: World | str,
     *,
@@ -2196,7 +2344,11 @@ def continuation_packet(
     proposals at or before that version are carried in
     ``known_errors``. With ``projected=True`` the packet is built
     from the ``project_state`` view (compacted finished items)
-    instead of the full state.
+    instead of the full state, and carries ``projected`` True
+    plus a ``projection`` manifest naming what was compacted,
+    dropped, or pruned, so it cannot be mistaken for a full
+    packet. A full packet carries ``projected`` False and
+    ``projection`` None.
 
     Raises KeyError if no handoff state was ever saved.
     """
@@ -2215,8 +2367,11 @@ def continuation_packet(
         except KeyError:
             raise KeyError(f"world {w.name!r} has no saved handoff state") from None
         state = AgentState.from_dict(raw)
+    projection = None
     if projected:
-        state = project_state(state)
+        projected_state = project_state(state)
+        projection = _projection_manifest(state, projected_state)
+        state = projected_state
     rejected = [
         row
         for row in w.history()
@@ -2228,6 +2383,8 @@ def continuation_packet(
         world_name=w.name,
         rejected=rejected,
         transactions=live_transactions(w, version=state_version),
+        projected=projected,
+        projection=projection,
     )
 
 
@@ -2505,8 +2662,73 @@ def render_packet_text(packet: dict[str, Any]) -> str:
             f"(state version {packet.get('state_version', '?')})"
         ),
         f"Objective: {packet.get('objective', '')}",
-        "Completed work:",
     ]
+    if "projected" in packet:
+        if not isinstance(packet["projected"], bool):
+            raise TypeError(
+                f"packet 'projected' must be a bool, "
+                f"got {type(packet['projected']).__name__}"
+            )
+        if not packet["projected"]:
+            lines.append("Projection: full state (not projected)")
+        else:
+            manifest = packet.get("projection")
+            if manifest is not None and not isinstance(manifest, dict):
+                raise TypeError(
+                    f"packet 'projection' must be a dict or None, "
+                    f"got {type(manifest).__name__}"
+                )
+            manifest = manifest or {}
+
+            def manifest_ids(key: str) -> list[str]:
+                value = manifest.get(key, [])
+                if not isinstance(value, list) or not all(
+                    isinstance(v, str) for v in value
+                ):
+                    raise TypeError(
+                        f"packet 'projection' {key!r} must be a list of strings"
+                    )
+                return value
+
+            compacted = manifest.get("compacted", {})
+            if not isinstance(compacted, dict):
+                raise TypeError("packet 'projection' 'compacted' must be a dict")
+            compacted_parts = []
+            for section_name in ("decisions", "assumptions", "tasks"):
+                ids = compacted.get(section_name, [])
+                if not isinstance(ids, list) or not all(
+                    isinstance(v, str) for v in ids
+                ):
+                    raise TypeError(
+                        f"packet 'projection' compacted {section_name!r} "
+                        "must be a list of strings"
+                    )
+                if ids:
+                    compacted_parts.append(f"{section_name} {id_list(ids)}")
+            dropped_failed = manifest.get("dropped_failed_verifications", [])
+            if not isinstance(dropped_failed, list) or not all(
+                isinstance(v, dict) for v in dropped_failed
+            ):
+                raise TypeError(
+                    "packet 'projection' 'dropped_failed_verifications' "
+                    "must be a list of dicts"
+                )
+            failed_ids = [str(v.get("id", "")) for v in dropped_failed if v.get("id")]
+            summary = [
+                (
+                    "Projection: projected view (compacted finished items; "
+                    "not the full state)"
+                )
+            ]
+            if compacted_parts:
+                summary.append("compacted: " + "; ".join(compacted_parts))
+            dropped_evidence = manifest_ids("dropped_evidence_ids")
+            if dropped_evidence:
+                summary.append(f"dropped evidence: {id_list(dropped_evidence)}")
+            if failed_ids:
+                summary.append(f"dropped failed verifications: {id_list(failed_ids)}")
+            lines.append("; ".join(summary))
+    lines.append("Completed work:")
     if not items("completed_work"):
         lines.append("  (none)")
     for item in items("completed_work"):
