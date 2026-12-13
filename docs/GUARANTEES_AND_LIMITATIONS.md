@@ -111,7 +111,15 @@ reliability in general. That claim is unproven (see Limitations).
   hash-chained update. After a crash, `reconcile_all` classifies
   each executing record against the receipt store as observed,
   retryable, or unknown, and unknown goes to needs_review
-  rather than a blind retry. Evidence:
+  rather than a blind retry. The lifecycle itself is exhaustively
+  model-checked: every reachable abstract state for caps None, 1,
+  2, and 3 satisfies T1 to T9 (committed implies receipt plus
+  prior verification, aborted implies no receipt, no re-execution
+  of a receipted action, executing returns to authorized only via
+  reconcile with proof of absence), and a conformance test binds
+  the model to the real API from every status. Evidence:
+  `spec/tx_model_check.py`, `tests/test_tx_model.py`,
+  `docs/spec/transaction-lifecycle.md`,
   `tests/test_transactions.py` (34 tests),
   `tests/test_receipt_store.py` (16 tests),
   `tests/test_sagas.py` (7 tests),
