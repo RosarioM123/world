@@ -410,3 +410,28 @@ def test_redact_field_scan_and_delete_are_atomic(tmp_path):
     # while escaping the sweep.
     assert order == ["delete", "writer"]
     assert writer_result["seq"] == 2
+
+
+def test_sign_tip_rejects_short_hmac_key(tmp_path):
+    w = World("w", dir=str(tmp_path))
+    w.update({"x": 1})
+    # A 1-byte HMAC key is brute-forceable offline from one signed
+    # tip; signing must refuse keys under 16 bytes, and
+    # verification must not accept them either.
+    for bad in (b"x", b"short-key", "a-string-key", b"k" * 15):
+        with pytest.raises(ValueError, match="16"):
+            w.sign_tip(bad)
+    tip = w.sign_tip(b"k" * 16)
+    assert w.verify_tip(b"k" * 16, tip) is True
+    assert w.verify_tip(b"x", tip) is False
+    # A forged tip MACed with a 1-byte key does not verify even
+    # when the MAC itself is correct for that weak key.
+    import hashlib
+    import hmac as hmac_mod
+
+    forged = dict(tip)
+    forged["sig"] = hmac_mod.new(
+        b"x", f"w:{tip['seq']}:{tip['hash']}".encode(), hashlib.sha256
+    ).hexdigest()
+    forged["kid"] = hashlib.sha256(b"x").hexdigest()[:16]
+    assert w.verify_tip(b"x", forged) is False
