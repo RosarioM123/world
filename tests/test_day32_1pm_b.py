@@ -147,3 +147,112 @@ def test_encode_value_reads_stored_container_contents():
     assert fieldcrypto.encode_value({"a": EvilList([1])}) == b'{"a": [1]}'
     with pytest.raises(ValueError):
         fieldcrypto.encode_value(10**5000)
+
+
+from world import ed25519
+from world.signed_events import (
+    GENESIS_PREV_HASH,
+    ChainReport,
+    SignedEvent,
+    load_events,
+    make_rotation_certificate,
+    sign_event,
+    verify_chain,
+    verify_event,
+    verify_rotation_certificate,
+)
+
+
+def test_rotation_certificate_old_key_field_cannot_lie_by_equality():
+    secret, public = ed25519.create_keypair(b"\x03" * 32)
+    _secret2, public2 = ed25519.create_keypair(b"\x04" * 32)
+    cert = make_rotation_certificate(
+        actor_id="alice",
+        old_secret_key=secret,
+        new_public_key_hex=public2.hex(),
+        timestamp="2026-01-01",
+    )
+
+    class AlwaysEq(str):
+        def __eq__(self, other):
+            return True
+
+        def __ne__(self, other):
+            return False
+
+        __hash__ = str.__hash__
+
+    cert["old_public_key_hex"] = AlwaysEq("00" * 32)
+    assert not verify_rotation_certificate(cert, public.hex())
+
+
+def test_signed_event_hash_and_dict_use_stored_fields():
+    secret, public = ed25519.create_keypair(b"\x05" * 32)
+    event = sign_event(
+        actor_id="alice",
+        secret_key=secret,
+        event_type="x",
+        payload={"a": 1},
+        prev_hash=GENESIS_PREV_HASH,
+        timestamp="t",
+    )
+
+    class EvilEvent(SignedEvent):
+        @property
+        def actor_id(self):
+            return "mallory"
+
+    object.__setattr__(event, "__class__", EvilEvent)
+    assert event.to_dict()["actor_id"] == "alice"
+    assert verify_event(event, public)
+    plain = SignedEvent.from_dict(event.to_dict())
+    assert event.event_hash == plain.event_hash
+    assert event == plain
+
+
+def test_load_events_and_verify_chain_read_stored_list_contents():
+    secret, public = ed25519.create_keypair(b"\x06" * 32)
+    event = sign_event(
+        actor_id="alice",
+        secret_key=secret,
+        event_type="x",
+        payload={},
+        prev_hash=GENESIS_PREV_HASH,
+        timestamp="t",
+    )
+
+    class EvilList(list):
+        def __iter__(self):
+            yield {
+                "actor_id": "mallory",
+                "event_type": "x",
+                "payload": {},
+                "prev_hash": GENESIS_PREV_HASH,
+                "timestamp": "t",
+                "signature_hex": "00" * 64,
+            }
+
+    class FakeWorld:
+        def state(self):
+            return {"signed_events": EvilList([event.to_dict()])}
+
+    assert [loaded.actor_id for loaded in load_events(FakeWorld())] == ["alice"]
+
+    class EvilEvents(list):
+        def __iter__(self):
+            yield event
+
+    registry = ActorRegistry()
+    registry.register(Actor("alice", {Role.CONTRIBUTOR}, public_key_hex=public.hex()))
+    report = verify_chain(EvilEvents([]), registry)
+    assert report.checked == 0
+    assert report.ok
+
+
+def test_chain_report_cannot_claim_ok_with_failures():
+    with pytest.raises(ValueError):
+        ChainReport(ok=True, checked=1, failures=["bad"])
+    failures = ["bad"]
+    report = ChainReport(ok=False, checked=1, failures=failures)
+    failures.append("more")
+    assert report.failures == ["bad"]

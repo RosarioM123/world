@@ -508,30 +508,41 @@ class SignedEvent:
 
     @property
     def event_hash(self) -> str:
+        # Stored fields, never subclass properties: a property
+        # claiming another actor made to_dict and event_hash
+        # disagree with what verify_event actually checked.
+        plain = _plain_event(self)
+        if plain is None:
+            raise ValueError("signed event record is malformed")
+        fields = vars(plain)
         digest = hashlib.sha256(
             _canonical_bytes(
-                self.actor_id,
-                self.event_type,
-                self.payload,
-                self.prev_hash,
-                self.timestamp,
-                self.world_id,
+                fields["actor_id"],
+                fields["event_type"],
+                fields["payload"],
+                fields["prev_hash"],
+                fields["timestamp"],
+                fields["world_id"],
             )
         )
         return digest.hexdigest()
 
     def to_dict(self) -> dict[str, Any]:
+        plain = _plain_event(self)
+        if plain is None:
+            raise ValueError("signed event record is malformed")
+        fields = vars(plain)
         record: dict[str, Any] = {
-            "actor_id": self.actor_id,
-            "event_type": self.event_type,
-            "payload": _validate_payload(self.payload),
-            "prev_hash": self.prev_hash,
-            "timestamp": self.timestamp,
-            "signature_hex": self.signature_hex,
-            "event_hash": self.event_hash,
+            "actor_id": fields["actor_id"],
+            "event_type": fields["event_type"],
+            "payload": _validate_payload(fields["payload"]),
+            "prev_hash": fields["prev_hash"],
+            "timestamp": fields["timestamp"],
+            "signature_hex": fields["signature_hex"],
+            "event_hash": plain.event_hash,
         }
-        if self.world_id is not None:
-            record["world_id"] = self.world_id
+        if fields["world_id"] is not None:
+            record["world_id"] = fields["world_id"]
         return record
 
     @classmethod
@@ -680,6 +691,38 @@ class ChainReport:
     checked: int
     failures: list[str]
 
+    def __post_init__(self) -> None:
+        # A report claiming ok beside recorded failures, or one
+        # aliasing a caller list that later grows, misstates the
+        # verification verdict. Snapshot and require consistency.
+        if not isinstance(self.ok, bool):
+            raise TypeError("chain report ok must be a bool")
+        if (
+            isinstance(self.checked, bool)
+            or not isinstance(self.checked, int)
+            or int.__int__(self.checked) < 0
+        ):
+            raise ValueError("chain report checked must be a nonnegative integer")
+        if isinstance(self.failures, list):
+            failures = [
+                list.__getitem__(self.failures, i)
+                for i in range(list.__len__(self.failures))
+            ]
+        elif isinstance(self.failures, tuple):
+            failures = [
+                tuple.__getitem__(self.failures, i)
+                for i in range(tuple.__len__(self.failures))
+            ]
+        else:
+            raise TypeError("chain report failures must be a list of strings")
+        if not all(isinstance(failure, str) for failure in failures):
+            raise TypeError("chain report failures must be a list of strings")
+        failures = [_plain_str(failure) for failure in failures]
+        if self.ok != (not failures):
+            raise ValueError("chain report ok must match its failures")
+        object.__setattr__(self, "checked", int.__int__(self.checked))
+        object.__setattr__(self, "failures", failures)
+
 
 def verify_chain(
     events: Iterable[SignedEvent],
@@ -708,7 +751,17 @@ def verify_chain(
     if isinstance(events, (str, bytes, dict)) or events is None:
         return ChainReport(ok=False, checked=0, failures=["malformed events container"])
     try:
-        events = list(events)
+        # Stored contents for list/tuple: a list subclass whose
+        # __iter__ yields events it does not hold verified a
+        # chain that was never presented as stored.
+        if isinstance(events, list):
+            events = [list.__getitem__(events, i) for i in range(list.__len__(events))]
+        elif isinstance(events, tuple):
+            events = [
+                tuple.__getitem__(events, i) for i in range(tuple.__len__(events))
+            ]
+        else:
+            events = list(events)
     except Exception:  # noqa: BLE001 - a hostile iterable fails closed
         return ChainReport(ok=False, checked=0, failures=["malformed events container"])
     failures: list[str] = []
@@ -952,7 +1005,8 @@ def verify_rotation_certificate(
         old_key = bytes.fromhex(expected_old_public_key_hex)
         if len(old_key) != 32:
             return False
-        if certificate["old_public_key_hex"] != old_key.hex():
+        old_field = certificate["old_public_key_hex"]
+        if not isinstance(old_field, str) or _plain_str(old_field) != old_key.hex():
             return False
         new_key_raw = certificate["new_public_key_hex"]
         if not isinstance(new_key_raw, str):
@@ -991,7 +1045,8 @@ def load_events(world: Any) -> list[SignedEvent]:
     raw = world.state().get(EVENTS_KEY, [])
     if not isinstance(raw, list):
         raise TypeError(f"document key {EVENTS_KEY!r} is not a list")
-    return [SignedEvent.from_dict(entry) for entry in raw]
+    entries = [list.__getitem__(raw, i) for i in range(list.__len__(raw))]
+    return [SignedEvent.from_dict(entry) for entry in entries]
 
 
 _VERIFIED_PREFIX_ATTR = "_signed_events_verified_prefix"
@@ -1138,6 +1193,7 @@ def append_event(
         raw = doc.get(EVENTS_KEY, [])
         if not isinstance(raw, list):
             raise TypeError(f"document key {EVENTS_KEY!r} is not a list")
+        raw = [list.__getitem__(raw, i) for i in range(list.__len__(raw))]
         raw_registry = doc.get(REGISTRY_KEY)
         actor_record = None
         if raw_registry is not None:
