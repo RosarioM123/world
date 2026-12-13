@@ -221,3 +221,18 @@ def test_transcript_lone_surrogates_raise_clean_value_error(world):
         import_transcript(world, "hi", actor="\ud800")
     with pytest.raises(ValueError, match="surrogates"):
         import_transcript(world, "Agent A: Decision: ship it.", actor="\ud800")
+def test_letta_import_blocks_validates_existing_section(world):
+    from world.adapters import LettaMemoryAdapter
+
+    world.update(
+        {
+            "letta_memory_blocks": {
+                "bad": {"label": "bad", "value": "toolong", "limit": 2}
+            }
+        }
+    )
+    mem = LettaMemoryAdapter(world)
+    version = world.version
+    with pytest.raises(ValueError, match="malformed memory block"):
+        mem.import_blocks([{"label": "new", "value": "v"}])
+    assert world.version == version

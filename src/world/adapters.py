@@ -598,6 +598,10 @@ class LettaMemoryAdapter:
             raise ValueError("import contains duplicate block labels")
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
+            # Same guard as put_block: importing alongside a planted
+            # invalid block preserved it as fact for later reads,
+            # even though put_block refuses to build on it.
+            self._validate_section(section)
             for block, limit_present in validated:
                 if not limit_present:
                     existing = section.get(block["label"])
