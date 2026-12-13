@@ -661,8 +661,24 @@ class LangGraphCheckpointer:
         self,
         config: dict[str, Any] | None = None,
         *,
+        filter: dict[str, Any] | None = None,
+        before: dict[str, Any] | None = None,
         limit: int | None = None,
     ) -> Iterator[dict[str, Any]]:
+        # filter and before mirror BaseCheckpointSaver.list
+        # (langgraph-checkpoint 4.3.2): filter is metadata
+        # equality, before bounds checkpoint_id from above.
+        # Comparison is type-strict via _canonical, so a filter
+        # for True does not match stored 1.
+        if filter is not None and not isinstance(filter, dict):
+            raise TypeError("filter must be a dict or None")
+        before_id = None
+        if before is not None:
+            if not isinstance(before, dict):
+                raise TypeError("before must be a config dict or None")
+            before_id = _configurable(before).get("checkpoint_id")
+            if before_id is not None:
+                _require_id(before_id, "before checkpoint_id")
         # Validate eagerly: as a generator function, bad limits
         # and configs used to surface only on first iteration.
         if limit is not None and (
@@ -697,19 +713,37 @@ class LangGraphCheckpointer:
                     _require_id(checkpoint_ns, "checkpoint_ns")
                 lineages.append((thread_id, checkpoint_ns))
         else:
-            # list does not filter by checkpoint_id, but an invalid
-            # one must not read as a valid listing either.
+            # A config checkpoint_id filters to that checkpoint,
+            # as InMemorySaver.list does; an invalid one must not
+            # read as a valid listing either.
             wanted = _configurable(config).get("checkpoint_id")
             if wanted is not None:
                 _require_id(wanted, "config checkpoint_id")
             lineages = [(_thread_id(config), _checkpoint_ns(config))]
 
+        wanted_id = None
+        if config is not None:
+            wanted_id = _configurable(config).get("checkpoint_id")
         snapshot: list[dict[str, Any]] = []
         for thread_id, checkpoint_ns in lineages:
             records = _validate_records(
                 section.get(_section_key(thread_id, checkpoint_ns), []), thread_id
             )
             for index in range(len(records) - 1, -1, -1):
+                record = records[index]
+                checkpoint_id = record["checkpoint"].get("id")
+                if wanted_id is not None and checkpoint_id != wanted_id:
+                    continue
+                if before_id is not None and checkpoint_id >= before_id:
+                    continue
+                if filter:
+                    metadata = record.get("metadata", {})
+                    if not all(
+                        key in metadata
+                        and _canonical(metadata[key]) == _canonical(value)
+                        for key, value in filter.items()
+                    ):
+                        continue
                 if limit is not None and len(snapshot) >= limit:
                     return iter(snapshot)
                 snapshot.append(self._tuple(thread_id, records, index, checkpoint_ns))
@@ -731,6 +765,153 @@ class LangGraphCheckpointer:
             _CHECKPOINT_KEY,
             self._actor,
             f"langgraph delete thread {thread_id}",
+            change,
+        )
+
+    def copy_thread(self, source_thread_id: str, target_thread_id: str) -> None:
+        """Copy every namespace lineage of a thread to a new thread.
+
+        The complete parent chain and pending writes copy, not
+        only the head, so delta-channel history stays
+        reconstructable. Refuses a missing source, an existing
+        target, and copying a thread onto itself: silently
+        overwriting a live thread would destroy its lineage.
+        """
+        _require_id(source_thread_id, "source_thread_id")
+        _require_id(target_thread_id, "target_thread_id")
+        if source_thread_id == target_thread_id:
+            raise ValueError("cannot copy a thread onto itself")
+
+        def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
+            prefix = source_thread_id + chr(0)
+            keys = [k for k in section if k == source_thread_id or k.startswith(prefix)]
+            if not keys:
+                raise ValueError(f"source thread {source_thread_id!r} does not exist")
+            target_prefix = target_thread_id + chr(0)
+            if any(
+                k == target_thread_id or k.startswith(target_prefix) for k in section
+            ):
+                raise ValueError(f"target thread {target_thread_id!r} already exists")
+            for key in keys:
+                _, checkpoint_ns = _split_section_key(key)
+                _validate_records(section[key], source_thread_id)
+                section[_section_key(target_thread_id, checkpoint_ns)] = (
+                    _deepcopy_state(section[key])
+                )
+            return section, None
+
+        _mutate_section(
+            self._world,
+            _CHECKPOINT_KEY,
+            self._actor,
+            f"langgraph copy thread {source_thread_id} to {target_thread_id}",
+            change,
+        )
+
+    def prune(self, thread_ids: Any, *, strategy: str = "keep_latest") -> None:
+        """Prune checkpoints for threads: keep_latest or delete.
+
+        keep_latest retains the most recent checkpoint per
+        namespace and clears its parent pointer, since the
+        parent record is gone. Limitation, stated plainly:
+        graphs using LangGraph DeltaChannel reconstruct state
+        by walking ancestors and their pending writes, so
+        keep_latest can sever that history and delta channels
+        may reconstruct empty. Do not prune delta-channel
+        threads until snapshot forcing is implemented; the
+        ledger history still holds every pruned checkpoint in
+        prior versions, so the data is recoverable from WORLD
+        history even when the live lineage is pruned.
+        """
+        if strategy not in ("keep_latest", "delete"):
+            raise ValueError(
+                f"unknown prune strategy {strategy!r}: use keep_latest or delete"
+            )
+        if isinstance(thread_ids, (str, bytes)) or not isinstance(
+            thread_ids, (list, tuple)
+        ):
+            raise TypeError("thread_ids must be a list of thread ids")
+        for thread_id in thread_ids:
+            _require_id(thread_id, "thread_id")
+
+        def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
+            for thread_id in thread_ids:
+                prefix = thread_id + chr(0)
+                keys = [k for k in section if k == thread_id or k.startswith(prefix)]
+                for key in keys:
+                    if strategy == "delete":
+                        section.pop(key, None)
+                        continue
+                    records = _validate_records(section[key], thread_id)
+                    if len(records) <= 1:
+                        if records:
+                            records[0]["parent_checkpoint_id"] = None
+                        continue
+                    kept = _deepcopy_state(records[-1])
+                    kept["parent_checkpoint_id"] = None
+                    section[key] = [kept]
+            return section, None
+
+        _mutate_section(
+            self._world,
+            _CHECKPOINT_KEY,
+            self._actor,
+            f"langgraph prune {strategy} {sorted(thread_ids)}",
+            change,
+        )
+
+    def delete_for_runs(self, run_ids: Any) -> None:
+        """Delete checkpoints whose metadata run_id matches.
+
+        A surviving child of a deleted checkpoint is rewired to
+        its nearest surviving ancestor (or None), so lineage
+        stays walkable; the deletion itself is recorded as a
+        ledger version, and prior versions retain the deleted
+        records. Same DeltaChannel caveat as prune: deleting
+        ancestor writes can break delta reconstruction.
+        """
+        if isinstance(run_ids, (str, bytes)) or not isinstance(run_ids, (list, tuple)):
+            raise TypeError("run_ids must be a list of run ids")
+        for run_id in run_ids:
+            _require_id(run_id, "run_id")
+        wanted = set(run_ids)
+
+        def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
+            for key in list(section):
+                thread_id, _ = _split_section_key(key)
+                records = _validate_records(section[key], thread_id)
+                if not any(
+                    record.get("metadata", {}).get("run_id") in wanted
+                    for record in records
+                ):
+                    continue
+                parents = _effective_parents(records)
+                surviving = {
+                    record["checkpoint"]["id"]
+                    for record in records
+                    if record.get("metadata", {}).get("run_id") not in wanted
+                }
+                kept_records = []
+                for record in records:
+                    if record["checkpoint"]["id"] not in surviving:
+                        continue
+                    kept = _deepcopy_state(record)
+                    cursor = parents[record["checkpoint"]["id"]]
+                    while cursor is not None and cursor not in surviving:
+                        cursor = parents.get(cursor)
+                    kept["parent_checkpoint_id"] = cursor
+                    kept_records.append(kept)
+                if kept_records:
+                    section[key] = kept_records
+                else:
+                    section.pop(key, None)
+            return section, None
+
+        _mutate_section(
+            self._world,
+            _CHECKPOINT_KEY,
+            self._actor,
+            f"langgraph delete runs {sorted(wanted)}",
             change,
         )
 
