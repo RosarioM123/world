@@ -1076,6 +1076,10 @@ def _is_hex_hash(value: Any) -> bool:
     return isinstance(value, str) and _HEX_HASH_RE.fullmatch(value) is not None
 
 
+def _is_canonical_hex_hash(value: Any) -> bool:
+    return _is_hex_hash(value) and value == value.lower()
+
+
 def _leaf_bytes(value: Any, seq: int) -> bytes:
     """Merkle leaf for one row: a digest binding seq to the row hash.
 
@@ -3925,12 +3929,21 @@ class World:
         """
         if not isinstance(proof, dict):
             return False
+        if set(proof) - {"seq", "hash", "leaf", "siblings", "root"}:
+            # Unknown keys are unauthenticated claims riding on an
+            # authenticated proof (a world name, a verifier, a
+            # verdict). Reject rather than ignore, matching the
+            # envelope and signed-event parsers.
+            return False
         leaf, root, siblings = (
             proof.get("leaf"),
             proof.get("root"),
             proof.get("siblings"),
         )
-        if not _is_hex_hash(leaf) or not _is_hex_hash(root):
+        # Canonical lowercase hex only: proofs are produced
+        # lowercase, and accepting uppercase spellings gives one
+        # proof many byte representations (found by fuzzing).
+        if not _is_canonical_hex_hash(leaf) or not _is_canonical_hex_hash(root):
             return False
         if "seq" in proof or "hash" in proof:
             # A proof claiming a seq must authenticate it: the leaf
@@ -3938,7 +3951,7 @@ class World:
             # or a swapped row hash fails here. Proofs with neither
             # field are legacy leaf-only proofs and claim no seq.
             seq, row_hash = proof.get("seq"), proof.get("hash")
-            if type(seq) is not int or seq < 1 or not _is_hex_hash(row_hash):
+            if type(seq) is not int or seq < 1 or not _is_canonical_hex_hash(row_hash):
                 return False
             expect_leaf = _leaf_bytes(row_hash, seq).hex()
             if not hmac.compare_digest(expect_leaf, str(leaf).lower()):
@@ -3947,7 +3960,9 @@ class World:
             return False
         cur = bytes.fromhex(leaf)  # type: ignore[arg-type]
         for s in siblings:
-            if not isinstance(s, dict) or not _is_hex_hash(s.get("hash")):
+            if not isinstance(s, dict) or set(s) - {"hash", "left"}:
+                return False
+            if not _is_canonical_hex_hash(s.get("hash")):
                 return False
             if not isinstance(s.get("left"), bool):
                 return False
