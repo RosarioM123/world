@@ -1887,16 +1887,32 @@ def packet_from_state(
     # a bare string, which list(...) then char-splits into
     # fabricated one-character entries instead of failing.
     _require_str_list_fields(state)
-    # Duplicate task ids collapse in the done/by-id maps below: a
-    # blocked t1 next to a done t1 read as done, so a dependent was
-    # named next_action while its dependency was blocked.
-    seen_task_ids: set[str] = set()
-    for t in state.tasks:
-        if not isinstance(t.id, str):
-            raise TypeError(f"task id must be a string, got {type(t.id).__name__}")
-        if t.id and t.id in seen_task_ids:
-            raise ValueError(f"duplicate task id {t.id!r}")
-        seen_task_ids.add(t.id)
+    # Duplicate ids collapse in the by-id maps below and in the
+    # dependencies section: a blocked t1 next to a done t1 read as
+    # done, and two sources sharing s1 let a citation resolve to
+    # either record depending on reader order. validate_state
+    # rejects duplicates, but a raw committed handoff can reach
+    # the packet without it, so the packet rejects them itself,
+    # for every section. Anonymous (empty id) entries stay allowed.
+    for label, section in (
+        ("task", state.tasks),
+        ("decision", state.decisions),
+        ("evidence", state.evidence),
+        ("claim", state.claims),
+        ("source", state.sources),
+        ("artifact", state.artifacts),
+        ("verification", state.verifications),
+        ("assumption", state.assumptions),
+    ):
+        seen_ids: set[str] = set()
+        for item in section:
+            if not isinstance(item.id, str):
+                raise TypeError(
+                    f"{label} id must be a string, got {type(item.id).__name__}"
+                )
+            if item.id and item.id in seen_ids:
+                raise ValueError(f"duplicate {label} id {item.id!r}")
+            seen_ids.add(item.id)
     if isinstance(state_version, bool) or not isinstance(state_version, int):
         raise TypeError(
             f"state_version must be an int, got {type(state_version).__name__}"
