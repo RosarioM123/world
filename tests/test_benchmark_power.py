@@ -14,9 +14,7 @@ from world.benchmarks import minimum_detectable_effect, wilson_interval
 
 def test_mde_known_value():
     # (z.975 + z.80) * sd / sqrt(n) = 2.8016 * 0.25 / sqrt(48).
-    assert minimum_detectable_effect(48, 0.25) == pytest.approx(
-        0.1011, abs=1e-3
-    )
+    assert minimum_detectable_effect(48, 0.25) == pytest.approx(0.1011, abs=1e-3)
 
 
 def test_mde_shrinks_with_root_n_and_grows_with_sd():
