@@ -509,3 +509,31 @@ def test_transcript_presence_is_per_transcript_and_note_counts_added(tmp_path):
     assert world.history()[-1]["note"] == "transcript import: 1 items"
     assert len(world.state()["transcript"]["notes"]) == 1
     assert len(world.state()["transcript"]["decisions"]) == 2
+
+
+def test_benchmark_duplicate_scenario_unicode_canonical_equivalence():
+    from world.benchmarks import Bench, BenchTask, run_simulated, validate_dataset
+
+    composed, decomposed = "caf\u00e9", "cafe\u0301"
+    t1 = BenchTask(
+        "t1",
+        Bench.HANDOFF,
+        "research",
+        f"Continue {composed} memo.",
+        ("gather", "handoff"),
+        {"decisions": [f"d-{composed}"]},
+        "none",
+    )
+    t2 = BenchTask(
+        "t2",
+        Bench.HANDOFF,
+        "finance",
+        f"Continue {decomposed} memo.",
+        ("gather", "handoff"),
+        {"decisions": [f"d-{decomposed}"]},
+        "none",
+    )
+    problems = validate_dataset([t1, t2])
+    assert any("duplicate scenario" in p for p in problems), problems
+    with pytest.raises(ValueError, match="duplicate scenario"):
+        run_simulated([t1, t2], arms=("world",))
