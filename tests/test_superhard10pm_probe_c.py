@@ -522,3 +522,13 @@ def test_freshness_empty_cited_id_missing_despite_anonymous_evidence():
     trigger = reverification_triggers(with_anon, now=now)[0]
     assert trigger["reason"] == "supporting evidence missing"
     assert trigger["missing_evidence_ids"] == [""]
+
+
+@pytest.mark.parametrize(
+    "kind", ["model output", "model  output", "model\toutput", " model \n output "]
+)
+def test_classify_evidence_collapses_whitespace_runs(kind):
+    from world.handoff import Evidence
+    from world.provenance import classify_evidence
+
+    assert classify_evidence(Evidence("x", kind=kind)) == "model_interpretation"

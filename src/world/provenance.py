@@ -40,6 +40,7 @@ introduced it, plus every later version where its content changed.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from .core import World
@@ -348,7 +349,7 @@ def classify_evidence(evidence: Evidence) -> str:
     """Classify one evidence item as source fact or interpretation.
 
     A heuristic over the free-text ``kind`` string, normalized to
-    lowercase with spaces and hyphens as underscores. Kinds in
+    lowercase with whitespace runs and hyphens as underscores. Kinds in
     ``SOURCE_FACT_KINDS`` return ``"source_fact"``; kinds in
     ``MODEL_INTERPRETATION_KINDS`` return ``"model_interpretation"``;
     anything else, including an empty kind, returns
@@ -362,7 +363,9 @@ def classify_evidence(evidence: Evidence) -> str:
         raise TypeError(
             f"evidence kind must be a string, got {type(evidence.kind).__name__}"
         )
-    kind = evidence.kind.strip().lower().replace(" ", "_").replace("-", "_")
+    # Collapse whitespace runs first: "model  output" and a tab
+    # separator used to miss the table that "model output" hits.
+    kind = re.sub(r"\s+", "_", evidence.kind.strip().lower()).replace("-", "_")
     if kind in SOURCE_FACT_KINDS:
         return "source_fact"
     if kind in MODEL_INTERPRETATION_KINDS:
