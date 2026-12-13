@@ -53,21 +53,28 @@ def _strict_json_copy(value: Any, label: str) -> dict[str, Any]:
     """
     if not isinstance(value, dict):
         raise TypeError(f"{label} must be a dict")
-    seen: set[int] = set()
-    stack: list[Any] = [value]
+    # Path-based cycle check: a shared acyclic subdict is valid
+    # JSON once duplicated, and the JSON copy below duplicates it.
+    # Only a node reachable from itself is a cycle.
+    ancestors: set[int] = set()
+    stack: list[tuple[Any, bool]] = [(value, False)]
     while stack:
-        node = stack.pop()
+        node, exiting = stack.pop()
+        if exiting:
+            ancestors.discard(id(node))
+            continue
         if isinstance(node, (dict, list)):
-            if id(node) in seen:
-                raise ValueError(f"{label} must not contain cycles or shared nodes")
-            seen.add(id(node))
+            if id(node) in ancestors:
+                raise ValueError(f"{label} must not contain cycles")
+            ancestors.add(id(node))
+            stack.append((node, True))
         if isinstance(node, dict):
             for key, item in node.items():
                 if not isinstance(key, str):
                     raise TypeError(f"{label} keys must be strings")
-                stack.append(item)
+                stack.append((item, False))
         elif isinstance(node, list):
-            stack.extend(node)
+            stack.extend((item, False) for item in node)
         elif isinstance(node, (bool, int, str)) or node is None:
             pass
         elif isinstance(node, float):

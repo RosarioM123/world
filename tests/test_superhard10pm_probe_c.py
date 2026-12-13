@@ -322,3 +322,26 @@ def test_adapter_read_paths_validate_ids_consistently(world, bad_id):
     mem = LettaMemoryAdapter(world)
     with pytest.raises((TypeError, ValueError), match="block label"):
         mem.get_block(bad_id)
+
+
+def test_langgraph_shared_acyclic_subdict_accepted_and_duplicated(world):
+    from world.adapters import LangGraphCheckpointer
+
+    cp = LangGraphCheckpointer(world)
+    shared = {"n": 1}
+    shared_list = [shared, shared]
+    cp.put(
+        {"configurable": {"thread_id": "t"}},
+        {"id": "s1", "a": shared, "b": shared, "items": shared_list},
+    )
+    got = cp.get_tuple({"configurable": {"thread_id": "t"}})["checkpoint"]
+    assert got["a"] == {"n": 1}
+    assert got["b"] == {"n": 1}
+    assert got["items"] == [{"n": 1}, {"n": 1}]
+    got["a"]["n"] = 99
+    assert got["b"]["n"] == 1
+    # A true cycle still rejects.
+    cyclic = {"id": "s2"}
+    cyclic["self"] = cyclic
+    with pytest.raises(ValueError, match="cycles"):
+        cp.put({"configurable": {"thread_id": "t"}}, cyclic)
