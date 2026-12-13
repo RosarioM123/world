@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+# T7 (2026-12-13): least-privilege GITHUB_TOKEN. No CI job writes
+# to the repository; without this block jobs inherit the repo
+# default scope. Guarded by tests/test_ci_hardening.py.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
