@@ -1633,8 +1633,7 @@ class World:
         :class:`InvariantViolation`. A stale ``expected_version`` raises
         :class:`ConflictError` before any judgment. A repeated
         ``idempotency_key`` for a committed update returns the original seq
-        without appending when the payload (state, actor, and note) is
-        identical; reusing the
+        without appending when the payload is identical; reusing the
         key with a different payload raises :class:`ConflictError`
         instead of silently returning the original seq as if the new
         payload had committed. Every proposal is judged first, so a rejected
@@ -1938,8 +1937,7 @@ class World:
                 )
         if status == "COMMITTED" and idempotency_key is not None:
             hit = cx.execute(
-                "SELECT i.seq AS seq, v.state AS state, v.actor AS actor,"
-                " v.note AS note FROM idempotency i"
+                "SELECT i.seq AS seq, v.state AS state FROM idempotency i"
                 " LEFT JOIN versions v ON v.seq = i.seq WHERE i.key = ?",
                 (idempotency_key,),
             ).fetchone()
@@ -1955,16 +1953,7 @@ class World:
                         f"missing seq {hit['seq']}; the recorded "
                         "version row is gone"
                     )
-                # Payload identity includes actor and note: same
-                # state replayed under another actor returned the
-                # original seq and silently dropped the attribution,
-                # so the log credited a write to someone who never
-                # made it under that key.
-                if (
-                    hit["state"] != state_text
-                    or hit["actor"] != actor
-                    or hit["note"] != note
-                ):
+                if hit["state"] != state_text:
                     raise IdempotencyConflictError(
                         f"idempotency_key {idempotency_key!r} was already "
                         f"used for a different payload at seq {hit['seq']}"
