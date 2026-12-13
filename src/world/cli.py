@@ -27,7 +27,9 @@ from .core import (
     InvariantViolation,
     World,
     _canonical,
+    _envelopes_at_field,
     _genesis_prev_hash,
+    _loads_state,
     _row_hash,
     _row_hash_legacy,
     _validate_field_key_record,
@@ -956,10 +958,37 @@ def cmd_import(args: argparse.Namespace) -> int:
 
     with closing(w._connect()) as cx:
         already_imported = {
-            str(r["key"]): int(r["seq"])
+            str(r["key"]): r["seq"]
             for r in cx.execute("SELECT key, seq FROM idempotency")
             if str(r["key"]).startswith("world-import:")
         }
+        existing_states = {
+            r["seq"]: r["state"]
+            for r in cx.execute("SELECT seq, state FROM versions")
+            if type(r["seq"]) is int
+        }
+    # A pre-existing import idempotency key must point at a real
+    # row holding this row's payload. An orphan key (seq deleted or
+    # never landed) or a payload mismatch used to surface only
+    # mid-replay, after earlier rows had already imported.
+    for row in rows:
+        if row.get("status") != "COMMITTED":
+            continue
+        landed = already_imported.get(import_key(row))
+        if landed is None:
+            continue
+        if type(landed) is not int or landed not in existing_states:
+            raise ValueError(
+                f"import idempotency key for export seq {row['seq']} "
+                f"points at missing seq {landed!r} in this world; "
+                "refusing to import"
+            )
+        if existing_states[landed] != _canonical(row["state"]):
+            raise ValueError(
+                f"import idempotency key for export seq {row['seq']} "
+                f"points at seq {landed} holding a different payload; "
+                "refusing to import"
+            )
     predicted: dict[str, int] = {}
     seq_map: dict[int, int] = {}
     for row in rows:
@@ -998,6 +1027,47 @@ def cmd_import(args: argparse.Namespace) -> int:
             raise ValueError(
                 f"field key {record['key_id']!r} already exists in this "
                 "world with different content; refusing to import"
+            )
+    # Field-key linkage against the predicted landing seqs, before
+    # replay: a tampered field name, or a record seq naming an
+    # existing row with no such envelope, used to fail in
+    # store_field_keys only after every version had imported (and
+    # checkpoints were never restored). A record seq that will not
+    # exist here after replay stays a foreign provenance tag, as
+    # store_field_keys treats it.
+    first_envelope_state: dict[str, dict[str, Any]] = {}
+    imported_state_by_seq: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        if row.get("status") != "COMMITTED":
+            continue
+        imported_state_by_seq[seq_map[row["seq"]]] = row["state"]
+        for _path, key_id in _envelope_key_ids(row["state"]):
+            first_envelope_state.setdefault(key_id, row["state"])
+    for record in key_records:
+        remapped_seq = predicted.get(record["key_id"], record.get("seq"))
+        if remapped_seq is None:
+            continue
+        if record["key_id"] in first_envelope_state:
+            state: dict[str, Any] | None = first_envelope_state[record["key_id"]]
+        elif remapped_seq in imported_state_by_seq:
+            state = imported_state_by_seq[remapped_seq]
+        elif remapped_seq in existing_states:
+            try:
+                state = _loads_state(existing_states[remapped_seq])
+            except ValueError:
+                raise ValueError(
+                    f"field key {record['key_id']!r}: cannot verify "
+                    f"escrow linkage, state at seq {remapped_seq} is "
+                    "corrupt; refusing to import"
+                ) from None
+        else:
+            continue
+        envelopes = _envelopes_at_field(state, record["field"])
+        if not any(str(env.get("key_id")) == record["key_id"] for env in envelopes):
+            raise ValueError(
+                f"field key {record['key_id']!r}: no envelope for this "
+                f"key at field {record['field']!r} in seq "
+                f"{remapped_seq}; refusing to import"
             )
     if source_world_id is not None and source_world_id != w.world_id:
         if w.version == 0 and not history:
