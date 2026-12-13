@@ -57,24 +57,30 @@ def _strict_json_copy(value: Any, label: str) -> dict[str, Any]:
     # JSON once duplicated, and the JSON copy below duplicates it.
     # Only a node reachable from itself is a cycle.
     ancestors: set[int] = set()
-    stack: list[tuple[Any, bool]] = [(value, False)]
+    stack: list[tuple[Any, bool, int]] = [(value, False, 0)]
     while stack:
-        node, exiting = stack.pop()
+        node, exiting, depth = stack.pop()
         if exiting:
             ancestors.discard(id(node))
             continue
         if isinstance(node, (dict, list)):
+            if depth > 200:
+                # Same cap as the handoff packet: without it a
+                # deeply nested payload reached json.dumps and
+                # raised a raw RecursionError, and encoder limits
+                # differ per interpreter.
+                raise ValueError(f"{label} is nested too deeply to serialize")
             if id(node) in ancestors:
                 raise ValueError(f"{label} must not contain cycles")
             ancestors.add(id(node))
-            stack.append((node, True))
+            stack.append((node, True, depth))
         if isinstance(node, dict):
             for key, item in node.items():
                 if not isinstance(key, str):
                     raise TypeError(f"{label} keys must be strings")
-                stack.append((item, False))
+                stack.append((item, False, depth + 1))
         elif isinstance(node, list):
-            stack.extend((item, False) for item in node)
+            stack.extend((item, False, depth + 1) for item in node)
         elif isinstance(node, (bool, int, str)) or node is None:
             pass
         elif isinstance(node, float):
@@ -84,9 +90,12 @@ def _strict_json_copy(value: Any, label: str) -> dict[str, Any]:
             raise TypeError(
                 f"{label} values must be JSON values, got {type(node).__name__}"
             )
-    return json.loads(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    )
+    try:
+        return json.loads(
+            json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        )
+    except RecursionError:
+        raise ValueError(f"{label} is nested too deeply to serialize") from None
 
 
 def _canonical(value: Any) -> str:
@@ -120,8 +129,10 @@ def _require_actor(value: Any) -> str:
     """
     if not isinstance(value, str):
         raise TypeError(f"actor must be a string, got {type(value).__name__}")
-    if not value:
-        raise ValueError("actor must be nonempty")
+    if not value.strip():
+        raise ValueError("actor must be nonempty and non-blank")
+    if "\x00" in value:
+        raise ValueError("actor must not contain NUL")
     try:
         value.encode("utf-8")
     except UnicodeEncodeError:
@@ -654,6 +665,10 @@ class LettaMemoryAdapter:
         _require_id(label, "block label")
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
+            # Same guard as put/import: deleting alongside a planted
+            # invalid block built on (and preserved) a section
+            # every other path refuses.
+            self._validate_section(section)
             section.pop(label, None)
             return section, None
 

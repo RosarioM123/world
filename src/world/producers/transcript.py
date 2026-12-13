@@ -301,6 +301,14 @@ def import_transcript(work: World, text: str, *, actor: str | None = None) -> in
         # Validated here, not only inside update(): an empty
         # transcript returns early and used to accept any actor.
         raise TypeError(f"actor must be a string or None, got {type(actor).__name__}")
+    if actor is not None:
+        # An empty, blank, or NUL actor committed as-is (or, on an
+        # empty transcript, was accepted without any write), so
+        # history attributed the import to nobody.
+        if not actor.strip():
+            raise ValueError("actor must be nonempty and non-blank")
+        if "\x00" in actor:
+            raise ValueError("actor must not contain NUL")
     # Lone surrogates cannot be encoded as UTF-8: in the text they
     # crashed the idempotency-key hash with a raw
     # UnicodeEncodeError, and a surrogate actor was accepted
