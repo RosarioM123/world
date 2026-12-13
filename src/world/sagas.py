@@ -61,6 +61,23 @@ class SagaError(Exception):
     """A saga definition or operation was rejected."""
 
 
+def _unknown_keys_text(unknown: set[Any]) -> str:
+    """Sorted unknown-key labels for an error message.
+
+    Unknown keys can mix types (1 and "x"), where sorted() on
+    the raw keys raises TypeError and masks the clean ValueError
+    the caller is owed. Labels are reprs, with a type-name
+    fallback for a key whose repr itself raises.
+    """
+    labels = []
+    for key in unknown:
+        try:
+            labels.append(repr(key))
+        except Exception:  # noqa: BLE001 - hostile repr must not mask the error
+            labels.append(f"<{type(key).__name__} key>")
+    return "[" + ", ".join(sorted(labels)) + "]"
+
+
 def _require_canonical(value: Any, label: str) -> str:
     if not isinstance(value, str) or not value.strip() or value != value.strip():
         raise ValueError(
@@ -88,7 +105,9 @@ def _validate_steps(steps: Any, *, stored: bool = False) -> list[dict[str, Any]]
             raise TypeError(f"step {i} must be a dict")
         unknown = set(step) - {"tx_id", "kind", "payload", "compensation"}
         if unknown:
-            raise ValueError(f"step {i} has unknown keys {sorted(unknown)}")
+            raise ValueError(
+                f"step {i} has unknown keys {_unknown_keys_text(unknown)}"
+            )
         tx_id, kind, payload = step.get("tx_id"), step.get("kind"), step.get("payload")
         tx_id = _require_canonical(tx_id, f"step {i} tx_id")
         if tx_id in seen:
@@ -123,7 +142,8 @@ def _validate_steps(steps: Any, *, stored: bool = False) -> list[dict[str, Any]]
             unknown = set(compensation) - {"kind", "payload"}
             if unknown:
                 raise ValueError(
-                    f"step {i} compensation has unknown keys {sorted(unknown)}"
+                    f"step {i} compensation has unknown keys "
+                    f"{_unknown_keys_text(unknown)}"
                 )
             _require_canonical(compensation.get("kind"), f"step {i} compensation kind")
             if not isinstance(compensation.get("payload"), dict):

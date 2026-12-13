@@ -75,6 +75,23 @@ class PermissionDenied(Exception):
     """Raised when an actor lacks a required permission."""
 
 
+def _unknown_keys_text(unknown: set[Any]) -> str:
+    """Sorted unknown-key labels for an error message.
+
+    Unknown keys can mix types (1 and "x"), where sorted() on
+    the raw keys raises TypeError and masks the clean ValueError
+    the caller is owed. Labels are reprs, with a type-name
+    fallback for a key whose repr itself raises.
+    """
+    labels = []
+    for key in unknown:
+        try:
+            labels.append(repr(key))
+        except Exception:  # noqa: BLE001 - hostile repr must not mask the error
+            labels.append(f"<{type(key).__name__} key>")
+    return "[" + ", ".join(sorted(labels)) + "]"
+
+
 def _normalize_key(value: Any) -> str:
     if not isinstance(value, str):
         raise TypeError("public key hex must be a string")
@@ -192,7 +209,7 @@ class Actor:
             "previous_public_key_hexes",
         }
         if unknown:
-            raise ValueError(f"actor record has unknown keys {sorted(unknown)}")
+            raise ValueError(f"actor record has unknown keys {_unknown_keys_text(unknown)}")
         roles_raw = data.get("roles", [])
         if not isinstance(roles_raw, list) or not all(
             isinstance(value, str) for value in roles_raw
@@ -352,7 +369,9 @@ class ActorRegistry:
             raise TypeError("registry record must be {'actors': [...]}")
         unknown = set(data) - {"actors"}
         if unknown:
-            raise ValueError(f"registry record has unknown keys {sorted(unknown)}")
+            raise ValueError(
+                f"registry record has unknown keys {_unknown_keys_text(unknown)}"
+            )
         registry = cls()
         for entry in data["actors"]:
             registry.register(Actor.from_dict(entry))

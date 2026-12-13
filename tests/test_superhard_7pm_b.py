@@ -13,8 +13,8 @@ from world import transactions as tx
 from world.actors import Actor, ActorRegistry, PermissionDenied, Role, save_registry
 from world.core import World
 from world.receipts import InMemoryReceiptStore
-from world.sagas import SagaError, create_saga, saga_status
-from world.signed_events import append_event
+from world.sagas import SagaError, _validate_steps, create_saga, saga_status
+from world.signed_events import GENESIS_PREV_HASH, SignedEvent, append_event
 
 
 def _scalar_point(k: int) -> bytes:
@@ -369,3 +369,39 @@ def test_committed_saga_step_requires_approval_without_approver(tmp_path):
     _plant(world, record)
     with pytest.raises(SagaError, match="malformed"):
         saga_status(world, "s1")
+
+
+# --- 6. Mixed-type unknown keys raise ValueError, not TypeError --------
+
+
+def test_mixed_type_unknown_keys_raise_value_error():
+    with pytest.raises(ValueError, match="unknown keys"):
+        Actor.from_dict({"actor_id": "a", 1: 2, "x": 3})
+    with pytest.raises(ValueError, match="unknown keys"):
+        ActorRegistry.from_dict({"actors": [], 1: 2, "x": 3})
+    with pytest.raises(ValueError, match="unknown keys"):
+        SignedEvent.from_dict(
+            {
+                "actor_id": "a",
+                "event_type": "e",
+                "payload": {},
+                "prev_hash": GENESIS_PREV_HASH,
+                "timestamp": "t",
+                "signature_hex": "ab" * 64,
+                1: 2,
+                "x": 3,
+            }
+        )
+    with pytest.raises(ValueError, match="unknown keys"):
+        _validate_steps([{"tx_id": "t", "kind": "k", "payload": {}, 1: 2, "x": 3}])
+    with pytest.raises(ValueError, match="unknown keys"):
+        _validate_steps(
+            [
+                {
+                    "tx_id": "t",
+                    "kind": "k",
+                    "payload": {},
+                    "compensation": {"kind": "k", "payload": {}, 1: 2, "x": 3},
+                }
+            ]
+        )

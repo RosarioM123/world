@@ -56,6 +56,23 @@ _DOMAIN_V2 = "world.signed_event.v2"
 _HEX = frozenset("0123456789abcdef")
 
 
+def _unknown_keys_text(unknown: set[Any]) -> str:
+    """Sorted unknown-key labels for an error message.
+
+    Unknown keys can mix types (1 and "x"), where sorted() on
+    the raw keys raises TypeError and masks the clean ValueError
+    the caller is owed. Labels are reprs, with a type-name
+    fallback for a key whose repr itself raises.
+    """
+    labels = []
+    for key in unknown:
+        try:
+            labels.append(repr(key))
+        except Exception:  # noqa: BLE001 - hostile repr must not mask the error
+            labels.append(f"<{type(key).__name__} key>")
+    return "[" + ", ".join(sorted(labels)) + "]"
+
+
 def _require_str(name: str, value: Any) -> str:
     if not isinstance(value, str):
         raise TypeError(f"{name} must be a string")
@@ -384,7 +401,9 @@ class SignedEvent:
             # Unknown fields are not covered by the signature or
             # the event hash; loading them silently lets a record
             # carry smuggled claims beside verified evidence.
-            raise ValueError(f"signed event record has unknown keys {sorted(unknown)}")
+            raise ValueError(
+                f"signed event record has unknown keys {_unknown_keys_text(unknown)}"
+            )
         signature = data["signature_hex"]
         if isinstance(signature, str) and (
             any(char.isspace() for char in signature) or signature != signature.lower()
