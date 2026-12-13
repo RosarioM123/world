@@ -2,11 +2,18 @@
 
 Parses the transcript with the deterministic ``world_engine`` parser and
 merges the extracted items (decisions, assumptions, questions, constraints,
-notes) into ``state["transcript"]``. The import is idempotent on the
-transcript text while its items are present: re-importing the same text
-is a no-op. If the imported items were later deleted, re-importing
-restores the missing ones instead of reading the old idempotency record
-as proof they are still there.
+notes) into ``state["transcript"]``. Each imported entry records the
+SHA-256 of its transcript text under ``transcript``, and presence is
+scoped to that source: the same line in a different transcript is a
+distinct recorded occurrence, not already present. (Legacy entries
+without the field count as present for any transcript; their source
+is unknowable, and counting them avoids duplicating a legacy import
+on re-import.) The import is idempotent on the transcript text while
+its items are present: re-importing the same text is a no-op. If the
+imported items were later deleted, re-importing restores the missing
+ones instead of reading the old idempotency record as proof they are
+still there. The ledger note counts items actually added, not items
+parsed.
 
 Concurrency: the import is a read-modify-write, so it runs the optimistic
 concurrency loop: ``read()`` for ``(state, version)``, then ``update()``
@@ -40,7 +47,11 @@ _KIND_KEYS = {
 _MAX_ATTEMPTS = 10
 
 
-def _merge_items(state: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
+def _merge_items(
+    state: dict[str, Any],
+    items: list[dict[str, Any]],
+    source: str | None = None,
+) -> dict[str, Any]:
     """Return a copy of *state* with the parsed *items* appended.
 
     An existing ``transcript`` bucket must already have the shape
@@ -81,28 +92,50 @@ def _merge_items(state: dict[str, Any], items: list[dict[str, Any]]) -> dict[str
                     "must carry string speaker and text: refusing to "
                     "discard or duplicate them"
                 )
+            if "transcript" in entry and not isinstance(entry["transcript"], str):
+                raise TypeError(
+                    f"existing transcript bucket entry {kind_key!r} items "
+                    "must carry a string transcript source: refusing to "
+                    "discard or duplicate them"
+                )
     for item in items:
         kind_key = _KIND_KEYS.get(item.get("kind", ""), "notes")
-        bucket.setdefault(kind_key, []).append(
-            {"speaker": item.get("speaker", ""), "text": item.get("text", "")}
-        )
+        entry = {"speaker": item.get("speaker", ""), "text": item.get("text", "")}
+        if source is not None:
+            entry["transcript"] = source
+        bucket.setdefault(kind_key, []).append(entry)
     return merged
 
 
+def _counts_as_present(entry: dict[str, Any], source: str | None) -> bool:
+    """Whether an existing entry can satisfy this transcript's item.
+
+    Entries recorded from a different transcript never count;
+    legacy entries without a source count for any transcript.
+    """
+    recorded = entry.get("transcript")
+    return recorded is None or source is None or recorded == source
+
+
 def _missing_items(
-    state: dict[str, Any], items: list[dict[str, Any]]
+    state: dict[str, Any],
+    items: list[dict[str, Any]],
+    source: str | None = None,
 ) -> list[dict[str, Any]]:
     """Parsed items not already present in the transcript bucket.
 
     Presence is counted with multiplicity, so a transcript that
-    legitimately repeats a line needs that many copies present.
-    The caller validates the bucket shape first via
-    :func:`_merge_items`.
+    legitimately repeats a line needs that many copies present,
+    and scoped to *source*: an identical line recorded from a
+    different transcript does not satisfy this one. The caller
+    validates the bucket shape first via :func:`_merge_items`.
     """
     bucket = state.get("transcript") or {}
     present: dict[tuple[str, Any, Any], int] = {}
     for kind_key, entries in bucket.items():
         for entry in entries:
+            if not _counts_as_present(entry, source):
+                continue
             marker = (kind_key, entry.get("speaker", ""), entry.get("text", ""))
             present[marker] = present.get(marker, 0) + 1
     missing: list[dict[str, Any]] = []
@@ -177,7 +210,9 @@ def _order_preserving_match(
 
 
 def _merge_restoring_order(
-    state: dict[str, Any], items: list[dict[str, Any]]
+    state: dict[str, Any],
+    items: list[dict[str, Any]],
+    source: str | None = None,
 ) -> dict[str, Any]:
     """Merge *items*, restoring deleted ones at their original place.
 
@@ -203,11 +238,16 @@ def _merge_restoring_order(
         present_counts: dict[tuple[Any, Any], int] = {}
         existing_positions: dict[tuple[Any, Any], list[int]] = {}
         for position, entry in enumerate(existing):
+            if not _counts_as_present(entry, source):
+                continue
             marker = (entry.get("speaker", ""), entry.get("text", ""))
             present_counts[marker] = present_counts.get(marker, 0) + 1
             existing_positions.setdefault(marker, []).append(position)
         existing_markers: list[tuple[Any, Any] | None] = [
-            (entry.get("speaker", ""), entry.get("text", "")) for entry in existing
+            (entry.get("speaker", ""), entry.get("text", ""))
+            if _counts_as_present(entry, source)
+            else None
+            for entry in existing
         ]
         matched = _order_preserving_match(desired, existing_markers)
         if matched is not None:
@@ -228,6 +268,8 @@ def _merge_restoring_order(
         for index in missing:
             speaker, text = desired[index]
             entry = {"speaker": speaker, "text": text}
+            if source is not None:
+                entry["transcript"] = source
             anchor = next(
                 (
                     present_at[j]
@@ -276,21 +318,24 @@ def import_transcript(work: World, text: str, *, actor: str | None = None) -> in
     items = parse_transcript(text)
     if not items:
         return work.version
-    key = "transcript:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
-    note = f"transcript import: {len(items)} items"
+    source = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    key = "transcript:" + source
     key_suffix = ""
     for _attempt in range(_MAX_ATTEMPTS):
         state, version = work.read()
         # Validates the existing bucket shape before anything else.
         _merge_items(state, [])
-        missing = _missing_items(state, items)
+        missing = _missing_items(state, items, source)
         if not missing:
             return version
         try:
             return work.update(
-                _merge_restoring_order(state, items),
+                _merge_restoring_order(state, items, source),
                 actor=actor,
-                note=note,
+                # Items actually added, not items parsed: a
+                # partial restore or an overlapping transcript
+                # used to overcount in the ledger note.
+                note=f"transcript import: {len(missing)} items",
                 # Scope the key to the version the missing items were
                 # observed at: a plain text key made reimport after
                 # deletion replay the original commit and restore
