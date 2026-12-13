@@ -194,6 +194,11 @@ def overall(saga: Saga, bug: str | None = None) -> str:
     if len(completed) == len(saga):
         if bug == "completed_ignores_compensation":
             return "completed"
+        if inflight and blocked:
+            # A compensation stuck in needs_review cannot
+            # progress without a human verdict; status and plan
+            # agree it is blocked (Day 32 13:00 probe).
+            return "compensation_blocked"
         if inflight:
             return "compensating"
         if committed_comp and done:

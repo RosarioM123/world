@@ -191,11 +191,15 @@ def test_fieldcrypto_rejects_noncanonical_encodings(world):
     with pytest.raises(fc.DecryptionError):
         fc.decrypt(key, dict(envelope, ct=malleable), b"aad")
     assert not fc.is_full_envelope(dict(envelope, ct=malleable))
-    # Unauthenticated extra keys are refused; the documented
-    # key_id/key_fp annotations remain allowed.
+    # Unauthenticated extra keys are refused. key_id remains an
+    # allowed annotation, but key_fp is bound to the decryption
+    # key since Day 32 13:00: a bogus fingerprint annotation
+    # must not authenticate.
     with pytest.raises(fc.DecryptionError):
         fc.decrypt(key, dict(envelope, extra="unauthenticated"), b"aad")
-    assert fc.decrypt(key, dict(envelope, key_id="k1", key_fp="0" * 16), b"aad") == b"A"
+    assert fc.decrypt(key, dict(envelope, key_id="k1"), b"aad") == b"A"
+    with pytest.raises(fc.DecryptionError):
+        fc.decrypt(key, dict(envelope, key_fp="0" * 16), b"aad")
     # Escrow wrapped_key text with duplicate JSON keys is refused.
     _encrypted, records = world.encrypt_fields(MASTER, {"s": "x"}, ["s"])
     record = dict(records[0])
