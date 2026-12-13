@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import math
 import time
+import unicodedata
 import uuid
 from typing import Any
 
@@ -96,12 +97,28 @@ def _unknown_keys_text(unknown: set[Any]) -> str:
 
 
 def _require_canonical(value: Any, label: str) -> str:
-    if not isinstance(value, str) or not value.strip() or value != value.strip():
+    if not isinstance(value, str):
+        raise ValueError(
+            f"{label} must be a nonempty string without surrounding whitespace"
+        )
+    # Plain text only: a str subclass can lie in __eq__/__hash__,
+    # so a duplicate step tx_id hid behind a false hash and a
+    # compensation kind was stored as the lying subclass. The
+    # character policy matches transactions and actors: no
+    # control/format characters, NFC only, so a zero-width or
+    # decomposed spelling cannot mint a second identity.
+    value = str.__str__(value)
+    if not value.strip() or value != value.strip():
         raise ValueError(
             f"{label} must be a nonempty string without surrounding whitespace"
         )
     if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
         raise ValueError(f"{label} must not contain lone surrogates")
+    for char in value:
+        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
+            raise ValueError(f"{label} must not contain control or format characters")
+    if value != unicodedata.normalize("NFC", value):
+        raise ValueError(f"{label} must be in NFC normalized form")
     return value
 
 
@@ -160,11 +177,13 @@ def _validate_steps(steps: Any, *, stored: bool = False) -> list[dict[str, Any]]
                     f"step {i} compensation has unknown keys "
                     f"{_unknown_keys_text(unknown)}"
                 )
-            _require_canonical(compensation.get("kind"), f"step {i} compensation kind")
+            compensation_kind = _require_canonical(
+                compensation.get("kind"), f"step {i} compensation kind"
+            )
             if not isinstance(compensation.get("payload"), dict):
                 raise TypeError(f"step {i} compensation payload must be a dict")
             compensation = {
-                "kind": compensation["kind"],
+                "kind": compensation_kind,
                 "payload": tx._strict_json_copy(
                     compensation["payload"], f"step {i} compensation payload"
                 ),
@@ -219,7 +238,7 @@ def create_saga(
     registry: ActorRegistry | None = None,
 ) -> dict[str, Any]:
     """Propose every step transaction and record the saga."""
-    _require_canonical(actor, "actor")
+    actor = _require_canonical(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.PROPOSE)
     saga_id = _require_canonical(saga_id, "saga_id")
@@ -329,6 +348,10 @@ def _validate_saga_record(record: Any, saga_id: str) -> dict[str, Any]:
     if not isinstance(record, dict):
         raise SagaError(f"saga {saga_id!r} record is malformed: not a mapping")
     problems: list[str] = []
+    try:
+        _require_canonical(saga_id, "saga_id")
+    except ValueError:
+        problems.append("saga_id must be a canonical string")
     if record.get("saga_id") != saga_id:
         problems.append("saga_id does not match its record key")
     try:
@@ -462,7 +485,7 @@ def _validate_tx_record(
 
 def get_saga(world: World | str, saga_id: str) -> dict[str, Any]:
     """Return a copy of one saga record. KeyError if unknown."""
-    _require_canonical(saga_id, "saga_id")
+    saga_id = _require_canonical(saga_id, "saga_id")
     w = world if isinstance(world, World) else World(world)
     records = _records(w.state())
     try:
@@ -1045,6 +1068,7 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
     id was squatted by an unrelated transaction, is replanned
     under a fresh id instead of blocking forever.
     """
+    saga_id = _require_canonical(saga_id, "saga_id")
     w = world if isinstance(world, World) else World(world)
     saga = get_saga(w, saga_id)
     records = _step_records(w, saga)
@@ -1143,7 +1167,8 @@ def begin_compensation(
     unknown, compensation must wait for reconciliation, and a
     silent empty return would read as nothing left to do.
     """
-    _require_canonical(actor, "actor")
+    actor = _require_canonical(actor, "actor")
+    saga_id = _require_canonical(saga_id, "saga_id")
     if registry is not None:
         registry.require(actor, Permission.PROPOSE)
     w = world if isinstance(world, World) else World(world)
