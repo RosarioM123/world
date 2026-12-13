@@ -426,3 +426,49 @@ def test_verification_check_name_must_not_be_padded():
             check=" hash ",
             outcome="passed",
         )
+
+
+# Bug 13: rendered reverification triggers dropped the evidence,
+# missing-evidence, and decision ids the JSON packet carries, so a
+# text successor could not see what to re-verify or what rests on it.
+def test_render_triggers_carry_evidence_missing_and_decision_ids():
+    packet = {
+        "objective": "o",
+        "reverification_triggers": [
+            {
+                "subject_kind": "claim",
+                "subject_id": "c1",
+                "reason": "supporting evidence missing",
+                "evidence_ids": ["e1"],
+                "missing_evidence_ids": ["e9"],
+                "decision_ids": ["d1", "d2"],
+            },
+            {
+                "subject_kind": "assumption",
+                "subject_id": "a1",
+                "reason": "validating evidence challenged",
+                "evidence_ids": ["e2"],
+                "challenged_by": "e3",
+                "decision_ids": [],
+            },
+        ],
+    }
+    text = render_packet_text(packet)
+    assert "(evidence: e1)" in text
+    assert "(missing evidence: e9)" in text
+    assert "(decisions: d1, d2)" in text
+    assert "(challenged by: e3)" in text
+    # Malformed id lists in a hand-built packet fail cleanly.
+    bad = {
+        "objective": "o",
+        "reverification_triggers": [
+            {
+                "subject_kind": "claim",
+                "subject_id": "c1",
+                "reason": "x",
+                "evidence_ids": "e1",
+            }
+        ],
+    }
+    with pytest.raises(TypeError, match="evidence_ids"):
+        render_packet_text(bad)

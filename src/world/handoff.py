@@ -2788,7 +2788,12 @@ def render_packet_text(packet: dict[str, Any]) -> str:
             "actor",
             "note",
         ),
-        "reverification_triggers": ("subject_kind", "subject_id", "reason"),
+        "reverification_triggers": (
+            "subject_kind",
+            "subject_id",
+            "reason",
+            "challenged_by",
+        ),
         "transactions": ("tx_id", "id", "kind", "status", "idempotency_key"),
     }
     _NULLABLE_FIELDS = {
@@ -2871,6 +2876,10 @@ def render_packet_text(packet: dict[str, Any]) -> str:
                     "serves",
                     "evidence_ids",
                     "claim_ids",
+                    "missing_evidence_ids",
+                    "decision_ids",
+                    "missing_claim_ids",
+                    "dead_claim_ids",
                 ):
                     field_value = entry.get(list_field)
                     if field_value is None:
@@ -3237,9 +3246,28 @@ def render_packet_text(packet: dict[str, Any]) -> str:
     if items("reverification_triggers"):
         lines.append("Reverification triggers:")
         for trigger in items("reverification_triggers"):
+            # The ids are the actionable part: without them a text
+            # successor cannot see what to re-verify, what is
+            # missing, or which decisions rest on the subject.
+            extras = ""
+            if trigger.get("evidence_ids"):
+                extras += f" (evidence: {id_list(trigger['evidence_ids'])})"
+            if trigger.get("missing_evidence_ids"):
+                extras += (
+                    f" (missing evidence: {id_list(trigger['missing_evidence_ids'])})"
+                )
+            if trigger.get("missing_claim_ids"):
+                extras += f" (missing claims: {id_list(trigger['missing_claim_ids'])})"
+            if trigger.get("dead_claim_ids"):
+                extras += f" (dead claims: {id_list(trigger['dead_claim_ids'])})"
+            if trigger.get("challenged_by"):
+                extras += f" (challenged by: {trigger['challenged_by']})"
+            if trigger.get("decision_ids"):
+                extras += f" (decisions: {id_list(trigger['decision_ids'])})"
             lines.append(
                 f"  - [{trigger.get('subject_kind', '')} "
                 f"{trigger.get('subject_id', '')}] {trigger.get('reason', '')}"
+                f"{extras}"
             )
     if "transactions" in packet:
         lines.append("Transactions:")
