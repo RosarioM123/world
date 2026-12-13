@@ -247,3 +247,30 @@ def test_bootstrap_save_beside_legacy_log_rejects_reversed_epochs(tmp_path):
     assert verify_chain(load_events(world), load_registry(world)).ok
 
 
+# Bug 19: save_registry fails closed on a malformed signed-event log.
+@pytest.mark.parametrize(
+    "bad_log",
+    [
+        {"alice": "x"},
+        "alice",
+        7,
+        ["alice"],
+        [{"actor_id": 7}],
+        [None],
+        [{"no_actor": "alice"}],
+    ],
+)
+def test_save_registry_malformed_signed_log_fails_closed(tmp_path, bad_log):
+    world = World("malformed-log", dir=tmp_path)
+    append_event(world, actor_id="alice", secret_key=SK1, event_type="e",
+                 payload={}, timestamp="t1")
+    doc, version = world.read()
+    doc = dict(doc)
+    doc["signed_events"] = bad_log
+    world.update(doc, actor="tamper", expected_version=version,
+                 _allow_reserved={"signed_events"})
+    registry = ActorRegistry()
+    registry.register(Actor("bob", roles={Role.ADMIN}, public_key_hex=PK2.hex()))
+    with pytest.raises((PermissionDenied, TypeError, ValueError)):
+        save_registry(world, registry, actor="bob")
+    assert load_registry(world) is None

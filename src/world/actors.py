@@ -560,13 +560,26 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
     raw_events = doc.get("signed_events")
     if raw_events is not None:
         if not isinstance(raw_events, list):
-            entries = []
-        else:
-            entries = [
-                list.__getitem__(raw_events, index)
-                for index in range(list.__len__(raw_events))
-            ]
-        entries = [e for e in entries if isinstance(e, dict) and isinstance(dict.get(e, "actor_id"), str)]
+            raise PermissionDenied(
+                "signed event log is malformed (not a list); "
+                "refusing to save a registry beside it"
+            )
+        entries = [
+            list.__getitem__(raw_events, index)
+            for index in range(list.__len__(raw_events))
+        ]
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise PermissionDenied(
+                    "signed event log is malformed (entry is not a "
+                    "record); refusing to save a registry beside it"
+                )
+            entry_actor = dict.get(entry, "actor_id")
+            if not isinstance(entry_actor, str):
+                raise PermissionDenied(
+                    "signed event log is malformed (actor_id is not "
+                    "a string); refusing to save a registry beside it"
+                )
         if entries:
             from .signed_events import SignedEvent, verify_event
 
