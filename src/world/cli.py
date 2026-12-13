@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib
 import json
 import math
@@ -26,6 +27,9 @@ from .core import (
     InvariantViolation,
     World,
     _canonical,
+    _genesis_prev_hash,
+    _row_hash,
+    _row_hash_legacy,
     _validate_field_key_record,
 )
 
@@ -620,6 +624,11 @@ def cmd_import(args: argparse.Namespace) -> int:
     exported hash (a mismatch refuses the import before anything
     lands); legacy exports without checkpoint lines import as before.
 
+    The exported chain is verified from genesis before anything
+    lands (see below), and each row imports under a deterministic
+    idempotency key, so re-importing the same export appends
+    nothing instead of duplicating history.
+
     Escrowed field keys from the export are stored alongside the
     replay, each re-tagged with the new seq of the first imported
     version whose state holds its envelope, so encrypted fields stay
@@ -791,6 +800,64 @@ def cmd_import(args: argparse.Namespace) -> int:
             raise ValueError(
                 f"malformed export row seq {seq}: state is not storable: {e}"
             ) from e
+    # Verify the exported chain from genesis before importing
+    # anything. Export rows carry their chain hash but import used
+    # to replay state without recomputing it, so a state edited in
+    # the export file imported cleanly and the new chain verified.
+    # A headed export (every modern export) must carry a hash on
+    # every row and verify end to end under the source name,
+    # legacy v1 hashes only as a prefix, mirroring verify_report.
+    # A headerless legacy export whose rows all carry hashes is
+    # verified under the target name (the only name it can be
+    # checked against); headerless rows with no hashes at all are
+    # the pre-hash format and import unverified, as before. Mixed
+    # hashed and unhashed rows are refused: dropping one hash must
+    # not exempt one row from verification.
+    hashed = [row for row in rows if row.get("hash") is not None]
+    if rows and (source_name is not None or hashed):
+        if len(hashed) != len(rows):
+            raise ValueError(
+                "malformed export: every row must carry its chain "
+                "hash; refusing to import an export with missing hashes"
+            )
+        prev_hash = _genesis_prev_hash(source_name or args.name)
+        seen_v2_only = False
+        for expected_seq, row in enumerate(rows, start=1):
+            if row["seq"] != expected_seq:
+                raise ValueError(
+                    f"malformed export: seq {row['seq']} breaks the "
+                    f"chain at position {expected_seq}; refusing to import"
+                )
+            if not isinstance(row.get("timestamp"), str) or not isinstance(
+                row.get("note"), str
+            ):
+                raise ValueError(
+                    f"malformed export row seq {row['seq']}: 'timestamp' "
+                    "and 'note' must be strings to verify the chain hash"
+                )
+            if not isinstance(row.get("state"), dict):
+                raise ValueError(
+                    f"malformed export row seq {row['seq']}: 'state' "
+                    "must be an object to verify the chain hash"
+                )
+            kwargs = {
+                "prev_hash": prev_hash,
+                "seq": row["seq"],
+                "timestamp": row["timestamp"],
+                "actor": row.get("actor"),
+                "note": row["note"],
+                "status": row["status"],
+                "state_text": _canonical(row["state"]),
+            }
+            if row["hash"] == _row_hash(**kwargs):
+                seen_v2_only = True
+            elif seen_v2_only or row["hash"] != _row_hash_legacy(**kwargs):
+                raise ValueError(
+                    f"export row seq {row['seq']} does not match its "
+                    "chain hash; the export was tampered with or "
+                    "corrupted, refusing to import"
+                )
+            prev_hash = row["hash"]
     # Field-key records get the same up-front treatment: an empty
     # key_id, a surrogate string, or conflicting duplicates used to
     # fail in store_field_keys only after versions were imported.
@@ -848,15 +915,40 @@ def cmd_import(args: argparse.Namespace) -> int:
     # before any version imports instead of after.
     history = w.history()
     next_seq = (history[-1]["seq"] + 1) if history else 1
+    # Each imported row lands under a deterministic idempotency key
+    # bound to the source identity, its seq, and its verified chain
+    # hash (or its content, for pre-hash legacy rows). Re-importing
+    # the same export is therefore a no-op instead of duplicating
+    # history, and retrying a partially landed import resumes
+    # where it stopped. Prediction accounts for rows already here.
+    source_identity = source_world_id or source_name or args.name
+
+    def import_key(row: dict[str, Any]) -> str:
+        material = row.get("hash") or _canonical(row["state"])
+        digest = hashlib.sha256(
+            f"{source_identity}:{row['seq']}:{material}".encode()
+        ).hexdigest()
+        return f"world-import:{digest}"
+
+    with closing(w._connect()) as cx:
+        already_imported = {
+            str(r["key"]): int(r["seq"])
+            for r in cx.execute("SELECT key, seq FROM idempotency")
+            if str(r["key"]).startswith("world-import:")
+        }
     predicted: dict[str, int] = {}
     seq_map: dict[int, int] = {}
     for row in rows:
         if row.get("status") != "COMMITTED":
             continue
-        seq_map[row["seq"]] = next_seq
+        landed = already_imported.get(import_key(row))
+        if landed is not None:
+            seq_map[row["seq"]] = landed
+        else:
+            seq_map[row["seq"]] = next_seq
+            next_seq += 1
         for _path, key_id in _envelope_key_ids(row["state"]):
-            predicted.setdefault(key_id, next_seq)
-        next_seq += 1
+            predicted.setdefault(key_id, seq_map[row["seq"]])
     # A checkpoint name already taken in the target by a different
     # row is refused now, not after the versions land.
     existing_checkpoints = {c["name"]: c["seq"] for c in w.checkpoints()}
@@ -895,7 +987,7 @@ def cmd_import(args: argparse.Namespace) -> int:
                 " append_event will refuse to extend that log.",
                 file=sys.stderr,
             )
-    imported = skipped = 0
+    imported = skipped = already_present = 0
     envelopes: list[tuple[str, str]] = []
     key_id_to_new_seq: dict[str, int] = {}
     for row in rows:
@@ -913,7 +1005,8 @@ def cmd_import(args: argparse.Namespace) -> int:
                 row["state"],
                 actor=row.get("actor"),
                 note=note,
-                _allow_reserved={"actors", "signed_events", "transactions", "sagas"},
+                idempotency_key=import_key(row),
+                _allow_reserved={"actors", "signed_events"},
             )
         except InvariantViolation as e:
             print(
@@ -935,7 +1028,10 @@ def cmd_import(args: argparse.Namespace) -> int:
         for path, key_id in _envelope_key_ids(row["state"]):
             envelopes.append((path, key_id))
             key_id_to_new_seq.setdefault(key_id, new_seq)
-        imported += 1
+        if import_key(row) in already_imported:
+            already_present += 1
+        else:
+            imported += 1
     stored = 0
     if key_records:
         remapped = [
@@ -984,6 +1080,8 @@ def cmd_import(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     summary = f"imported {imported} versions, skipped {skipped} rejected"
+    if already_present:
+        summary += f", {already_present} already present"
     if stored:
         summary += f", {stored} field keys"
     if restored_checkpoints:
