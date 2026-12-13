@@ -2372,10 +2372,18 @@ class World:
             _require_stored_text(row["timestamp"], "timestamp")
             if type(row["seq"]) is not int:
                 raise ValueError("stored checkpoint seq is not an integer")
-            if row["pinned_hash"] is not None and not isinstance(
-                row["pinned_hash"], str
+            # Validate what import will demand: an uppercase pin
+            # or an invalid name exported cleanly into a file
+            # import then refused, with no hint the source row
+            # was the corrupt one.
+            if not _NAME_RE.fullmatch(row["name"]):
+                raise ValueError(
+                    f"stored checkpoint name {row['name']!r} is invalid"
+                )
+            if row["pinned_hash"] is not None and not _is_canonical_hex_hash(
+                row["pinned_hash"]
             ):
-                raise ValueError("stored pinned hash is not text")
+                raise ValueError("stored pinned hash is not a canonical hex hash")
             checkpoints.append(dict(row))
         field_keys = []
         for row in key_rows:
@@ -2384,6 +2392,9 @@ class World:
                 _require_stored_text(out[name], name)
             if out["seq"] is not None and type(out["seq"]) is not int:
                 raise ValueError("stored field key seq is not an integer")
+            # Same import-side record validation (key_fp shape,
+            # wrapped envelope, timestamp) at export time.
+            _validate_field_key_record(out)
             field_keys.append(out)
         return {"rows": rows, "checkpoints": checkpoints, "field_keys": field_keys}
 

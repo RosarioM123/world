@@ -233,3 +233,28 @@ def test_server_rejection_reason_cannot_forge_log_lines(tmp_path, caplog):
     for record in caplog.records:
         assert "\n" not in record.getMessage()
         assert "\r" not in record.getMessage()
+
+
+def test_export_refuses_unimportable_snapshot(tmp_path, capsys):
+    w = World("w", dir=str(tmp_path))
+    w.update({"a": 1})
+    w.checkpoint("cp")
+    cx = sqlite3.connect(w.path)
+    cx.execute("UPDATE checkpoints SET pinned_hash = upper(pinned_hash)")
+    cx.commit()
+    cx.close()
+    # Export used to succeed and produce a file its own import
+    # refused; name the corruption at export time instead.
+    assert cli.main(["--dir", str(tmp_path), "export", "w"]) == 1
+    assert "pinned hash" in capsys.readouterr().err
+
+
+def test_export_refuses_bad_field_key_record(tmp_path, capsys):
+    w = World("w", dir=str(tmp_path))
+    w.update_encrypted(MASTER, {"s": "x"}, ["s"])
+    cx = sqlite3.connect(w.path)
+    cx.execute("UPDATE field_keys SET key_fp = upper(key_fp)")
+    cx.commit()
+    cx.close()
+    assert cli.main(["--dir", str(tmp_path), "export", "w"]) == 1
+    assert "key_fp" in capsys.readouterr().err
