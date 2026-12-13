@@ -152,7 +152,7 @@ jobs:
           pip install -e ".[test]"
       - name: Run adversarial and failure-injection tests
         run: |
-          python -m pytest tests/test_world_server_abuse.py tests/test_world_cli_abuse.py tests/test_crash_consistency.py tests/test_soak.py tests/test_world_concurrency.py tests/test_world_adversarial.py tests/test_redteam.py tests/test_verify_fuzz.py tests/test_fuzz_targets.py tests/test_invariants_mutation_survivors.py tests/test_mutation_tool.py tests/test_transactions.py tests/test_impact.py tests/test_evidence_challenge.py tests/test_sprint_txn_double.py tests/test_sprint_crossmodel.py -q --no-cov -p no:cacheprovider
+          python -m pytest tests/test_world_server_abuse.py tests/test_world_cli_abuse.py tests/test_crash_consistency.py tests/test_soak.py tests/test_world_concurrency.py tests/test_world_adversarial.py tests/test_redteam.py tests/test_verify_fuzz.py tests/test_fuzz_targets.py tests/test_invariants_mutation_survivors.py tests/test_mutation_tool.py tests/test_freshness_mutation_survivors.py tests/test_transactions.py tests/test_impact.py tests/test_evidence_challenge.py tests/test_sprint_txn_double.py tests/test_sprint_crossmodel.py -q --no-cov -p no:cacheprovider
 
   security-scan:
     # Static scan of the shipped source. bandit is pinned deliberately
