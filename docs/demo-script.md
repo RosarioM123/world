@@ -1,35 +1,62 @@
-# WORLD — 2-Minute Demo Script
+# WORLD: 2-minute demo script
 
-Perform live. Spoken lines are quoted; bracketed lines are stage directions (not spoken). Target pace: unhurried, ~130 words/min. Total spoken: ~270 words.
+Perform live. Spoken lines are quoted; bracketed lines are stage
+directions (not spoken). Target pace: unhurried, about 130
+words/min. Total spoken: about 260 words. The whole demo is one
+command, `python examples/demo_duplicate_and_tamper.py`, whose
+output is pinned by `tests/test_examples.py`, so what the script
+says will happen is what the terminal prints.
 
 ## Setup (do before the clock starts)
 
-- `pip install -e .` done; run `uvicorn app:app`
-- Browser open at `http://127.0.0.1:8000/demo`, scrolled to the intent form
-- Second terminal tab ready with the `verify_chain()` one-liner from the README quickstart
-- Say on the record that sample data is sample (it is labeled as such in the repo)
+- `pip install -e .` done in a fresh venv; terminal open at the
+  repo root, font large enough to read from the back row.
+- Run the demo once beforehand to confirm it prints cleanly. It
+  uses a throwaway directory, so rerunning live is safe.
+- Say on the record that the payment data is illustrative.
 
 ## The script
 
-**[0:00 — to camera]**
-"AI can generate work. What it can't do is keep a shared, verifiable record of that work as it moves between models, agents, humans, and time. WORLD is that record: a deterministic state ledger for AI agent work."
+**[0:00, to camera]**
+"AI agents do work that outlives a session. The failure I care
+about is what happens at the boundary: a successor agent that
+cannot tell what already happened will do it again, and a record
+anyone can quietly edit proves nothing. WORLD is the verifiable
+continuity layer for that work."
 
-**[0:18 — to camera]**
-"The loop is simple. Anyone — an agent, a human, a script — submits an intent: an entity, an action, and the change it wants. A constraint engine checks it and returns one of two verdicts: COMMITTED, or REJECTED. Every attempt, legal or rogue, is appended to a SHA-256 hash-chained ledger."
+**[0:25, terminal; run the demo, first lines print]**
+"An agent pays a vendor invoice and dies before it sees the
+acknowledgement. Its successor retries the same payment with the
+same idempotency key. Watch: the retry returns version 1, the
+original. One payment on record, not two. And the same key
+carrying a different amount is refused outright, never silently
+applied."
 
-**[0:40 — dashboard; submit an ALLOCATE intent]**
-"Live. I'll submit an ALLOCATE intent, moving capacity to a node. The engine validates: capacity can't go negative, node locks are respected, deltas must be real numbers — NaN and Infinity get rejected outright. It passes. COMMITTED. And the materialized state rebuilds deterministically from the ledger, so anyone replaying this history arrives at the same state."
+**[0:55, terminal; tamper lines print]**
+"Now the second failure. I edit history directly in SQLite,
+behind WORLD's back, inflating the balance. Every verdict,
+committed or rejected, sits in a SHA-256 hash-chained log, so
+verify fails, and the report names the exact row that broke:
+seq 1, hash mismatch."
 
-**[1:05 — dashboard; fire the rogue-attack simulation]**
-"Now the beat that matters. This fires the rogue-attack simulation — an intent engineered to break the rules, like driving liquidity negative. Verdict: REJECTED. But look at the ledger: the rejected attempt is still in there. In WORLD, even the attack is evidence. Nothing happens off the record."
+**[1:25, to camera]**
+"Two honest limits. The chain is tamper-evident, not immutable:
+rewrite every row and recompute every hash and it verifies,
+which is why signed tips with keys held out of band exist. And
+idempotency covers writes to WORLD; an external system has to
+honor the key too, which is what the transaction and receipt
+layer is for."
 
-**[1:32 — terminal; run verify_chain()]**
-"And the ledger is tamper-evident. One call — verify_chain — walks every row and checks every hash against the one before it. If anyone rewrites history, it names the exact row that broke."
-
-**[1:48 — to camera]**
-"Intents in, verdicts out, everything on the record, replayable by anyone. That's WORLD — the shared memory AI work is missing."
+**[1:50, to camera]**
+"Structured state a successor can load, verdicts a verifier can
+check, duplicates refused, edits caught. That is WORLD: not
+memory, verified continuity."
 
 ## If the live demo breaks
 
-- Dashboard won't load: fall back to the terminal. `POST /api/v1/intent` with curl for the ALLOCATE, `POST /api/v1/rogue-attack` for the rejection, `GET /api/v1/state` to show the ledger. Same story, no visuals lost.
-- Keep your energy on the REJECTED beat — the attack staying in the ledger is the memorable moment. That's the line judges repeat back.
+- Import error: the venv is not active. `source .venv/bin/activate`
+  and rerun; the demo needs nothing beyond the stdlib core.
+- Anything else: fall back to `python examples/quickstart.py`
+  (rejected overspend stays in the log as evidence) and
+  `python examples/handoff_quickstart.py` (Agent B recovers Agent
+  A's state from the world name alone). Same story, smaller beats.
