@@ -2,7 +2,7 @@
 
 import pytest
 
-from world import AgentState, Decision, World, save_state
+from world import AgentState, Decision, Evidence, World, save_state
 from world.provenance import reconstruct_provenance
 
 
@@ -111,3 +111,53 @@ def test_packet_from_state_rejects_string_section(field_name):
     setattr(state, field_name, "do the thing")
     with pytest.raises(TypeError):
         packet_from_state(state, state_version=1)
+
+
+def test_validate_state_rejects_duplicate_link_entries():
+    from world.handoff import Claim, Task, validate_state
+
+    cases = [
+        AgentState(
+            objective="o",
+            evidence=[Evidence("x", id="e1")],
+            decisions=[Decision("d", id="d1", evidence_ids=["e1", "e1"])],
+        ),
+        AgentState(
+            objective="o",
+            claims=[Claim("c", id="c1")],
+            decisions=[Decision("d", id="d1", claim_ids=["c1", "c1"])],
+        ),
+        AgentState(
+            objective="o",
+            evidence=[Evidence("x", id="e1")],
+            claims=[Claim("c", id="c1", evidence_ids=["e1", "e1"])],
+        ),
+        AgentState(
+            objective="o",
+            tasks=[Task("a", id="t1"), Task("b", id="t2", depends_on=["t1", "t1"])],
+        ),
+        AgentState(
+            objective="o",
+            decisions=[Decision("d", id="d1")],
+            tasks=[Task("b", id="t2", serves=["d1", "d1"])],
+        ),
+    ]
+    for state in cases:
+        with pytest.raises(ValueError, match="duplicate"):
+            validate_state(state)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        AgentState(objective="o\ud800"),
+        AgentState(objective="o", decisions=[Decision("d\ud800", id="d1")]),
+        AgentState(objective="o", next_actions=["a\ud800"]),
+        AgentState(objective="o", evidence=[Evidence("x", id="e\ud800")]),
+    ],
+)
+def test_validate_state_rejects_lone_surrogates(state):
+    from world.handoff import validate_state
+
+    with pytest.raises(ValueError, match="lone surrogates"):
+        validate_state(state)

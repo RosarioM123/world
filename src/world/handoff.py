@@ -938,6 +938,10 @@ def validate_state(state: AgentState) -> None:
       itself invalidate the mark; challenge flows move such claims
       to ``"disputed"`` when the challenge is recorded.)
 
+    - no link list (``evidence_ids``, ``claim_ids``,
+      ``depends_on``, ``serves``) carries a duplicate entry, and no
+      string anywhere in the state carries a lone surrogate.
+
     Before all of these, the state must roundtrip through its stored
     form (see :func:`_require_roundtrip`), so post-construction
     mutation cannot commit a snapshot that would not reload.
@@ -945,6 +949,51 @@ def validate_state(state: AgentState) -> None:
     if not isinstance(state, AgentState):
         raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
     _require_roundtrip(state)
+    # Lone surrogates anywhere in state strings: they cannot be
+    # stored or rendered, and used to pass validation only to fail
+    # later at the ledger write naming the wrong field.
+    def _check_surrogates(value: Any, path: str) -> None:
+        if isinstance(value, str):
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError(
+                    f"{path} must not contain lone surrogates"
+                ) from None
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                _check_surrogates(item, f"{path}.{key}")
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                _check_surrogates(item, f"{path}[{index}]")
+
+    _check_surrogates(state.to_dict(), "state")
+    # Duplicate link entries inflate every count over the link
+    # list and read as two independent links where one was meant.
+    for owner, links in (
+        *(
+            (f"decision {d.id or d.text!r} evidence_ids", d.evidence_ids)
+            for d in state.decisions
+        ),
+        *(
+            (f"decision {d.id or d.text!r} claim_ids", d.claim_ids)
+            for d in state.decisions
+        ),
+        *(
+            (f"claim {c.id or c.text!r} evidence_ids", c.evidence_ids)
+            for c in state.claims
+        ),
+        *(
+            (f"task {t.id or t.title!r} depends_on", t.depends_on)
+            for t in state.tasks
+        ),
+        *((f"task {t.id or t.title!r} serves", t.serves) for t in state.tasks),
+    ):
+        seen_links: set[str] = set()
+        for link in links:
+            if link in seen_links:
+                raise ValueError(f"{owner} carries duplicate link {link!r}")
+            seen_links.add(link)
     decision_ids: set[str] = set()
     for d in state.decisions:
         if d.id:
