@@ -363,6 +363,15 @@ def _prepare_receipt(receipt: Any) -> tuple[str, str, dict[str, Any]]:
 def _validate_prune_timestamp(timestamp: Any) -> float:
     if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
         raise TypeError("prune timestamp must be a number")
+    # Plain copy before any comparison or conversion: a float
+    # subclass with lying __lt__/__gt__, or an int subclass whose
+    # __float__ returns 1e308, deleted every receipt when the
+    # caller asked to prune before 0.
+    timestamp = (
+        float.__float__(timestamp)
+        if isinstance(timestamp, float)
+        else int.__int__(timestamp)
+    )
     if isinstance(timestamp, float):
         if not math.isfinite(timestamp):
             raise ValueError("prune timestamp must be finite")
