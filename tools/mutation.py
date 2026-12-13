@@ -228,10 +228,17 @@ class _Apply(ast.NodeTransformer):
         return node
 
     def visit_Constant(self, node: ast.Constant) -> ast.AST:
-        if isinstance(node.value, bool) and self._hit(node):
-            node.value = not node.value
-        elif isinstance(node.value, int) and self._hit(node):
-            node.value = node.value + 1
+        # One _hit per constant site. bool is a subclass of int,
+        # so branching on both with separate _hit calls counted
+        # every bool literal twice in apply while enumeration
+        # counted it once, shifting every later mutant onto the
+        # wrong site under the enumerated label.
+        if isinstance(node.value, bool):
+            if self._hit(node):
+                node.value = not node.value
+        elif isinstance(node.value, int):
+            if self._hit(node):
+                node.value = node.value + 1
         return node
 
 
