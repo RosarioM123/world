@@ -177,6 +177,62 @@ CREATE TABLE IF NOT EXISTS field_keys (
 """
 
 
+# Expected core table definitions, validated on every connect:
+# (column, declared type, notnull, pk position, default) in order.
+# notnull None accepts either spelling for a primary-key column:
+# SQLite reports 0 for TEXT PRIMARY KEY without explicit NOT NULL,
+# which is how every database created so far spells it. A planted
+# table that merely shares the name (no primary key, no status
+# CHECK, extra unique constraint, collation, generated column)
+# used to pass CREATE TABLE IF NOT EXISTS and then serve duplicate
+# seq rows that both verified; the definition itself is now the
+# gate. checkpoints.pinned_hash is optional: databases from before
+# Prompt 3 F3a lack it and gain it by migration at open.
+_CORE_TABLE_COLUMNS: dict[
+    str, tuple[tuple[str, str, int | None, int, str | None], ...]
+] = {
+    "versions": (
+        ("seq", "INTEGER", None, 1, None),
+        ("timestamp", "TEXT", 1, 0, None),
+        ("actor", "TEXT", 0, 0, None),
+        ("note", "TEXT", 1, 0, "''"),
+        ("state", "TEXT", 1, 0, None),
+        ("status", "TEXT", 1, 0, "'COMMITTED'"),
+        ("prev_hash", "TEXT", 1, 0, None),
+        ("hash", "TEXT", 1, 0, None),
+    ),
+    "checkpoints": (
+        ("name", "TEXT", None, 1, None),
+        ("seq", "INTEGER", 1, 0, None),
+        ("timestamp", "TEXT", 1, 0, None),
+        ("pinned_hash", "TEXT", 0, 0, None),
+    ),
+    "idempotency": (
+        ("key", "TEXT", None, 1, None),
+        ("seq", "INTEGER", 1, 0, None),
+    ),
+    "world_meta": (
+        ("key", "TEXT", None, 1, None),
+        ("value", "TEXT", 1, 0, None),
+    ),
+    "field_keys": (
+        ("key_id", "TEXT", None, 1, None),
+        ("seq", "INTEGER", 0, 0, None),
+        ("field", "TEXT", 1, 0, None),
+        ("wrapped_key", "TEXT", 1, 0, None),
+        ("key_fp", "TEXT", 1, 0, None),
+        ("created_at", "TEXT", 1, 0, None),
+    ),
+}
+_CORE_TABLE_FKS: dict[str, tuple[tuple[str, str, str], ...]] = {
+    "versions": (),
+    "checkpoints": (("versions", "seq", "seq"),),
+    "idempotency": (("versions", "seq", "seq"),),
+    "world_meta": (),
+    "field_keys": (),
+}
+
+
 class ConflictError(Exception):
     """Raised when ``expected_version`` does not match the current version."""
 
@@ -1140,9 +1196,8 @@ class World:
             ) from e
         self._path = base / f"{name}.db"
         self._invariants = tuple(invariants or ())
-        with closing(self._connect()) as cx:
+        with closing(self._connect(_require_tables=False)) as cx:
             cx.executescript(_SCHEMA)
-            self._world_id = self._init_world_id(cx)
             # Migration for databases created before Prompt 3 F3a: the
             # checkpoints table gains a pinned_hash column. Additive
             # only; existing rows keep NULL (unverified) pins.
@@ -1150,6 +1205,8 @@ class World:
             if "pinned_hash" not in cols:
                 cx.execute("ALTER TABLE checkpoints ADD COLUMN pinned_hash TEXT")
                 cx.commit()
+            self._validate_schema_objects(cx)
+            self._world_id = self._init_world_id(cx)
 
     @staticmethod
     def _init_world_id(cx: sqlite3.Connection) -> str:
@@ -1233,7 +1290,7 @@ class World:
     def path(self) -> Path:
         return self._path
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self, *, _require_tables: bool = True) -> sqlite3.Connection:
         cx = sqlite3.connect(self._path)
         # Set the busy timeout before anything that can block on a
         # write lock (journal_mode included): the Python default is
@@ -1260,15 +1317,30 @@ class World:
                 time.sleep(0.1)
         cx.row_factory = sqlite3.Row
         try:
-            self._validate_schema_objects(cx)
+            self._validate_schema_objects(cx, require_tables=_require_tables)
         except BaseException:
             cx.close()
             raise
         return cx
 
     @staticmethod
-    def _validate_schema_objects(cx: sqlite3.Connection) -> None:
-        """Reject planted triggers, views, and indexes, fail closed.
+    def _validate_schema_objects(
+        cx: sqlite3.Connection, *, require_tables: bool = True
+    ) -> None:
+        """Reject planted schema objects and table definitions.
+
+        Core table definitions must match _CORE_TABLE_COLUMNS
+        exactly (columns, types, primary keys, defaults, foreign
+        keys, the versions status CHECK, no collations, generated
+        columns, extra unique constraints, or WITHOUT ROWID): a
+        planted versions table without its primary key let two
+        seq-1 rows both verify, and CREATE TABLE IF NOT EXISTS
+        never repaired it. Missing core tables are only allowed
+        before schema creation at first open (require_tables
+        False); afterwards a dropped core table is tampering, not
+        a raw sqlite error waiting at the next query.
+
+        Also reject planted triggers, views, and indexes, fail closed.
 
         A trigger on ``versions`` (or checkpoints, idempotency,
         field_keys, world_meta) can rewrite or delete rows inside
@@ -1296,6 +1368,7 @@ class World:
             f"unexpected {row['type']} {row['name']!r} on {row['tbl_name']!r}"
             for row in rows
         ]
+        problems.extend(World._core_table_problems(cx, require_tables))
         if problems:
             raise ValueError(
                 "world database schema validation failed: "
@@ -1303,6 +1376,100 @@ class World:
                 + " (planted schema objects are refused; inspect "
                 "sqlite_master and remove them out of band)"
             )
+
+    @staticmethod
+    def _core_table_problems(cx: sqlite3.Connection, require_tables: bool) -> list[str]:
+        problems: list[str] = []
+        present = {
+            row["name"]: row["sql"]
+            for row in cx.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+        for table, expected in _CORE_TABLE_COLUMNS.items():
+            if table not in present:
+                if require_tables:
+                    problems.append(f"core table {table!r} is missing")
+                continue
+            sql = present[table] or ""
+            lowered = sql.lower()
+            for marker in ("collate", "without rowid", "autoincrement"):
+                if marker in lowered:
+                    problems.append(f"table {table!r} uses {marker}")
+            checks = len(re.findall(r"check\s*\(", lowered))
+            if table == "versions":
+                if not re.search(
+                    r"check\s*\(\s*status\s+in\s*"
+                    r"\(\s*'committed'\s*,\s*'rejected'\s*\)\s*\)",
+                    lowered,
+                ):
+                    problems.append(
+                        "table 'versions' lacks the status CHECK constraint"
+                    )
+                elif checks != 1:
+                    problems.append("table 'versions' has extra CHECK constraints")
+            elif checks:
+                problems.append(f"table {table!r} has unexpected CHECK constraints")
+            actual = [
+                (
+                    row["name"],
+                    (row["type"] or "").upper(),
+                    row["notnull"],
+                    row["pk"],
+                    row["dflt_value"],
+                    row["hidden"],
+                )
+                for row in cx.execute(f"PRAGMA table_xinfo({table})")
+            ]
+            want = list(expected)
+            if table == "checkpoints" and len(actual) == len(want) - 1:
+                want = want[:-1]  # pre-F3a: pinned_hash not yet migrated
+            if len(actual) != len(want):
+                problems.append(
+                    f"table {table!r} has columns "
+                    f"{[c[0] for c in actual]}, expected {[c[0] for c in want]}"
+                )
+            else:
+                for got, exp in zip(actual, want, strict=True):
+                    name, typ, notnull, pk, dflt, hidden = got
+                    e_name, e_typ, e_notnull, e_pk, e_dflt = exp
+                    if (
+                        name != e_name
+                        or typ != e_typ
+                        or pk != e_pk
+                        or dflt != e_dflt
+                        or hidden != 0
+                        or (e_notnull is not None and notnull != e_notnull)
+                    ):
+                        problems.append(
+                            f"table {table!r} column {name!r} is "
+                            f"({typ}, notnull={notnull}, pk={pk}, "
+                            f"default={dflt!r}, hidden={hidden}), expected "
+                            f"({e_typ}, notnull={e_notnull}, pk={e_pk}, "
+                            f"default={e_dflt!r})"
+                        )
+            fks = tuple(
+                (row["table"], row["from"], row["to"])
+                for row in cx.execute(f"PRAGMA foreign_key_list({table})")
+            )
+            fk_actions = {
+                (row["on_update"], row["on_delete"])
+                for row in cx.execute(f"PRAGMA foreign_key_list({table})")
+            }
+            if fks != _CORE_TABLE_FKS[table] or (
+                fk_actions and fk_actions != {("NO ACTION", "NO ACTION")}
+            ):
+                problems.append(
+                    f"table {table!r} foreign keys {fks} {sorted(fk_actions)}, "
+                    f"expected {_CORE_TABLE_FKS[table]}"
+                )
+            for row in cx.execute(f"PRAGMA index_list({table})"):
+                if row["origin"] != "pk" or not row["unique"]:
+                    problems.append(
+                        f"table {table!r} has unexpected index "
+                        f"{row['name']!r} (origin {row['origin']!r})"
+                    )
+        return problems
 
     def _latest_committed(self, cx: sqlite3.Connection) -> sqlite3.Row | None:
         return cx.execute(
