@@ -459,6 +459,11 @@ def bootstrap_mean_ci(
         raise TypeError("confidence must be a number")
     if not 0.0 < confidence < 1.0:
         raise ValueError("confidence must lie between 0 and 1")
+    if all(value == clean[0] for value in clean):
+        # Every resample mean is the constant; rounding it to 12
+        # decimals produced an interval excluding the sample mean
+        # for constants beyond that precision.
+        return (clean[0], clean[0])
     rng = random.Random(seed)
     n = len(clean)
     means = sorted(

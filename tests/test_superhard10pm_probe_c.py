@@ -122,3 +122,10 @@ def test_bench_task_deepcopy_and_pickle_roundtrip_stay_immutable():
             clone.ground_truth[key].append("x")
         with pytest.raises(TypeError, match="immutable"):
             clone.ground_truth["new"] = ["x"]
+
+
+def test_bootstrap_ci_constant_input_returns_exact_value():
+    from world.benchmarks import bootstrap_mean_ci
+
+    for value in (5e-13, 0.12345678901249, 0.9999999999999):
+        assert bootstrap_mean_ci([value, value, value]) == (value, value)
