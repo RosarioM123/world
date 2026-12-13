@@ -180,6 +180,115 @@ def _targets(
                     yield path, value
 
 
+def _pattern_matches(doc: Any, parts: list[str]) -> Iterator[tuple[_Path, Any, bool]]:
+    """Yield (path, value, shadowed) for a pattern over ``doc``.
+
+    Exact matches resolve part by part. A match is *shadowed* when
+    resolution only succeeds by seeing through a restructured
+    parent: a non-numeric part meeting a list descends into the
+    elements retrying the same part (``a.b`` over
+    ``{"a": [{"b": -100}]}``), and a scalar standing where the
+    pattern still has parts left blocks the path (``a.b`` over
+    ``{"a": 0}``). Shadowed matches are where scoped invariants
+    used to go blind: the field was present in every sense that
+    matters, just not at the exact structural location, so one
+    restructuring step bridged monotonic decreases and hid
+    negatives and kind changes.
+    """
+    stack: list[tuple[Any, int, _Path, bool]] = [(doc, 0, (), False)]
+    while stack:
+        node, index, pfx, shadowed = stack.pop()
+        if index == len(parts):
+            yield pfx, node, shadowed
+            continue
+        head = parts[index]
+        if head == "*":
+            if isinstance(node, dict):
+                children: Any = list(node.items())
+            elif isinstance(node, list):
+                children = list(enumerate(node))
+            else:
+                yield pfx, node, True
+                continue
+            for key, value in reversed(children):
+                stack.append((value, index + 1, pfx + (key,), shadowed))
+        elif isinstance(node, dict):
+            if head in node:
+                stack.append((node[head], index + 1, pfx + (head,), shadowed))
+            # Absent key: the field is genuinely not there (removal
+            # or never set), not shadowed.
+        elif isinstance(node, list):
+            if _is_index_part(head):
+                if int(head) < len(node):
+                    stack.append(
+                        (node[int(head)], index + 1, pfx + (int(head),), shadowed)
+                    )
+            else:
+                # Restructured parent: the named field can only be
+                # inside the elements now. Descend transparently
+                # and mark anything found as shadowed.
+                for i in reversed(range(len(node))):
+                    stack.append((node[i], index, pfx + (i,), True))
+        else:
+            # A scalar where the pattern expects a container blocks
+            # the path; the scalar itself is the shadow target.
+            yield pfx, node, True
+
+
+def _shadow_targets(
+    new: dict[str, Any], paths: tuple[str, ...]
+) -> Iterator[tuple[_Path, Any]]:
+    """Shadowed matches for scoped patterns, containers expanded."""
+    for pattern in paths:
+        for path, value, shadowed in _pattern_matches(new, pattern.split(".")):
+            if not shadowed:
+                continue
+            yield path, value
+            if isinstance(value, (dict, list)):
+                yield from _walk_descendants(value, path)
+
+
+def _check_not_restructured(
+    old: dict[str, Any], new: dict[str, Any], paths: tuple[str, ...], label: str
+) -> None:
+    """Reject scoped paths hidden by a restructured parent.
+
+    Two shapes: the field survives only as a shadowed match in the
+    new state (list parent, scalar parent), or it resolved in the
+    old state and an ancestor changed kind in the new state while
+    the field itself vanished (``{"a": {"b": 10}}`` to
+    ``{"a": []}``). Plain removal under an unchanged ancestor
+    stays ignored, as documented; removal is the caller's
+    explicit act, restructuring is how a decrease or kind change
+    was bridged past judgment in two steps.
+    """
+    for pattern in paths:
+        parts = pattern.split(".")
+        for path, _value, shadowed in _pattern_matches(new, parts):
+            if shadowed:
+                raise InvariantViolation(
+                    f"{label}: {_display(path)} is shadowed by a "
+                    f"restructured parent for scoped path {pattern!r}; "
+                    "the field must stay at its structural location"
+                )
+        for path, _value in _resolve(old, parts):
+            if _lookup(new, path) is not _MISSING:
+                continue
+            for depth in range(1, len(path)):
+                prefix = path[:depth]
+                old_node = _lookup(old, prefix)
+                new_node = _lookup(new, prefix)
+                if new_node is _MISSING:
+                    continue
+                if _kind(old_node) != _kind(new_node):
+                    raise InvariantViolation(
+                        f"{label}: {_display(prefix)} changed "
+                        f"{_kind(old_node)} -> {_kind(new_node)} while "
+                        f"scoped path {pattern!r} was set; restructuring "
+                        "a parent cannot bridge judgment"
+                    )
+
+
 def _lookup(doc: Any, path: _Path) -> Any:
     """Value at an exact tuple path in ``doc``, or _MISSING.
 
@@ -273,9 +382,18 @@ def no_negative(*paths: str) -> Invariant:
     paths = _validate_paths(paths)
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
+        # Shadow targets included: a negative one list level below
+        # a restructured parent is still the scoped field's value
+        # in hiding, not an unrelated number.
         for path, value in _targets(new, paths):
             if _is_number(value) and value < 0:
                 raise InvariantViolation(f"no_negative: {_display(path)} = {value}")
+        for path, value in _shadow_targets(new, paths):
+            if _is_number(value) and value < 0:
+                raise InvariantViolation(
+                    f"no_negative: {_display(path)} = {value} "
+                    "(shadowed by a restructured parent)"
+                )
 
     return check
 
@@ -302,6 +420,7 @@ def monotonic(*paths: str, strict: bool = False) -> Invariant:
         raise TypeError(f"strict must be a bool, got {type(strict).__name__}")
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
+        _check_not_restructured(old, new, paths, "monotonic")
         for path, new_value in _targets(new, paths):
             old_value = _lookup(old, path)
             if old_value is _MISSING:
@@ -333,6 +452,7 @@ def type_stable(*paths: str) -> Invariant:
     paths = _validate_paths(paths)
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
+        _check_not_restructured(old, new, paths, "type_stable")
         for path, new_value in _targets(new, paths):
             old_value = _lookup(old, path)
             if old_value is _MISSING:
@@ -398,6 +518,12 @@ def finite_numbers(*paths: str) -> Invariant:
             # OverflowError and no REJECTED row.
             if isinstance(value, float) and not math.isfinite(value):
                 raise InvariantViolation(f"finite_numbers: {_display(path)} = {value}")
+        for path, value in _shadow_targets(new, paths):
+            if isinstance(value, float) and not math.isfinite(value):
+                raise InvariantViolation(
+                    f"finite_numbers: {_display(path)} = {value} "
+                    "(shadowed by a restructured parent)"
+                )
 
     return check
 
