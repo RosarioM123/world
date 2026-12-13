@@ -409,3 +409,79 @@ def test_invalid_utf8_body_planted_after_open_clean_errors(tmp_path):
             len(store)
     finally:
         store.close()
+
+
+# --- Bug 18: concurrent first open and external write locks --------
+
+
+def test_sqlite_store_sets_busy_timeout_and_wal(tmp_path):
+    with SqliteReceiptStore(tmp_path / "r.db") as store:
+        # Mirrors World._connect: 30 s busy timeout, WAL journal.
+        assert store._conn.execute("PRAGMA busy_timeout").fetchone()[0] == 30_000
+        assert store._conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_concurrent_first_open_of_same_new_file(tmp_path):
+    import threading
+
+    for trial in range(12):
+        path = tmp_path / f"r{trial}.db"
+        barrier = threading.Barrier(8)
+        stores = []
+        errors = []
+
+        def opener():
+            barrier.wait()
+            try:
+                stores.append(SqliteReceiptStore(path))
+            except Exception as exc:  # noqa: BLE001 - collected and asserted
+                errors.append(exc)
+
+        threads = [threading.Thread(target=opener) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        try:
+            assert errors == []
+            assert len(stores) == 8
+            stores[0].record({"idempotency_key": "k1", "amt": 1})
+            assert stores[1].get("k1") == {"idempotency_key": "k1", "amt": 1}
+        finally:
+            for store in stores:
+                store.close()
+
+
+def test_record_under_external_write_lock_rolls_back(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "r.db"
+    store = SqliteReceiptStore(path)
+    try:
+        # Shorten the wait so the test does not sit out the full
+        # 30 s busy timeout; the rollback behavior is the point.
+        store._conn.execute("PRAGMA busy_timeout = 100")
+        external = sqlite3.connect(str(path))
+        external.execute("BEGIN IMMEDIATE")
+        external.execute(
+            "INSERT INTO receipts VALUES ('x', ?, 0)", (_body("x"),)
+        )
+        try:
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                store.record({"idempotency_key": "k1", "amt": 1})
+            # The failed INSERT must not leave the connection inside
+            # a transaction that a later commit could flush.
+            assert store._conn.in_transaction is False
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                store.prune_before(0)
+            assert store._conn.in_transaction is False
+        finally:
+            external.rollback()
+            external.close()
+        assert store.record({"idempotency_key": "k1", "amt": 1}) == {
+            "idempotency_key": "k1",
+            "amt": 1,
+        }
+        assert len(store) == 1
+    finally:
+        store.close()

@@ -32,7 +32,7 @@ import threading
 import time
 from typing import Any, Protocol, Self
 
-from .core import _deepcopy_state
+from .core import _BUSY_TIMEOUT_MS, _deepcopy_state
 
 
 class ReceiptConflictError(Exception):
@@ -588,17 +588,37 @@ class SqliteReceiptStore:
         self._lock = threading.RLock()
         self._closed = False
         self._conn = sqlite3.connect(str(self._path), check_same_thread=False)
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS receipts ("
-            # NOT NULL explicitly: a bare TEXT PRIMARY KEY in a
-            # rowid table still admits NULL keys, and each NULL row
-            # is invisible evidence no lookup can ever find.
-            "idempotency_key TEXT PRIMARY KEY NOT NULL, "
-            "receipt_json TEXT NOT NULL, "
-            "recorded_at REAL NOT NULL)"
-        )
-        self._conn.commit()
+        try:
+            # Mirror World._connect: set the busy timeout before
+            # anything that can block on a write lock, and retry
+            # the WAL switch, which SQLite can refuse at once with
+            # "database is locked" (without honouring the busy
+            # timeout) when several handles first-open the same new
+            # file at the same time. Once in WAL mode the pragma is
+            # a no-op, so the retry converges.
+            self._conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+            for attempt in range(50):
+                try:
+                    self._conn.execute("PRAGMA journal_mode=WAL")
+                    break
+                except sqlite3.OperationalError as exc:
+                    if "locked" not in str(exc) or attempt == 49:
+                        raise
+                    time.sleep(0.1)
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS receipts ("
+                # NOT NULL explicitly: a bare TEXT PRIMARY KEY in a
+                # rowid table still admits NULL keys, and each NULL row
+                # is invisible evidence no lookup can ever find.
+                "idempotency_key TEXT PRIMARY KEY NOT NULL, "
+                "receipt_json TEXT NOT NULL, "
+                "recorded_at REAL NOT NULL)"
+            )
+            self._conn.commit()
+        except BaseException:
+            self._conn.close()
+            self._closed = True
+            raise
         # An incompatible pre-existing table makes CREATE a no-op
         # and every later operation fail late and confusingly.
         # Validate the schema now, at open.
@@ -770,6 +790,13 @@ class SqliteReceiptStore:
                         "original preserved"
                     ) from None
                 return existing
+            except sqlite3.Error:
+                # A lock timeout mid-INSERT leaves the connection
+                # inside a transaction; roll back so the failure
+                # cannot be flushed by a later commit and the next
+                # operation starts clean.
+                self._conn.rollback()
+                raise
             return parsed
 
     def get(self, idempotency_key: str) -> dict[str, Any] | None:
@@ -795,6 +822,8 @@ class SqliteReceiptStore:
 
     def prune_before(self, timestamp: float) -> int:
         """Delete receipts recorded before ``timestamp``; return count."""
+        import sqlite3
+
         timestamp = _validate_prune_timestamp(timestamp)
         with self._lock:
             self._require_open()
@@ -802,10 +831,16 @@ class SqliteReceiptStore:
             # prune-immune or would be silently destroyed, and
             # either way pruning around it hides corrupt evidence.
             self._validate_all_rows()
-            cur = self._conn.execute(
-                "DELETE FROM receipts WHERE recorded_at < ?", (timestamp,)
-            )
-            self._conn.commit()
+            try:
+                cur = self._conn.execute(
+                    "DELETE FROM receipts WHERE recorded_at < ?", (timestamp,)
+                )
+                self._conn.commit()
+            except sqlite3.Error:
+                # Same rollback discipline as record: a lock
+                # timeout must not leave an open transaction.
+                self._conn.rollback()
+                raise
             return cur.rowcount
 
     def __len__(self) -> int:
