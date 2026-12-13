@@ -815,3 +815,25 @@ def test_c15_render_packet_text_escapes_control_characters():
     # Escaped, not silently dropped: the attempt stays visible.
     assert "real\\x1b[2K\\x1b[1Gspoofed" in text
     assert "tab here" in text
+
+
+def test_c16_fallback_artifacts_omit_empty_evidence_ids():
+    from world.handoff import AgentState, Evidence, packet_from_state
+
+    state = AgentState(
+        objective="o",
+        evidence=[Evidence("a", source="src"), Evidence("b", source="src")],
+    )
+    assert packet_from_state(state, state_version=1)["artifacts"] == [
+        {"reference": "src", "evidence_ids": []}
+    ]
+    mixed = AgentState(
+        objective="o",
+        evidence=[
+            Evidence("a", source="src"),
+            Evidence("b", source="src", id="e1"),
+        ],
+    )
+    assert packet_from_state(mixed, state_version=1)["artifacts"] == [
+        {"reference": "src", "evidence_ids": ["e1"]}
+    ]

@@ -1990,7 +1990,12 @@ def packet_from_state(
     seen_sources: dict[str, list[str]] = {}
     for e in state.evidence:
         if e.source:
-            seen_sources.setdefault(e.source, []).append(e.id)
+            ids = seen_sources.setdefault(e.source, [])
+            # Anonymous evidence has no id to cite: appending ""
+            # fabricated duplicate empty evidence ids. Dedupe
+            # repeats, preserving first-seen order.
+            if e.id and e.id not in ids:
+                ids.append(e.id)
     if state.artifacts:
         artifacts: list[dict[str, Any]] = [a.to_dict() for a in state.artifacts]
     else:
