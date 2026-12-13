@@ -354,3 +354,59 @@ def test_planted_core_table_variants_refused(tmp_path):
     cx.close()
     with pytest.raises(ValueError, match="schema"):
         World("w", dir=str(d2))
+
+
+
+def test_redact_field_scan_and_delete_are_atomic(tmp_path):
+    import threading
+
+    master = b"m" * 32
+    d = str(tmp_path)
+    w = World("w", dir=d)
+    w.update_encrypted(master, {"secret": "old"}, ["secret"])
+
+    # A concurrent writer commits a fresh encrypted secret after
+    # redact_field's scan and before its delete. Scan and delete
+    # must be one write transaction: the writer either lands
+    # before the sweep (and is swept) or blocks until the sweep
+    # commits (a genuinely new write after redaction). Landing
+    # between scan and delete left a decryptable envelope behind
+    # a successful receipt.
+    orig = World._redact_keys
+    writer_done = threading.Event()
+    writer_result = {}
+    order = []
+
+    def writer():
+        try:
+            writer_result["seq"] = World("w", dir=d).update_encrypted(
+                master, {"secret": "new"}, ["secret"]
+            )
+            order.append("writer")
+        except Exception as e:  # noqa: BLE001 - asserted below
+            writer_result["err"] = e
+        finally:
+            writer_done.set()
+
+    def interleaved(self, items, master_key, **kw):
+        t = threading.Thread(target=writer)
+        t.start()
+        # With scan and delete atomic, the writer blocks on the
+        # write lock here; without, it commits in this window.
+        writer_done.wait(2)
+        order.append("delete")
+        return orig(self, items, master_key, **kw)
+
+    World._redact_keys = interleaved
+    try:
+        receipts = w.redact_field("secret", master)
+    finally:
+        World._redact_keys = orig
+    assert writer_done.wait(10)
+    assert "err" not in writer_result
+    assert [r["seq"] for r in receipts] == [1]
+    assert w.redaction_status(1, "secret") == "redacted"
+    # The writer serialized after the delete, never before it
+    # while escaping the sweep.
+    assert order == ["delete", "writer"]
+    assert writer_result["seq"] == 2
