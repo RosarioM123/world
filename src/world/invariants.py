@@ -105,26 +105,33 @@ def _walk_leaves(doc: Any) -> Iterator[tuple[_Path, Any]]:
             yield pfx, node
 
 
-def _walk_targets(doc: Any, pfx: _Path = ()) -> Iterator[tuple[_Path, Any]]:
-    """Leaves under ``doc``, plus empty containers as targets.
+def _walk_descendants(doc: Any, pfx: _Path) -> Iterator[tuple[_Path, Any]]:
+    """Every node below ``doc``: containers and leaves alike.
 
-    An empty dict/list has no leaves, so a plain leaf walk made
-    ``{"a": 1} -> {"a": {}}`` invisible to type_stable: the field
-    changed kind but produced no target. Empty containers yield
-    themselves so kind checks see them; numeric checks ignore
-    non-numbers as before.
+    Scoped patterns used to yield only leaves (plus empty
+    containers) under the named container, so a nested container
+    was never itself a target: ``type_stable("a")`` missed
+    ``a.b`` dict -> list and ``monotonic("a")`` missed a number at
+    ``a.b`` hidden under a container, both of which the unscoped
+    walk catches. Yielding every descendant node makes the scoped
+    form at least as strong as the unscoped form inside the
+    covered subtree. Numeric checks ignore the extra container
+    targets as before.
     """
-    stack: list[tuple[Any, _Path]] = [(doc, pfx)]
+    stack: list[tuple[Any, _Path]] = []
+    if isinstance(doc, dict):
+        stack.extend((doc[k], pfx + (k,)) for k in reversed(list(doc.keys())))
+    elif isinstance(doc, list):
+        stack.extend((doc[i], pfx + (i,)) for i in reversed(range(len(doc))))
     while stack:
         node, path = stack.pop()
-        if isinstance(node, dict) and node:
+        yield path, node
+        if isinstance(node, dict):
             for key in reversed(list(node.keys())):
                 stack.append((node[key], path + (key,)))
-        elif isinstance(node, list) and node:
+        elif isinstance(node, list):
             for i in reversed(range(len(node))):
                 stack.append((node[i], path + (i,)))
-        else:
-            yield path, node
 
 
 def _walk_all(doc: Any) -> Iterator[tuple[_Path, Any]]:
@@ -169,8 +176,7 @@ def _targets(
                     # change even though {} has no leaves). Yield
                     # the container, then descend.
                     yield path, value
-                    if value:
-                        yield from _walk_targets(value, path)
+                    yield from _walk_descendants(value, path)
                 else:
                     yield path, value
 
