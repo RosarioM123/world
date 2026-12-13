@@ -2246,9 +2246,82 @@ def render_packet_text(packet: dict[str, Any]) -> str:
     present, and every lookup tolerates a packet written before a
     section existed: an older packet renders what it carries
     instead of raising ``KeyError``.
+
+    Stored text is escaped (backslash and parentheses)
+    before rendering: the structured suffixes the renderer adds,
+    such as ``(evidence: e1)`` after a decision rationale, must
+    not be imitable by free text, or a rationale that merely
+    mentions an evidence link renders identically to a decision
+    that actually cites it. Only the renderer's own punctuation
+    stays unescaped, so an unescaped ``(evidence: ...)`` in the
+    output is always a recorded link.
     """
     if not isinstance(packet, dict):
         raise TypeError(f"packet must be a dict, got {type(packet).__name__}")
+
+    def esc_text(value: str) -> str:
+        return value.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    def esc_value(value: Any, depth: int = 0) -> Any:
+        if isinstance(value, str):
+            return esc_text(value)
+        if depth > 4:
+            return value
+        if isinstance(value, list):
+            return [esc_value(item, depth + 1) for item in value]
+        if isinstance(value, dict):
+            return {
+                esc_text(key) if isinstance(key, str) else key: esc_value(
+                    item, depth + 1
+                )
+                for key, item in value.items()
+            }
+        return value
+
+    def id_list(values: list[str]) -> str:
+        # A comma inside one id must not read as two ids.
+        return ", ".join(value.replace(",", "\\,") for value in values)
+
+    # Escape a shallow copy; the caller's packet is not mutated.
+    # Malformed shapes pass through untouched so the validation
+    # below raises its usual clean errors. Transaction payload
+    # and receipt stay verbatim JSON (structured already); their
+    # scalar labels are escaped like everything else.
+    packet = dict(packet)
+    for _scalar in ("format", "world", "objective", "next_action"):
+        if isinstance(packet.get(_scalar), str):
+            packet[_scalar] = esc_text(packet[_scalar])
+    for _section in (
+        "completed_work",
+        "remaining_tasks",
+        "dropped_tasks",
+        "decisions",
+        "evidence",
+        "claims",
+        "sources",
+        "verifications",
+        "assumptions",
+        "artifacts",
+        "known_errors",
+        "reverification_triggers",
+        "unresolved_questions",
+        "stale_evidence",
+        "next_actions",
+        "dependencies",
+        "projection",
+    ):
+        if _section in packet:
+            packet[_section] = esc_value(packet[_section])
+    if isinstance(packet.get("transactions"), list):
+        packet["transactions"] = [
+            {
+                key: (value if key in ("payload", "receipt") else esc_value(value))
+                for key, value in tx.items()
+            }
+            if isinstance(tx, dict)
+            else tx
+            for tx in packet["transactions"]
+        ]
 
     _STRING_SECTIONS = {
         "unresolved_questions",
@@ -2452,11 +2525,9 @@ def render_packet_text(packet: dict[str, Any]) -> str:
         lines.append("  (none)")
     for t in items("remaining_tasks"):
         deps = (
-            f" (depends on: {', '.join(t['depends_on'])})"
-            if t.get("depends_on")
-            else ""
+            f" (depends on: {id_list(t['depends_on'])})" if t.get("depends_on") else ""
         )
-        serves = f" (serves: {', '.join(t['serves'])})" if t.get("serves") else ""
+        serves = f" (serves: {id_list(t['serves'])})" if t.get("serves") else ""
         lines.append(
             f"  - [{t.get('id', '')}, {t.get('status', '')}, "
             f"owner {t.get('owner', '')}] {t.get('title', '')}{deps}{serves}"
@@ -2464,7 +2535,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
     if items("dropped_tasks"):
         lines.append("Dropped tasks:")
         for t in items("dropped_tasks"):
-            serves = f" (serves: {', '.join(t['serves'])})" if t.get("serves") else ""
+            serves = f" (serves: {id_list(t['serves'])})" if t.get("serves") else ""
             lines.append(
                 f"  - [{t.get('id', '')}, dropped, owner {t.get('owner', '')}] "
                 f"{t.get('title', '')}{serves}"
@@ -2474,11 +2545,11 @@ def render_packet_text(packet: dict[str, Any]) -> str:
         lines.append("  (none)")
     for d in items("decisions"):
         ev = (
-            f" (evidence: {', '.join(d['evidence_ids'])})"
+            f" (evidence: {id_list(d['evidence_ids'])})"
             if d.get("evidence_ids")
             else ""
         )
-        claims = f" (claims: {', '.join(d['claim_ids'])})" if d.get("claim_ids") else ""
+        claims = f" (claims: {id_list(d['claim_ids'])})" if d.get("claim_ids") else ""
         lines.append(
             f"  - [{d.get('id', '')}, {d.get('status', '')}] {d.get('text', '')} "
             f"-- why: {d.get('rationale', '')}{ev}{claims}"
@@ -2504,7 +2575,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
         lines.append("  (none)")
     for c in items("claims"):
         ev = (
-            f" (evidence: {', '.join(c['evidence_ids'])})"
+            f" (evidence: {id_list(c['evidence_ids'])})"
             if c.get("evidence_ids")
             else ""
         )
@@ -2558,8 +2629,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
     for a in items("artifacts"):
         if "reference" in a:
             lines.append(
-                f"  - {a['reference']} "
-                f"(evidence: {', '.join(a.get('evidence_ids', []))})"
+                f"  - {a['reference']} (evidence: {id_list(a.get('evidence_ids', []))})"
             )
         else:
             title = f" -- {a['title']}" if a.get("title") else ""
