@@ -1456,6 +1456,32 @@ def _require_str_list_fields(state: AgentState) -> None:
         _require_str_list(t.serves, f"tasks[{i}].serves")
 
 
+_DEFAULT_IGNORABLE_RANGES = (
+    (0x00AD, 0x00AD),
+    (0x061C, 0x061C),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x200B, 0x200F),
+    (0x2060, 0x2064),
+    (0x206A, 0x206F),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFF8),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D182),
+    (0xE0001, 0xE0001),
+    (0xE0020, 0xE007F),
+    (0xE0100, 0xE01EF),
+)
+
+
+def _is_default_ignorable(code: int) -> bool:
+    return any(low <= code <= high for low, high in _DEFAULT_IGNORABLE_RANGES)
+
+
 def _one_line(text: str, limit: int = 100) -> str:
     flat = " ".join(text.split())
     return flat if len(flat) <= limit else flat[: limit - 3] + "..."
@@ -2739,6 +2765,13 @@ def render_packet_text(packet: dict[str, Any]) -> str:
                 out.append(f"\\x{code:02x}")
             elif 0x202A <= code <= 0x202E or 0x2066 <= code <= 0x2069:
                 out.append(f"\\u{code:04x}")
+            elif _is_default_ignorable(code):
+                # Zero-width and other default-ignorable format
+                # characters make distinct ids render identically
+                # (e1 vs e1 + U+200B): a citation could point at
+                # the unaudited record while reading as the
+                # audited one. Escape them visibly everywhere.
+                out.append(f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}")
             else:
                 out.append(ch)
         return "".join(out)
