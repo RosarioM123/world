@@ -446,3 +446,27 @@ def test_provenance_rejects_duplicate_evidence_and_claim_ids(tmp_path):
             unsupported_conclusions(w)
         with pytest.raises(ValueError, match="duplicate claim id"):
             explain_decision(w, "d1")
+
+
+def test_provenance_corrupt_handoff_snapshot_raises_not_removal(world, tmp_path):
+    from world import save_state
+    from world.handoff import AgentState, Decision
+    from world.provenance import explain_decision, reconstruct_provenance
+
+    state = AgentState(objective="o", decisions=[Decision("d", id="d1")])
+    save_state(world, state, actor="a")
+    world.update({"handoff": "corrupt-string"}, actor="b")
+    save_state(world, state, actor="c")
+    with pytest.raises(TypeError, match="handoff"):
+        reconstruct_provenance(world)
+    with pytest.raises(TypeError, match="handoff"):
+        explain_decision(world, "d1")
+    # Pinned before the corrupt version still answers.
+    assert reconstruct_provenance(world, version=1)["decisions"]["d1"]["present"]
+    # An absent handoff key still means removal, not corruption.
+    other = World("absent", dir=tmp_path / "absent")
+    save_state(other, state, actor="a")
+    other.update({}, actor="b")
+    record = reconstruct_provenance(other)["decisions"]["d1"]
+    assert record["removed_seqs"] == [2]
+    assert not record["present"]

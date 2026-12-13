@@ -163,10 +163,15 @@ def _snapshots(
         if version is not None and seq > version:
             continue
         doc = w.state(version=seq)
-        raw = doc.get("handoff")
-        out.append(
-            (seq, row, AgentState.from_dict(raw) if isinstance(raw, dict) else None)
-        )
+        if "handoff" not in doc:
+            # Absent key: the handoff was removed at this version.
+            out.append((seq, row, None))
+        else:
+            # Present but not a dict is corruption, not removal:
+            # reading it as removal fabricated removed/reintroduced
+            # seqs. from_dict raises the same TypeError load_state
+            # raises for that version.
+            out.append((seq, row, AgentState.from_dict(doc["handoff"])))
     return out
 
 
