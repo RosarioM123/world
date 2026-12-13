@@ -336,3 +336,113 @@ def test_registry_constructor_rejects_mismatched_key_and_shared_key():
         ActorRegistry(_actors=[("alice", Actor("alice"))])
     valid = ActorRegistry(_actors={"alice": Actor("alice", roles={Role.VIEWER})})
     assert valid.actor_ids() == ["alice"]
+
+
+# --- 8: revocation during a callback is rechecked before the write ---
+
+
+def _registry():
+    from world.actors import Actor, ActorRegistry, Role
+
+    registry = ActorRegistry()
+    for name, role in [
+        ("alice", Role.CONTRIBUTOR),
+        ("bob", Role.APPROVER),
+        ("vera", Role.VERIFIER),
+        ("exec", Role.EXECUTOR),
+    ]:
+        registry.register(Actor(name, roles={role}))
+    return registry
+
+
+def _executing(world, registry, tx_id="t1"):
+    tx.propose(world, tx_id, "pay", {}, actor="alice", registry=registry)
+    tx.authorize(world, tx_id, actor="bob", registry=registry)
+    return tx.begin_execution(world, tx_id, actor="exec", registry=registry)
+
+
+def test_verify_rechecks_revocation_after_check_callback(world):
+    from world.actors import PermissionDenied
+
+    registry = _registry()
+    key = _executing(world, registry)
+    tx.record_observation(
+        world,
+        "t1",
+        {"idempotency_key": key, "ok": True},
+        actor="exec",
+        registry=registry,
+    )
+
+    def check(receipt, payload):
+        registry.revoke("vera")
+        return True
+
+    with pytest.raises(PermissionDenied, match="revoked"):
+        tx.verify(world, "t1", check, actor="vera", registry=registry)
+    assert tx.get_transaction(world, "t1")["status"] == "observed"
+
+
+def test_reconcile_rechecks_revocation_after_lookup(world):
+    from world.actors import PermissionDenied
+
+    registry = _registry()
+    _executing(world, registry)
+
+    def lookup(idempotency_key):
+        registry.revoke("exec")
+
+    with pytest.raises(PermissionDenied, match="revoked"):
+        tx.reconcile(world, "t1", lookup, actor="exec", registry=registry)
+    assert tx.get_transaction(world, "t1")["status"] == "executing"
+
+
+def test_reconcile_rechecks_revocation_when_lookup_raises(world):
+    from world.actors import PermissionDenied
+
+    registry = _registry()
+    # Flagging needs VERIFY too; give exec both roles via admin-free
+    # second registration is impossible, so use vera-style combined
+    # actor instead: rebuild with exec holding EXECUTOR and VERIFIER.
+    from world.actors import Actor, ActorRegistry, Role
+
+    registry = ActorRegistry()
+    registry.register(Actor("alice", roles={Role.CONTRIBUTOR}))
+    registry.register(Actor("bob", roles={Role.APPROVER}))
+    registry.register(Actor("exec", roles={Role.EXECUTOR, Role.VERIFIER}))
+    _executing(world, registry)
+
+    def lookup(idempotency_key):
+        registry.revoke("exec")
+        raise RuntimeError("external record unreachable")
+
+    with pytest.raises(PermissionDenied, match="revoked"):
+        tx.reconcile(world, "t1", lookup, actor="exec", registry=registry)
+    assert tx.get_transaction(world, "t1")["status"] == "executing"
+
+
+def test_observe_rechecks_revocation_after_receipt_store_callback(world):
+    from world.actors import PermissionDenied
+
+    registry = _registry()
+    key = _executing(world, registry)
+    recorded = []
+
+    class Store:
+        def get(self, idempotency_key):
+            registry.revoke("exec")
+
+        def record(self, receipt):
+            recorded.append(receipt)
+
+    with pytest.raises(PermissionDenied, match="revoked"):
+        tx.record_observation(
+            world,
+            "t1",
+            {"idempotency_key": key, "ok": True},
+            actor="exec",
+            registry=registry,
+            receipt_store=Store(),
+        )
+    assert recorded == []
+    assert tx.get_transaction(world, "t1")["status"] == "executing"
