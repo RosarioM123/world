@@ -794,3 +794,24 @@ def test_c14_render_packet_text_validates_scalars():
             render_packet_text(packet)
     # A minimal older packet still renders.
     assert "Objective: o" in render_packet_text({"objective": "o"})
+
+
+def test_c15_render_packet_text_escapes_control_characters():
+    from world.handoff import (
+        AgentState,
+        Decision,
+        packet_from_state,
+        render_packet_text,
+    )
+
+    state = AgentState(
+        objective="real\x1b[2K\x1b[1Gspoofed",
+        decisions=[Decision("bell\x07back\x08space\x7f", id="d1")],
+        next_actions=["tab\there"],
+    )
+    text = render_packet_text(packet_from_state(state, state_version=1))
+    for control in ("\x1b", "\x07", "\x08", "\x7f", "\t"):
+        assert control not in text
+    # Escaped, not silently dropped: the attempt stays visible.
+    assert "real\\x1b[2K\\x1b[1Gspoofed" in text
+    assert "tab here" in text

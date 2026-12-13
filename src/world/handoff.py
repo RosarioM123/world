@@ -2711,5 +2711,25 @@ def render_packet_text(packet: dict[str, Any]) -> str:
     # section headers and items, so stored text could spoof the
     # packet structure a successor reads. Flatten every line;
     # splitlines also covers CR, VT, FF, NEL, and U+2028/U+2029.
-    lines = [" ".join(line.splitlines()) for line in lines]
+    def escape_controls(line: str) -> str:
+        # ANSI escapes and other control characters survive line
+        # flattening: an objective carrying ESC[2K ESC[1G erases and
+        # rewrites the line a terminal successor reads. Escape
+        # C0/C1/DEL and bidi controls visibly instead of dropping
+        # them, so the attempt stays on the record; tab flattens
+        # to a space like the line breaks.
+        out: list[str] = []
+        for ch in line:
+            code = ord(ch)
+            if ch == "\t":
+                out.append(" ")
+            elif code < 0x20 or 0x7F <= code <= 0x9F:
+                out.append(f"\\x{code:02x}")
+            elif 0x202A <= code <= 0x202E or 0x2066 <= code <= 0x2069:
+                out.append(f"\\u{code:04x}")
+            else:
+                out.append(ch)
+        return "".join(out)
+
+    lines = [escape_controls(" ".join(line.splitlines())) for line in lines]
     return "\n".join(lines) + "\n"
