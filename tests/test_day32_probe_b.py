@@ -282,3 +282,22 @@ def test_zero_width_approver_does_not_bypass_separation(world):
 def test_control_characters_rejected_in_tx_id_and_actor(world, tx_id, actor):
     with pytest.raises(ValueError, match="control or format"):
         tx.propose(world, tx_id, "pay", {}, actor=actor)
+
+
+# --- 6: non-NFC actor identities ---
+
+
+def test_non_nfc_actor_id_rejected_consistently():
+    from world.actors import Actor, ActorRegistry, Role
+
+    decomposed = "cafe\u0301"
+    assert decomposed != "caf\u00e9"
+    with pytest.raises(ValueError, match="NFC"):
+        Actor(decomposed, roles={Role.ADMIN})
+    registry = ActorRegistry()
+    registry.register(Actor("caf\u00e9", roles={Role.VIEWER}))
+    with pytest.raises(ValueError, match="NFC"):
+        registry.register(Actor(decomposed, roles={Role.ADMIN}))
+    assert registry.actor_ids() == ["caf\u00e9"]
+    with pytest.raises(ValueError, match="NFC"):
+        Actor.from_dict({"actor_id": decomposed, "roles": ["admin"]})
