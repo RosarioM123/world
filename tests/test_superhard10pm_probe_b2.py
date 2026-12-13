@@ -453,3 +453,30 @@ def test_append_epoch_check_survives_prefix_cache(tmp_path):
     assert e2.payload["n"] == 2
 
 
+# Bug 23: verified-prefix cache fingerprint must include world_id.
+def test_prefix_cache_does_not_survive_world_id_change():
+    import copy
+
+    class FakeWorld:
+        def __init__(self):
+            self.doc = {}
+            self.version = 0
+            self.world_id = "world-a"
+
+        def read(self):
+            return copy.deepcopy(self.doc), self.version
+
+        def update(self, doc, *, actor, note, expected_version,
+                   _allow_reserved=None):
+            assert expected_version == self.version
+            self.doc = copy.deepcopy(doc)
+            self.version += 1
+            return self.version
+
+    world = FakeWorld()
+    append_event(world, actor_id="alice", secret_key=SK1, event_type="t",
+                 payload={"n": 1}, timestamp="t1")
+    world.world_id = "world-b"
+    with pytest.raises(ValueError, match="foreign|different world"):
+        append_event(world, actor_id="alice", secret_key=SK1, event_type="t",
+                     payload={"n": 2}, timestamp="t2")

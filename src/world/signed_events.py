@@ -900,8 +900,14 @@ def load_events(world: Any) -> list[SignedEvent]:
 _VERIFIED_PREFIX_ATTR = "_signed_events_verified_prefix"
 
 
-def _prefix_fingerprint(raw_prefix: list[Any], raw_registry: Any) -> str | None:
-    """Hash binding the exact records and the exact registry.
+def _prefix_fingerprint(
+    raw_prefix: list[Any], raw_registry: Any, world_id: str | None
+) -> str | None:
+    """Hash binding the exact records, registry, and world id.
+
+    World id is part of the fingerprint: a handle repointed at
+    another world must not reuse a prefix verified under the old
+    identity and skip the foreign-log check.
 
     The tip event hash alone cannot key a verification cache: it
     does not cover signature fields, so a tampered historical
@@ -913,7 +919,9 @@ def _prefix_fingerprint(raw_prefix: list[Any], raw_registry: Any) -> str | None:
     malformed record raises its clean error).
     """
     try:
-        body = _json_bytes({"events": raw_prefix, "registry": raw_registry})
+        body = _json_bytes(
+            {"events": raw_prefix, "registry": raw_registry, "world_id": world_id}
+        )
     except (TypeError, ValueError):
         return None
     return hashlib.sha256(body).hexdigest()
@@ -1074,7 +1082,7 @@ def append_event(
         max_epoch: dict[str, int] = {}
         cached = _cached_prefix(world)
         if cached is not None and len(raw) >= cached[0]:
-            fingerprint = _prefix_fingerprint(raw[: cached[0]], raw_registry)
+            fingerprint = _prefix_fingerprint(raw[: cached[0]], raw_registry, world_id)
             if fingerprint is not None and fingerprint == cached[1]:
                 start_index = cached[0]
                 prev_hash = cached[2]
@@ -1186,7 +1194,7 @@ def append_event(
         _store_cached_prefix(
             world,
             len(raw) + 1,
-            _prefix_fingerprint(new_doc[EVENTS_KEY], raw_registry),
+            _prefix_fingerprint(new_doc[EVENTS_KEY], raw_registry, world_id),
             event.event_hash,
             max_epoch,
         )
