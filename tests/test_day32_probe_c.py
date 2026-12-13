@@ -357,3 +357,21 @@ def test_state_diff_diffs_handoff_removal_and_addition(tmp_path):
     assert added["scalars"]["objective"]["before"] == ""
     with pytest.raises(KeyError):
         state_diff(world, v1, 99)
+
+
+def test_impact_rejects_duplicate_claim_ids():
+    from world.handoff import Claim
+    from world.impact import dependency_graph, impact_of_evidence
+
+    state = AgentState(
+        objective="o",
+        evidence=[Evidence(claim="x", id="e1"), Evidence(claim="y", id="e2")],
+        claims=[
+            Claim(text="cites e1", id="c1", evidence_ids=["e1"]),
+            Claim(text="cites e2 only", id="c1", evidence_ids=["e2"]),
+        ],
+    )
+    with pytest.raises(ValueError, match="duplicate claim id"):
+        impact_of_evidence(state, "e1")
+    with pytest.raises(ValueError, match="duplicate claim id"):
+        dependency_graph(state)
