@@ -161,3 +161,41 @@ def test_validate_state_rejects_lone_surrogates(state):
 
     with pytest.raises(ValueError, match="lone surrogates"):
         validate_state(state)
+
+
+def test_benchtask_rejects_lone_surrogate_ids():
+    from world.benchmarks import Bench, BenchTask, run_simulated, validate_dataset
+
+    with pytest.raises(ValueError, match="lone surrogates"):
+        BenchTask(
+            task_id="t\ud800",
+            bench=Bench.HANDOFF,
+            domain="d",
+            prompt="p",
+            stages=("s",),
+            ground_truth={"decisions": ["a"]},
+        )
+    with pytest.raises(ValueError, match="lone surrogates"):
+        BenchTask(
+            task_id="t1",
+            bench=Bench.HANDOFF,
+            domain="d",
+            prompt="p",
+            stages=("s",),
+            ground_truth={"decisions": ["a\ud800"]},
+        )
+    # A task mutated past the frozen-dataclass gate is reported by
+    # validate_dataset instead of crashing run_simulated's hashing.
+    task = BenchTask(
+        task_id="t1",
+        bench=Bench.HANDOFF,
+        domain="d",
+        prompt="p",
+        stages=("s",),
+        ground_truth={"decisions": ["a"]},
+    )
+    object.__setattr__(task, "task_id", "t\ud800")
+    problems = validate_dataset([task])
+    assert any("lone surrogates" in problem for problem in problems)
+    with pytest.raises(ValueError, match="invalid dataset"):
+        run_simulated([task])

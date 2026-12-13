@@ -114,6 +114,14 @@ class _FrozenList(list):
     sort = _refuse
 
 
+def _has_lone_surrogate(value: str) -> bool:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
 @dataclass(frozen=True)
 class BenchTask:
     task_id: str
@@ -131,6 +139,11 @@ class BenchTask:
                 raise TypeError(f"{name} must be a string")
             if not value.strip():
                 raise ValueError(f"{name} must be nonempty")
+        # A lone-surrogate id cannot be hashed into the config
+        # fingerprint; it used to pass construction and crash
+        # run_simulated with a raw UnicodeEncodeError.
+        if _has_lone_surrogate(self.task_id):
+            raise ValueError("task_id must not contain lone surrogates")
         if not isinstance(self.bench, Bench):
             raise TypeError("bench must be a Bench")
         if isinstance(self.stages, str) or not isinstance(self.stages, tuple):
@@ -149,6 +162,10 @@ class BenchTask:
                 isinstance(item, str) for item in value
             ):
                 raise TypeError("ground_truth values must be lists of id strings")
+            if any(_has_lone_surrogate(item) for item in value):
+                raise ValueError(
+                    "ground_truth ids must not contain lone surrogates"
+                )
             copied[key] = _FrozenList(value)
         object.__setattr__(self, "ground_truth", _FrozenDict(copied))
         if not isinstance(self.failure_injection, str):
@@ -180,6 +197,18 @@ def validate_dataset(tasks: list[BenchTask]) -> list[str]:
         if task.task_id in seen:
             problems.append(f"duplicate task_id {task.task_id!r}")
         seen.add(task.task_id)
+        # The !a conversion escapes the surrogate so the problem string
+        # itself stays printable and hashable.
+        if _has_lone_surrogate(task.task_id):
+            problems.append(
+                f"task_id {task.task_id!a} contains lone surrogates"
+            )
+        for key, ids in task.ground_truth.items():
+            if any(_has_lone_surrogate(item) for item in ids):
+                problems.append(
+                    f"{task.task_id!a}: ground_truth {key!r} carries "
+                    "an id with lone surrogates"
+                )
         # Scenario identity ignores task_id and domain: relabeling
         # either one does not make a second task.
         scenario = (
