@@ -632,3 +632,28 @@ def test_c3_mutated_string_fields_not_char_split():
         packet_from_state(state, state_version=1)
     with pytest.raises(TypeError, match="serves"):
         project_state(state)
+
+
+def test_c4_continuation_packet_pinned_to_content_version(tmp_path, monkeypatch):
+    from world.handoff import AgentState, continuation_packet, load_state, save_state
+
+    world = World("probe-c4", dir=tmp_path)
+    save_state(world, AgentState(objective="version one"))
+    other = World("probe-c4", dir=tmp_path)
+    real_version = World.version
+    fired = []
+
+    def racing_version(self):
+        # A concurrent commit lands between loading the state and
+        # reading the version the packet claims to be pinned to.
+        if not fired:
+            fired.append(True)
+            save_state(other, AgentState(objective="version two"))
+        return real_version.fget(self)
+
+    monkeypatch.setattr(World, "version", property(racing_version))
+    packet = continuation_packet(world)
+    monkeypatch.undo()
+    assert load_state(world, version=packet["state_version"]).objective == (
+        packet["objective"]
+    )

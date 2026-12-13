@@ -2064,8 +2064,22 @@ def continuation_packet(
     Raises KeyError if no handoff state was ever saved.
     """
     w = _coerce_world(world)
-    state = load_state(w, version=version)
-    state_version = version if version is not None else w.version
+    if version is not None:
+        state = load_state(w, version=version)
+        state_version = version
+    else:
+        # Atomic (document, version) read: loading the latest state
+        # and then reading w.version separately lets a concurrent
+        # commit land in between, pinning the packet content to a
+        # version it did not come from.
+        doc, state_version = w.read()
+        try:
+            raw = doc[HANDOFF_KEY]
+        except KeyError:
+            raise KeyError(
+                f"world {w.name!r} has no saved handoff state"
+            ) from None
+        state = AgentState.from_dict(raw)
     if projected:
         state = project_state(state)
     rejected = [
