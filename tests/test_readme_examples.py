@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def _readme_python_blocks() -> list[str]:
     text = (ROOT / "README.md").read_text(encoding="utf-8")
-    return re.findall(r"```python\n(.*?)```", text, re.S)
+    return re.findall(r"```python\n(.*?)```", text, re.DOTALL)
 
 
 def test_readme_python_blocks_run_as_printed(tmp_path):
