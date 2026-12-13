@@ -74,7 +74,10 @@ def _is_world_db(path: Path) -> bool:
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'versions'"
             ).fetchone()
             return row is not None
-    except sqlite3.Error:
+    except (sqlite3.Error, UnicodeEncodeError, ValueError):
+        # A non-UTF-8 .db filename arrives as surrogates and quote()
+        # raised UnicodeEncodeError, crashing world list instead of
+        # skipping the foreign file.
         return False
 
 
@@ -540,11 +543,29 @@ def cmd_export(args: argparse.Namespace) -> int:
     ciphertext but decryption fails authentication there by design;
     see ``cmd_import``.
     """
+    if args.file and args.file != "-":
+        # Refuse the world's own db and sidecars before opening it:
+        # opening runs hot-journal recovery, which deletes a
+        # -journal file, so checking only afterwards still
+        # destroyed the sidecar the refusal exists to protect.
+        target = Path(args.file).expanduser().resolve()
+        base = _storage_dir(args).expanduser().resolve()
+        own_paths = {
+            Path(str(base / f"{args.name}.db") + suffix).resolve()
+            for suffix in ("", "-wal", "-shm", "-journal")
+        }
+        if target in own_paths:
+            raise ValueError(
+                f"refusing to export over the world's own database {target}"
+            )
     w = _world(args)
     if args.file and args.file != "-":
         target = Path(args.file).expanduser().resolve()
         own = {w.path.resolve()}
-        own.update(Path(str(w.path) + suffix).resolve() for suffix in ("-wal", "-shm"))
+        own.update(
+            Path(str(w.path) + suffix).resolve()
+            for suffix in ("-wal", "-shm", "-journal")
+        )
         if target in own:
             raise ValueError(
                 f"refusing to export over the world's own database {target}"
@@ -555,7 +576,9 @@ def cmd_export(args: argparse.Namespace) -> int:
         # innocent name (same inode, different path). Refuse any
         # existing world database, any .db target inside the
         # storage dir, and any file sharing an inode with a world
-        # database or its wal/shm sidecars.
+        # database or its wal/shm/journal sidecars. The journal
+        # sidecar was missing: exporting over <world>.db-journal
+        # overwrote live rollback data.
         storage = w.path.parent.resolve()
         if target.suffix.lower() == ".db" and target.parent == storage:
             raise ValueError(
@@ -573,7 +596,8 @@ def cmd_export(args: argparse.Namespace) -> int:
                 if db.suffix.lower() == ".db" and _is_world_db(db):
                     protected.append(db.resolve())
                     protected.extend(
-                        Path(str(db) + suffix).resolve() for suffix in ("-wal", "-shm")
+                        Path(str(db) + suffix).resolve()
+                        for suffix in ("-wal", "-shm", "-journal")
                     )
             for candidate in protected:
                 try:
