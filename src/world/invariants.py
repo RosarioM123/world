@@ -11,7 +11,6 @@ helpers apply to every matching leaf in the document.
 
 from __future__ import annotations
 
-import json
 import math
 from collections.abc import Iterator
 from typing import Any
@@ -241,7 +240,7 @@ def _canon_equal(a: Any, b: Any) -> bool:
         elif isinstance(left, float):
             # repr distinguishes -0.0 from 0.0 as JSON text does;
             # NaN is unequal to everything, including itself.
-            if left != left or right != right or repr(left) != repr(right):
+            if math.isnan(left) or math.isnan(right) or repr(left) != repr(right):
                 return False
         elif left != right:
             return False

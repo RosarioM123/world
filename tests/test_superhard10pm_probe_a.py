@@ -8,7 +8,7 @@ import sqlite3
 
 import pytest
 
-from world import World
+from world import RedactedError, World
 
 MASTER = b"m" * 32
 
@@ -31,7 +31,7 @@ def test_redact_field_shreds_despite_malformed_json_row(world):
     assert any("key_id" in entry for entry in result)
     assert {"seq": 2, "field": "s", "malformed_state": True} in result
     assert world.field_keys() == []
-    with pytest.raises(Exception):
+    with pytest.raises(RedactedError):
         world.decrypt_fields(MASTER, world.proposal(1)["state"])
 
 
@@ -111,7 +111,6 @@ def test_update_many_invariant_crash_keeps_earlier_items(tmp_path):
     def inv(old, new):
         if new.get("boom"):
             raise RuntimeError("invariant crash")
-        return None
 
     world = World("w", dir=tmp_path, invariants=[inv])
     with pytest.raises(RuntimeError, match="invariant crash"):
@@ -198,7 +197,7 @@ def test_fieldcrypto_rejects_noncanonical_encodings(world):
         fc.decrypt(key, dict(envelope, extra="unauthenticated"), b"aad")
     assert fc.decrypt(key, dict(envelope, key_id="k1", key_fp="0" * 16), b"aad") == b"A"
     # Escrow wrapped_key text with duplicate JSON keys is refused.
-    encrypted, records = world.encrypt_fields(MASTER, {"s": "x"}, ["s"])
+    _encrypted, records = world.encrypt_fields(MASTER, {"s": "x"}, ["s"])
     record = dict(records[0])
     wrapped = json.loads(record["wrapped_key"])
     record["wrapped_key"] = '{"__enc":"bogus",' + json.dumps(wrapped)[1:]

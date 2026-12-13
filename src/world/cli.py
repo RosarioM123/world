@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -19,11 +20,11 @@ from . import fieldcrypto as _fieldcrypto
 from .core import (
     _DEFAULT_DIRNAME,
     _DIR_ENV_VAR,
+    _NAME_RE,
     ConflictError,
     Invariant,
     InvariantViolation,
     World,
-    _NAME_RE,
     _canonical,
     _validate_field_key_record,
 )
@@ -433,7 +434,7 @@ def _canon_equal(a: Any, b: Any) -> bool:
         elif isinstance(left, float):
             # repr distinguishes -0.0 from 0.0 as JSON text does;
             # NaN is unequal to everything, including itself.
-            if left != left or right != right or repr(left) != repr(right):
+            if math.isnan(left) or math.isnan(right) or repr(left) != repr(right):
                 return False
         elif left != right:
             return False
