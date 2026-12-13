@@ -158,3 +158,28 @@ def test_simulated_drop_hash_has_no_field_boundary_collision():
     # With a colon-joined hash input these pairs hashed identically
     # and always shared a drop outcome (50 of 50).
     assert same < 50
+
+
+def test_bench_task_id_stage_and_failure_injection_hygiene():
+    from world.benchmarks import Bench, BenchTask
+
+    base = {
+        "task_id": "t1",
+        "bench": Bench.HANDOFF,
+        "domain": "research",
+        "prompt": "Continue.",
+        "stages": ("a", "b"),
+        "ground_truth": {"decisions": ["d1"]},
+    }
+    for override in (
+        {"task_id": " t1"},
+        {"task_id": "t1 "},
+        {"stages": ("a", "a")},
+        {"stages": ("a", " a")},
+        {"stages": ("a", "a ")},
+        {"failure_injection": ""},
+        {"failure_injection": "   "},
+    ):
+        with pytest.raises(ValueError):
+            BenchTask(**{**base, **override})
+    assert BenchTask(**base).task_id == "t1"

@@ -169,6 +169,10 @@ class BenchTask:
         # run_simulated with a raw UnicodeEncodeError.
         if _has_lone_surrogate(self.task_id):
             raise ValueError("task_id must not contain lone surrogates")
+        if self.task_id != self.task_id.strip():
+            # Same hygiene as truth ids: padding evades duplicate
+            # task_id checks (" t1" alongside "t1").
+            raise ValueError("task_id must not be whitespace-padded")
         if not isinstance(self.bench, Bench):
             raise TypeError("bench must be a Bench")
         if isinstance(self.stages, str) or not isinstance(self.stages, tuple):
@@ -177,6 +181,10 @@ class BenchTask:
             isinstance(stage, str) and stage.strip() for stage in self.stages
         ):
             raise ValueError("stages must be nonempty stage names")
+        if any(stage != stage.strip() for stage in self.stages):
+            raise ValueError("stages must not be whitespace-padded")
+        if len(set(self.stages)) != len(self.stages):
+            raise ValueError("stages must not contain duplicates")
         if not isinstance(self.ground_truth, dict):
             raise TypeError("ground_truth must be a dict")
         copied: dict[str, Any] = {}
@@ -193,6 +201,10 @@ class BenchTask:
         object.__setattr__(self, "ground_truth", _FrozenDict(copied))
         if not isinstance(self.failure_injection, str):
             raise TypeError("failure_injection must be a string")
+        if not self.failure_injection.strip():
+            raise ValueError("failure_injection must be nonempty")
+        if _has_lone_surrogate(self.failure_injection):
+            raise ValueError("failure_injection must not contain lone surrogates")
 
 
 def validate_dataset(tasks: list[BenchTask]) -> list[str]:
@@ -226,6 +238,17 @@ def _validate_dataset(
         if task.task_id in seen:
             problems.append(f"duplicate task_id {task.task_id!r}")
         seen.add(task.task_id)
+        if task.task_id != task.task_id.strip():
+            problems.append(
+                f"{task.task_id!r}: task_id is whitespace-padded: "
+                "padding evades duplicate checks"
+            )
+        if any(stage != stage.strip() for stage in task.stages):
+            problems.append(f"{task.task_id}: stages must not be whitespace-padded")
+        if len(set(task.stages)) != len(task.stages):
+            problems.append(f"{task.task_id}: stages must not contain duplicates")
+        if not task.failure_injection.strip():
+            problems.append(f"{task.task_id}: failure_injection must not be empty")
         # The !a conversion escapes the surrogate so the problem string
         # itself stays printable and hashable.
         if _has_lone_surrogate(task.task_id):
