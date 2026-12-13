@@ -512,6 +512,30 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
                 )
             elif approver == record["actor"]:
                 problems.append("approver must differ from the proposing actor")
+    # Receipt and status must agree (model properties T3/T4, and
+    # the same rule the saga layer already enforces on step
+    # records). Observed, verified, and committed claim an external
+    # outcome, so they must carry a valid receipt for this
+    # transaction; without one, flag-then-abort laundered a forged
+    # verified record into "it never happened". Proposed,
+    # authorized, and aborted claim no outcome, so a receipt there
+    # hides a completed action behind a retryable or terminal
+    # status. Executing may carry a receipt (reconcile resolves
+    # that defensive case) and needs_review may or may not.
+    status = record.get("status")
+    receipt = record.get("receipt")
+    if status in (OBSERVED, VERIFIED, COMMITTED) or (
+        status == NEEDS_REVIEW and receipt is not None
+    ):
+        try:
+            _validate_stored_receipt(record)
+        except TransactionError as exc:
+            problems.append(str(exc))
+    elif status in (PROPOSED, AUTHORIZED, ABORTED) and receipt is not None:
+        problems.append(
+            f"status {status!r} carries a receipt; the external "
+            "action happened and the status hides it"
+        )
     if problems:
         raise TransactionError(
             f"transaction {tx_id!r} record is malformed: " + "; ".join(problems)
