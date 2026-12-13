@@ -40,11 +40,28 @@ class DecryptionError(ValueError):
     """The envelope is forged, tampered, or the key is wrong."""
 
 
+def _require_bytes(value: bytes, label: str) -> bytes:
+    """Raw bytes of a bytes-like value.
+
+    A memoryview over a non-byte format (array('I'), array('H'))
+    must convert by its raw bytes: iterating it yields element
+    ints, so encrypt used to truncate or crash on values over 255
+    and len() counted elements, not bytes. ``tobytes()`` is the
+    raw conversion for every format and shape.
+    """
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value)
+    if isinstance(value, memoryview):
+        try:
+            return value.tobytes()
+        except ValueError as e:
+            raise TypeError(f"{label} must be bytes: {e}") from e
+    raise TypeError(f"{label} must be bytes, got {type(value).__name__}")
+
+
 def _require_key(value: bytes, label: str = "master_key") -> bytes:
     """Bytes-like only: ``bytes(32)`` is a zero key, not a caller key."""
-    if isinstance(value, (bytes, bytearray, memoryview)):
-        return bytes(value)
-    raise TypeError(f"{label} must be bytes, got {type(value).__name__}")
+    return _require_bytes(value, label)
 
 
 def _subkey(master_key: bytes, label: bytes) -> bytes:
@@ -95,17 +112,13 @@ def encrypt(master_key: bytes, plaintext: bytes, aad: bytes) -> dict:
     master = _require_key(master_key)
     if len(master) < 16:
         raise ValueError("master key must be at least 16 bytes")
-    if not isinstance(plaintext, (bytes, bytearray, memoryview)):
-        raise TypeError(f"plaintext must be bytes, got {type(plaintext).__name__}")
-    if not isinstance(aad, (bytes, bytearray, memoryview)):
-        raise TypeError(f"aad must be bytes, got {type(aad).__name__}")
+    plain = _require_bytes(plaintext, "plaintext")
+    aad_bytes = _require_bytes(aad, "aad")
     k_enc = _subkey(master, b"world-enc-v1")
     k_mac = _subkey(master, b"world-mac-v1")
     nonce = secrets.token_bytes(NONCE_BYTES)
-    ct = bytes(
-        a ^ b for a, b in zip(plaintext, _keystream(k_enc, nonce, len(plaintext)))
-    )
-    tag = hmac.new(k_mac, _mac_input(nonce, ct, bytes(aad)), hashlib.sha256).digest()
+    ct = bytes(a ^ b for a, b in zip(plain, _keystream(k_enc, nonce, len(plain))))
+    tag = hmac.new(k_mac, _mac_input(nonce, ct, aad_bytes), hashlib.sha256).digest()
     return {
         "__enc": "world-enc-v2",
         "nonce": _b64(nonce),
@@ -127,8 +140,7 @@ def decrypt(master_key: bytes, envelope: dict, aad: bytes) -> bytes:
         # a 1-byte or empty key here only authenticated envelopes
         # forged around a guessable key.
         raise ValueError("master key must be at least 16 bytes")
-    if not isinstance(aad, (bytes, bytearray, memoryview)):
-        raise TypeError(f"aad must be bytes, got {type(aad).__name__}")
+    aad_bytes = _require_bytes(aad, "aad")
     version = envelope.get("__enc")
     if version not in ("world-enc-v1", "world-enc-v2"):
         raise DecryptionError("not a world-enc envelope")
@@ -156,10 +168,10 @@ def decrypt(master_key: bytes, envelope: dict, aad: bytes) -> bytes:
     k_enc = _subkey(master, b"world-enc-v1")
     k_mac = _subkey(master, b"world-mac-v1")
     if version == "world-enc-v2":
-        mac_data = _mac_input(nonce, ct, bytes(aad))
+        mac_data = _mac_input(nonce, ct, aad_bytes)
     else:
         # Legacy v1 concatenation, accepted only for stored envelopes.
-        mac_data = nonce + ct + bytes(aad)
+        mac_data = nonce + ct + aad_bytes
     expect = hmac.new(k_mac, mac_data, hashlib.sha256).digest()
     if not hmac.compare_digest(expect, tag):
         raise DecryptionError(
@@ -287,8 +299,7 @@ def encode_value(value) -> bytes:
 
 
 def decode_value(raw: bytes):
-    if not isinstance(raw, (bytes, bytearray, memoryview)):
-        raise TypeError(f"raw must be bytes, got {type(raw).__name__}")
+    raw_bytes = _require_bytes(raw, "raw")
 
     def reject_constant(name: str):
         raise ValueError(f"non-JSON constant {name} in encoded value")
@@ -303,7 +314,7 @@ def decode_value(raw: bytes):
 
     try:
         value = json.loads(
-            bytes(raw).decode("utf-8"),
+            raw_bytes.decode("utf-8"),
             parse_constant=reject_constant,
             object_pairs_hook=reject_duplicates,
         )

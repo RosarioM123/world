@@ -1051,8 +1051,12 @@ def _coerce_key_bytes(value: Any, label: str = "key") -> bytes:
             return value.encode("utf-8")
         except UnicodeEncodeError:
             raise ValueError(f"{label} must not contain lone surrogates") from None
-    if isinstance(value, (bytes, bytearray, memoryview)):
+    if isinstance(value, (bytes, bytearray)):
         return bytes(value)
+    if isinstance(value, memoryview):
+        # Raw bytes, not element-wise truncation: bytes() on a
+        # memoryview over array('I') mangles non-byte formats.
+        return value.tobytes()
     raise TypeError(f"{label} must be bytes or str, got {type(value).__name__}")
 
 
@@ -1063,8 +1067,10 @@ def _require_bytes_like(value: Any, label: str) -> bytes:
     is not an accepted encoding and an integer would otherwise be
     silently converted by ``bytes(value)`` into zero bytes.
     """
-    if isinstance(value, (bytes, bytearray, memoryview)):
+    if isinstance(value, (bytes, bytearray)):
         return bytes(value)
+    if isinstance(value, memoryview):
+        return value.tobytes()
     raise TypeError(f"{label} must be bytes, got {type(value).__name__}")
 
 
