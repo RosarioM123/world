@@ -13,6 +13,7 @@ from world import transactions as tx
 from world.actors import Actor, ActorRegistry, PermissionDenied, Role, save_registry
 from world.core import World
 from world.receipts import InMemoryReceiptStore
+from world.sagas import SagaError, create_saga, saga_status
 from world.signed_events import append_event
 
 
@@ -244,3 +245,127 @@ def test_empty_registry_save_cannot_drop_signed_actor(tmp_path):
     with pytest.raises(PermissionDenied, match="signed"):
         save_registry(world, _registry_with("bob", public_b.hex()), actor="bob")
     save_registry(world, _registry_with("alice", public_a.hex()), actor="bob")
+
+
+# --- 5. Internally impossible records are malformed --------------------
+
+
+def _plant(world, record):
+    doc, version = world.read()
+    records = dict(doc.get(tx.TX_KEY, {}))
+    records[record["tx_id"]] = record
+    new_doc = dict(doc)
+    new_doc[tx.TX_KEY] = records
+    world.update(new_doc, actor="agent-a", note="plant record",
+                 expected_version=version)
+
+
+def _verified_record(world, tx_id="t1", payload=None):
+    tx.propose(world, tx_id, "pay", payload or {"amount": 1}, actor="agent-a")
+    if payload and payload.get("requires_approval"):
+        tx.authorize(world, tx_id, actor="agent-b", approver="agent-b")
+    else:
+        tx.authorize(world, tx_id, actor="agent-a")
+    key = tx.begin_execution(world, tx_id, actor="agent-a")
+    tx.record_observation(
+        world, tx_id, {"idempotency_key": key, "status": "done"}, actor="agent-a"
+    )
+    tx.verify(world, tx_id, lambda r, p: True, actor="agent-a")
+    return tx.get_transaction(world, tx_id)
+
+
+def test_verified_with_empty_history_cannot_commit(tmp_path):
+    world = World("impossible-empty", dir=tmp_path)
+    record = _verified_record(world)
+    record["history"] = []
+    record["transitions"] = 0
+    _plant(world, record)
+    with pytest.raises(tx.TransactionError, match="malformed"):
+        tx.commit(world, "t1", actor="agent-a")
+
+
+def test_verified_with_inconsistent_history_cannot_commit(tmp_path):
+    world = World("impossible-history", dir=tmp_path)
+    record = _verified_record(world)
+    record["history"] = record["history"][:-1]  # ends at observed
+    record["transitions"] = len(record["history"]) - 1
+    _plant(world, record)
+    with pytest.raises(tx.TransactionError, match="malformed"):
+        tx.commit(world, "t1", actor="agent-a")
+
+
+def test_transitions_counter_inconsistent_with_history_rejected(tmp_path):
+    world = World("impossible-counter", dir=tmp_path)
+    record = _verified_record(world)
+    record["transitions"] = 99
+    _plant(world, record)
+    with pytest.raises(tx.TransactionError, match="malformed"):
+        tx.commit(world, "t1", actor="agent-a")
+
+
+def test_attempts_zero_on_verified_rejected(tmp_path):
+    world = World("impossible-attempts", dir=tmp_path)
+    record = _verified_record(world)
+    record["attempts"] = 0
+    _plant(world, record)
+    with pytest.raises(tx.TransactionError, match="malformed"):
+        tx.commit(world, "t1", actor="agent-a")
+
+
+def test_requires_approval_without_approver_cannot_commit(tmp_path):
+    world = World("impossible-approver", dir=tmp_path)
+    record = _verified_record(world, payload={"requires_approval": True})
+    del record["approver"]
+    _plant(world, record)
+    with pytest.raises(tx.TransactionError, match="malformed"):
+        tx.commit(world, "t1", actor="agent-a")
+
+
+def _committed_saga(world, payload=None):
+    create_saga(
+        world,
+        "s1",
+        [{"tx_id": "step-1", "kind": "pay", "payload": payload or {"amount": 1},
+          "compensation": None}],
+        actor="agent-a",
+    )
+    if payload and payload.get("requires_approval"):
+        tx.authorize(world, "step-1", actor="agent-b", approver="agent-b")
+    else:
+        tx.authorize(world, "step-1", actor="agent-a")
+    key = tx.begin_execution(world, "step-1", actor="agent-a")
+    tx.record_observation(
+        world, "step-1", {"idempotency_key": key, "status": "done"},
+        actor="agent-a",
+    )
+    tx.verify(world, "step-1", lambda r, p: True, actor="agent-a")
+    tx.commit(world, "step-1", actor="agent-a")
+    return tx.get_transaction(world, "step-1")
+
+
+def test_committed_saga_step_impossible_records_rejected(tmp_path):
+    world = World("saga-impossible", dir=tmp_path)
+    record = _committed_saga(world)
+    assert saga_status(world, "s1")["overall"] == "completed"
+    for mutate in (
+        lambda r: r.update(history=[], transitions=0),
+        lambda r: r.update(transitions=99),
+        lambda r: r.update(attempts=0),
+    ):
+        broken = dict(record)
+        mutate(broken)
+        _plant(world, broken)
+        with pytest.raises(SagaError, match="malformed"):
+            saga_status(world, "s1")
+    _plant(world, record)
+    assert saga_status(world, "s1")["overall"] == "completed"
+
+
+def test_committed_saga_step_requires_approval_without_approver(tmp_path):
+    world = World("saga-approver", dir=tmp_path)
+    record = _committed_saga(world, payload={"requires_approval": True})
+    assert saga_status(world, "s1")["overall"] == "completed"
+    del record["approver"]
+    _plant(world, record)
+    with pytest.raises(SagaError, match="malformed"):
+        saga_status(world, "s1")

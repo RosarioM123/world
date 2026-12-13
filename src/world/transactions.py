@@ -438,6 +438,84 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
         raise TransactionError(
             f"transaction {tx_id!r} record is malformed: " + "; ".join(problems)
         )
+    # Internal consistency, mirroring the saga layer: a record
+    # whose claimed status its own history cannot produce is
+    # impossible, however well-typed its fields are. A verified
+    # or committed record with empty or non-chaining history, a
+    # transitions counter that disagrees with the history, an
+    # attempts counter that disagrees with the executions the
+    # history records (attempts=0 on an executed transaction),
+    # or a requires_approval payload that reached authorization
+    # with no distinct approver on record could not have been
+    # written by this module; trusting the status alone would
+    # commit an outcome no lifecycle ever produced.
+    try:
+        _validate_payload_semantics(record["payload"])
+    except (TypeError, ValueError) as exc:
+        problems.append(f"payload semantics are malformed: {exc}")
+    if not history:
+        problems.append("history must not be empty")
+    else:
+        previous_to: Any = None
+        for index, entry in enumerate(history):
+            from_status, to_status = entry.get("from"), entry.get("to")
+            at = entry.get("at")
+            if index == 0:
+                if from_status is not None or to_status != PROPOSED:
+                    problems.append("history must start with the proposed transition")
+            elif from_status != previous_to:
+                problems.append(f"history entry {index} does not chain")
+            elif (
+                not isinstance(from_status, str)
+                or not isinstance(to_status, str)
+                or from_status not in _TRANSITIONS
+                or to_status not in _TRANSITIONS[from_status]
+            ):
+                problems.append(f"history entry {index} is not a legal transition")
+            if not isinstance(to_status, str) or to_status not in _TRANSITIONS:
+                problems.append(f"history entry {index} has an unknown status")
+            entry_actor = entry.get("actor")
+            if (
+                not isinstance(entry_actor, str)
+                or not entry_actor.strip()
+                or entry_actor != entry_actor.strip()
+                or any(0xD800 <= ord(char) <= 0xDFFF for char in entry_actor)
+            ):
+                problems.append(f"history entry {index} actor is malformed")
+            if (
+                isinstance(at, bool)
+                or not isinstance(at, (int, float))
+                or (isinstance(at, float) and not math.isfinite(at))
+            ):
+                problems.append(f"history entry {index} at is malformed")
+            previous_to = to_status
+        if previous_to != record["status"]:
+            problems.append("history does not end at the claimed status")
+        if record["transitions"] != len(history) - 1:
+            problems.append("transitions does not match history length")
+        executions = sum(1 for entry in history if entry.get("to") == EXECUTING)
+        if record["attempts"] != executions:
+            problems.append("attempts does not match executions in history")
+        if record["payload"].get("requires_approval") is True and any(
+            entry.get("to") == AUTHORIZED for entry in history
+        ):
+            approver = record.get("approver")
+            if (
+                not isinstance(approver, str)
+                or not approver.strip()
+                or approver != approver.strip()
+                or any(0xD800 <= ord(char) <= 0xDFFF for char in approver)
+            ):
+                problems.append(
+                    "requires_approval transaction reached authorization "
+                    "without an approver on record"
+                )
+            elif approver == record["actor"]:
+                problems.append("approver must differ from the proposing actor")
+    if problems:
+        raise TransactionError(
+            f"transaction {tx_id!r} record is malformed: " + "; ".join(problems)
+        )
     return record
 
 
