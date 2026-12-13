@@ -232,7 +232,7 @@ from world import World
 work = World("my-project")                    # create (or load, same call)
 work.update({"task": "draft memo", "done": False})
 work.checkpoint("end-of-day")                 # pin this version
-print(work.state())                           # {'task': 'draft memo', 'done': False}
+print(work.state())                           # {'done': False, 'task': 'draft memo'}
 print(work.verify())                          # True, hash chain intact
 ```
 

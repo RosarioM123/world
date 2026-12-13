@@ -40,8 +40,9 @@ def test_readme_python_blocks_run_as_printed(tmp_path):
         )
         assert run.returncode == 0, run.stdout + run.stderr
         outputs.append(run.stdout)
-    # Quickstart: state print and verify, as documented in comments.
-    assert "{'task': 'draft memo', 'done': False}" in outputs[0]
+    # Quickstart: state print (keys sorted in storage) and verify,
+    # as documented in the block comments.
+    assert "{'done': False, 'task': 'draft memo'}" in outputs[0]
     assert "True" in outputs[0]
     # Agent A: the rejected overspend, seq and reason.
     assert "2 no_negative: budget = -500" in outputs[1]
