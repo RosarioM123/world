@@ -48,3 +48,21 @@ def test_validate_state_rejects_two_live_revisions_in_chain():
     )
     with pytest.raises(ValueError, match="live revision"):
         validate_state(claims)
+
+
+def test_run_simulated_ci_independent_of_task_order():
+    from world.benchmarks import run_simulated, seed_tasks
+
+    tasks = seed_tasks()
+    forward = run_simulated(tasks, arms=("world",))
+    reversed_run = run_simulated(list(reversed(tasks)), arms=("world",))
+    assert forward["config_fingerprint"] == reversed_run["config_fingerprint"]
+    assert (
+        forward["arms"]["world"]["mean_score_ci95"]
+        == reversed_run["arms"]["world"]["mean_score_ci95"]
+    )
+    for bench, report in forward["arms"]["world"]["per_bench"].items():
+        assert (
+            report["mean_score_ci95"]
+            == reversed_run["arms"]["world"]["per_bench"][bench]["mean_score_ci95"]
+        )

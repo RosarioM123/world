@@ -840,7 +840,11 @@ def run_simulated(
             task.task_id: _score_task(task, _simulated_answer(task, arm))
             for task in tasks
         }
-        ci_lo, ci_hi = bootstrap_mean_ci(list(per_task.values()), seed=0)
+        # Sort scores before bootstrapping: the fingerprint is
+        # order-insensitive, so the interval must be too. The
+        # seeded resampler indexes into the list, so task order
+        # used to change the CI of an identical config.
+        ci_lo, ci_hi = bootstrap_mean_ci(sorted(per_task.values()), seed=0)
         per_bench: dict[str, Any] = {}
         for bench in Bench:
             bench_scores = [
@@ -848,7 +852,7 @@ def run_simulated(
             ]
             if not bench_scores:
                 continue
-            b_lo, b_hi = bootstrap_mean_ci(bench_scores, seed=0)
+            b_lo, b_hi = bootstrap_mean_ci(sorted(bench_scores), seed=0)
             per_bench[bench.value] = {
                 "tasks": len(bench_scores),
                 "mean_score": sum(bench_scores) / len(bench_scores),
