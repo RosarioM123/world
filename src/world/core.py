@@ -3469,6 +3469,7 @@ class World:
         master: bytes,
         *,
         skip_missing: bool,
+        _cx: sqlite3.Connection | None = None,
     ) -> list[dict[str, Any]]:
         """Shred several keys atomically: authorize all, then delete all.
 
@@ -3492,77 +3493,99 @@ class World:
         database (backups, exports, snapshots, a wrapped key
         copied earlier) are not erased by redaction.
         """
+        if _cx is not None:
+            # Caller holds BEGIN IMMEDIATE (redact_field's sweep):
+            # authorize and delete inside that transaction, so the
+            # scan that chose these keys and the delete are atomic
+            # against concurrent writers. The caller commits and
+            # checkpoints.
+            return self._redact_keys_locked(_cx, items, master, skip_missing)
         receipts: list[dict[str, Any]] = []
         with closing(self._connect()) as cx:
             cx.execute("BEGIN IMMEDIATE")
             try:
-                present: list[tuple[int, str, str, Any]] = []
-                for seq, field, key_id in items:
-                    row = cx.execute(
-                        "SELECT wrapped_key, key_fp FROM field_keys WHERE key_id = ?",
-                        (key_id,),
-                    ).fetchone()
-                    if row is None:
-                        if skip_missing:
-                            continue
-                        raise RedactedError(
-                            f"field {field!r} at version {seq} is already redacted",
-                            key_id=key_id,
-                            field=field,
-                        )
-                    present.append((seq, field, key_id, row))
-                verified_fps: dict[str, str] = {}
-                for seq, field, key_id, row in present:
-                    try:
-                        data_key = _unwrap_wrapped_key(
-                            master, row["wrapped_key"], key_id
-                        )
-                    except _fieldcrypto.DecryptionError as e:
-                        raise _fieldcrypto.DecryptionError(
-                            f"redaction refused (wrong master key): {e}"
-                        ) from e
-                    # The receipt attests the fingerprint of the key
-                    # actually unwrapped, never the stored escrow
-                    # value: a tampered key_fp otherwise produced a
-                    # receipt that fails envelope verification and
-                    # attests a fingerprint that was never the key's.
-                    verified_fps[key_id] = _fieldcrypto.key_fingerprint(data_key)
-                for seq, field, key_id, row in present:
-                    cx.execute("DELETE FROM field_keys WHERE key_id = ?", (key_id,))
-                    receipts.append(
-                        {
-                            "seq": seq,
-                            "field": field,
-                            "key_id": key_id,
-                            "key_fp": verified_fps[key_id],
-                            "redacted_at": _utcnow(),
-                        }
-                    )
+                receipts = self._redact_keys_locked(cx, items, master, skip_missing)
             except BaseException:
                 cx.rollback()
                 raise
             else:
                 cx.commit()
                 if receipts:
-                    # Short busy timeout for the checkpoint only:
-                    # with the connection default a pinned reader
-                    # makes TRUNCATE wait the full 30 s before
-                    # reporting busy. Deferred is a valid outcome;
-                    # hanging redaction on a reader is not.
-                    cx.execute("PRAGMA busy_timeout = 250")
-                    try:
-                        row = cx.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-                    except sqlite3.Error:
-                        row = None
-                    # (busy, wal frames, checkpointed frames). A
-                    # pinned reader reports busy or a short
-                    # checkpoint; the delete is durable either
-                    # way, but residue cleanup is deferred and
-                    # the receipt must say so.
-                    if row is None or row[0] != 0 or row[2] < row[1]:
-                        for receipt in receipts:
-                            receipt["wal_checkpoint"] = "deferred"
+                    self._wal_checkpoint_receipts(cx, receipts)
         return receipts
+
+    def _redact_keys_locked(
+        self,
+        cx: sqlite3.Connection,
+        items: list[tuple[int, str, str]],
+        master: bytes,
+        skip_missing: bool,
+    ) -> list[dict[str, Any]]:
+        """Authorize all, then delete all, in the caller's transaction."""
+        receipts: list[dict[str, Any]] = []
+        if True:
+            present: list[tuple[int, str, str, Any]] = []
+            for seq, field, key_id in items:
+                row = cx.execute(
+                    "SELECT wrapped_key, key_fp FROM field_keys WHERE key_id = ?",
+                    (key_id,),
+                ).fetchone()
+                if row is None:
+                    if skip_missing:
+                        continue
+                    raise RedactedError(
+                        f"field {field!r} at version {seq} is already redacted",
+                        key_id=key_id,
+                        field=field,
+                    )
+                present.append((seq, field, key_id, row))
+            verified_fps: dict[str, str] = {}
+            for seq, field, key_id, row in present:
+                try:
+                    data_key = _unwrap_wrapped_key(master, row["wrapped_key"], key_id)
+                except _fieldcrypto.DecryptionError as e:
+                    raise _fieldcrypto.DecryptionError(
+                        f"redaction refused (wrong master key): {e}"
+                    ) from e
+                # The receipt attests the fingerprint of the key
+                # actually unwrapped, never the stored escrow
+                # value: a tampered key_fp otherwise produced a
+                # receipt that fails envelope verification and
+                # attests a fingerprint that was never the key's.
+                verified_fps[key_id] = _fieldcrypto.key_fingerprint(data_key)
+            for seq, field, key_id, row in present:
+                cx.execute("DELETE FROM field_keys WHERE key_id = ?", (key_id,))
+                receipts.append(
+                    {
+                        "seq": seq,
+                        "field": field,
+                        "key_id": key_id,
+                        "key_fp": verified_fps[key_id],
+                        "redacted_at": _utcnow(),
+                    }
+                )
+        return receipts
+
+    @staticmethod
+    def _wal_checkpoint_receipts(
+        cx: sqlite3.Connection, receipts: list[dict[str, Any]]
+    ) -> None:
+        # Short busy timeout for the checkpoint only: with the
+        # connection default a pinned reader makes TRUNCATE wait
+        # the full 30 s before reporting busy. Deferred is a valid
+        # outcome; hanging redaction on a reader is not.
+        cx.execute("PRAGMA busy_timeout = 250")
+        try:
+            row = cx.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        except sqlite3.Error:
+            row = None
+        # (busy, wal frames, checkpointed frames). A pinned reader
+        # reports busy or a short checkpoint; the delete is durable
+        # either way, but residue cleanup is deferred and the
+        # receipt must say so.
+        if row is None or row[0] != 0 or row[2] < row[1]:
+            for receipt in receipts:
+                receipt["wal_checkpoint"] = "deferred"
 
     def redact_field(self, field: str, master_key: bytes) -> list[dict[str, Any]]:
         """Redact ``field`` at every version where it is encrypted.
@@ -3597,50 +3620,77 @@ class World:
         # scan collects the seqs whose state carries an envelope at
         # the path; the per-seq authorized redact() path (master-key
         # unwrap before any delete) runs only for those hits.
-        hits: list[tuple[int, str]] = []
         malformed: list[dict[str, Any]] = []
-        seen_keys: set[str] = set()
+        receipts: list[dict[str, Any]] = []
         with closing(self._connect()) as cx:
-            rows = cx.execute("SELECT seq, state FROM versions ORDER BY seq ASC")
-            for r in rows:
-                seq = int(r["seq"])
-                row_malformed = False
-                try:
-                    state = _loads_state(r["state"])
-                except ValueError:
-                    # A corrupt row anywhere in the chain must not
-                    # block shredding every well-formed key: that is
-                    # the privacy operation failing in the unsafe
-                    # direction. Report the row and keep sweeping.
-                    malformed.append(
-                        {"seq": seq, "field": field, "malformed_state": True}
-                    )
-                    continue
-                for envelope in _envelopes_at_field(state, field):
-                    shape_error = _envelope_shape_error(envelope)
-                    if shape_error is not None or not _fieldcrypto.is_full_envelope(
-                        envelope
-                    ):
-                        row_malformed = True
-                        continue
-                    key_id = str(envelope["key_id"])
-                    if key_id not in seen_keys:
-                        seen_keys.add(key_id)
-                        hits.append((seq, key_id))
-                if row_malformed:
-                    malformed.append(
-                        {"seq": seq, "field": field, "malformed_envelope": True}
-                    )
-        receipts = (
-            self._redact_keys(
-                [(seq, field, key_id) for seq, key_id in hits],
-                master,
-                skip_missing=True,
-            )
-            if hits
-            else []
-        )
+            # Scan and delete in one write transaction. The scan
+            # used to run lock-free and the delete in a second
+            # transaction, so a writer committing a fresh envelope
+            # between them escaped the sweep while the receipts
+            # claimed the field was shredded everywhere. Holding
+            # BEGIN IMMEDIATE across both serializes writers:
+            # they land before the sweep (and are swept) or after
+            # it commits (new data, written after redaction).
+            # Writers block for the sweep's duration; correctness
+            # of an erasure claim outranks that latency.
+            cx.execute("BEGIN IMMEDIATE")
+            try:
+                receipts = self._redact_field_locked(cx, field, master, malformed)
+            except BaseException:
+                cx.rollback()
+                raise
+            else:
+                cx.commit()
+                if receipts:
+                    self._wal_checkpoint_receipts(cx, receipts)
         return receipts + malformed
+
+    def _redact_field_locked(
+        self,
+        cx: sqlite3.Connection,
+        field: str,
+        master: bytes,
+        malformed: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Scan every version and shred hits; caller holds the write lock."""
+        hits: list[tuple[int, str]] = []
+        seen_keys: set[str] = set()
+        rows = cx.execute("SELECT seq, state FROM versions ORDER BY seq ASC")
+        for r in rows:
+            seq = int(r["seq"])
+            row_malformed = False
+            try:
+                state = _loads_state(r["state"])
+            except ValueError:
+                # A corrupt row anywhere in the chain must not
+                # block shredding every well-formed key: that is
+                # the privacy operation failing in the unsafe
+                # direction. Report the row and keep sweeping.
+                malformed.append({"seq": seq, "field": field, "malformed_state": True})
+                continue
+            for envelope in _envelopes_at_field(state, field):
+                shape_error = _envelope_shape_error(envelope)
+                if shape_error is not None or not _fieldcrypto.is_full_envelope(
+                    envelope
+                ):
+                    row_malformed = True
+                    continue
+                key_id = str(envelope["key_id"])
+                if key_id not in seen_keys:
+                    seen_keys.add(key_id)
+                    hits.append((seq, key_id))
+            if row_malformed:
+                malformed.append(
+                    {"seq": seq, "field": field, "malformed_envelope": True}
+                )
+        if not hits:
+            return []
+        return self._redact_keys(
+            [(seq, field, key_id) for seq, key_id in hits],
+            master,
+            skip_missing=True,
+            _cx=cx,
+        )
 
     def redaction_status(self, seq: int, field: str) -> str:
         """``"active"`` | ``"redacted"`` | ``"malformed"`` | ``"not-encrypted"``.
