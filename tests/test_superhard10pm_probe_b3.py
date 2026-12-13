@@ -213,20 +213,26 @@ def _plant_schema(tmp_path, ddl):
         # Generated virtual column whose expression errors on
         # legitimate keys (bad JSON path, ESCAPE length), exactly
         # like a CHECK constraint rejecting valid receipts.
-        "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY, "
-        "receipt_json TEXT NOT NULL, recorded_at REAL NOT NULL, "
-        "x TEXT GENERATED ALWAYS AS "
-        "(json_extract(receipt_json, idempotency_key)) VIRTUAL)",
+        (
+            "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY, "
+            "receipt_json TEXT NOT NULL, recorded_at REAL NOT NULL, "
+            "x TEXT GENERATED ALWAYS AS "
+            "(json_extract(receipt_json, idempotency_key)) VIRTUAL)"
+        ),
         # Generated stored column amplifying every row.
-        "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY, "
-        "receipt_json TEXT NOT NULL, recorded_at REAL NOT NULL, "
-        "x TEXT GENERATED ALWAYS AS "
-        "(printf('%.*c', 1000000, 'x')) STORED)",
+        (
+            "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY, "
+            "receipt_json TEXT NOT NULL, recorded_at REAL NOT NULL, "
+            "x TEXT GENERATED ALWAYS AS "
+            "(printf('%.*c', 1000000, 'x')) STORED)"
+        ),
         # A generated column standing in for a real one: the
         # visible shape matches, but writes cannot set it.
-        "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY, "
-        "receipt_json TEXT GENERATED ALWAYS AS ('{}') VIRTUAL, "
-        "recorded_at REAL NOT NULL)",
+        (
+            "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY, "
+            "receipt_json TEXT GENERATED ALWAYS AS ('{}') VIRTUAL, "
+            "recorded_at REAL NOT NULL)"
+        ),
     ],
 )
 def test_generated_columns_rejected_at_open(tmp_path, ddl):
@@ -430,7 +436,7 @@ def test_concurrent_first_open_of_same_new_file(tmp_path):
         stores = []
         errors = []
 
-        def opener():
+        def opener(barrier=barrier, stores=stores, path=path, errors=errors):
             barrier.wait()
             try:
                 stores.append(SqliteReceiptStore(path))

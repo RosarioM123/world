@@ -481,7 +481,7 @@ _ROW_METADATA_SELECT = (
 
 def _decode_stored_text(raw: Any, type_name: Any, label: str) -> str:
     if type_name != "text" or not isinstance(raw, (bytes, bytearray)):
-        raise ValueError(  # noqa: TRY004 - corrupt stored value
+        raise ValueError(
             f"corrupt receipt row: {label} is {type_name}, not text"
         )
     try:
@@ -535,7 +535,7 @@ def _validate_stored_row(row: tuple[Any, ...]) -> tuple[str, dict[str, Any]]:
     key = _validate_stored_key(key_type, key_raw)
     _validate_stored_recorded_at(key, recorded_type, recorded_at)
     if json_type != "text" or not isinstance(json_raw, (bytes, bytearray)):
-        raise ValueError(  # noqa: TRY004 - corrupt stored value
+        raise ValueError(
             f"corrupt receipt row for key {key!r}: "
             f"receipt_json is {json_type}, not text"
         )
