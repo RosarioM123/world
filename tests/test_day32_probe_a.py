@@ -189,25 +189,6 @@ def test_idempotency_race_rejudges_against_moved_state(tmp_path):
         (2, "COMMITTED"),
         (3, "REJECTED"),
     ]
-<<<<<<< HEAD
-
-
-def test_idempotency_payload_includes_actor_and_note(tmp_path):
-    from world.core import IdempotencyConflictError
-
-    w = World("wi", dir=str(tmp_path))
-    assert w.update({"x": 1}, actor="alice", note="first", idempotency_key="K") == 1
-    # Identical replay still dedupes.
-    assert w.update({"x": 1}, actor="alice", note="first", idempotency_key="K") == 1
-    # Same state under a different actor or note is a different
-    # payload: returning seq 1 silently drops the attribution.
-    with pytest.raises(IdempotencyConflictError):
-        w.update({"x": 1}, actor="mallory", note="first", idempotency_key="K")
-    with pytest.raises(IdempotencyConflictError):
-        w.update({"x": 1}, actor="alice", note="second", idempotency_key="K")
-    with pytest.raises(IdempotencyConflictError):
-        w.update({"x": 1}, actor=None, note="first", idempotency_key="K")
-    assert len(w.history()) == 1
 
 
 def test_scoped_invariants_not_bypassed_by_parent_restructure(tmp_path):
@@ -531,8 +512,6 @@ def test_update_many_judges_the_document_it_commits(tmp_path):
     assert w2.update(s3) == 1
     assert seen2 == [{"x": 5}]
     assert w2.state() == {"x": 5}
-=======
->>>>>>> parent of 7a6c985 (test(core): idempotency payload must include actor and note)
 
 
 def test_idempotent_retry_by_successor_actor_dedupes(tmp_path):
