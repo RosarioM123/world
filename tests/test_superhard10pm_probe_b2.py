@@ -109,3 +109,69 @@ def test_control_format_actor_ids_rejected(bad_id):
             prev_hash=GENESIS_PREV_HASH,
             timestamp="t1",
         )
+
+
+# Bug 5: revoke vs rotate race must not resurrect a revoked actor.
+def test_revoke_during_rotate_does_not_resurrect(monkeypatch):
+    registry = ActorRegistry()
+    registry.register(Actor("alice", roles={Role.ADMIN}, public_key_hex=PK1.hex()))
+    orig = ed25519.is_valid_public_key
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_valid(raw):
+        entered.set()
+        release.wait(5)
+        return orig(raw)
+
+    monkeypatch.setattr(ed25519, "is_valid_public_key", slow_valid)
+    errors = []
+
+    def rotate():
+        try:
+            registry.rotate_key("alice", PK2.hex())
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    thread = threading.Thread(target=rotate)
+    thread.start()
+    assert entered.wait(5)
+    revoke_done = threading.Event()
+
+    def revoke():
+        registry.revoke("alice")
+        revoke_done.set()
+
+    revoker = threading.Thread(target=revoke)
+    revoker.start()
+    # With serialized mutations revoke waits for rotate, then
+    # revokes the rotated record. Without, it completes here and
+    # rotate overwrites it with a live record.
+    revoke_done.wait(0.3)
+    release.set()
+    thread.join(5)
+    revoker.join(5)
+    monkeypatch.setattr(ed25519, "is_valid_public_key", orig)
+    final = registry.get("alice")
+    assert final is not None and final.revoked
+    assert not registry.can("alice", Permission.ADMIN)
+
+
+def test_concurrent_register_same_key_only_one_wins():
+    registry = ActorRegistry()
+    outcomes = []
+
+    def register(name):
+        try:
+            registry.register(
+                Actor(name, roles={Role.ADMIN}, public_key_hex=PK1.hex())
+            )
+            outcomes.append("ok")
+        except ValueError:
+            outcomes.append("denied")
+
+    threads = [threading.Thread(target=register, args=(n,)) for n in ("a", "b")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert sorted(outcomes) == ["denied", "ok"]

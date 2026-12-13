@@ -25,6 +25,7 @@ Scope and limits, stated plainly:
 from __future__ import annotations
 
 import unicodedata
+import threading
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -307,6 +308,13 @@ class ActorRegistry:
     """Deterministic permission oracle over registered actors."""
 
     _actors: dict[str, Actor] = field(default_factory=dict)
+    # Serializes every mutation (and read snapshot): without it a
+    # revoke landing while rotate_key validated the new key was
+    # overwritten by the rotated live record, resurrecting the
+    # revoked actor. RLock because require() calls get().
+    _lock: threading.RLock = field(
+        default_factory=threading.RLock, repr=False, compare=False
+    )
 
     def _key_owner(self, key: str, *, excluding: str | None = None) -> str | None:
         for other in self._actors.values():
@@ -317,127 +325,135 @@ class ActorRegistry:
         return None
 
     def register(self, actor: Actor) -> Actor:
-        if not isinstance(actor, Actor):
-            raise TypeError("register expects an Actor")
-        # Store a plain copy: a subclass overriding properties
-        # such as all_public_key_hexes must not bypass checks or
-        # change identity after registration.
-        actor = _plain_actor(actor)
-        if actor.actor_id in self._actors:
-            raise ValueError(f"actor {actor.actor_id!r} already registered")
-        # One key, one actor: a key bound to two identities makes
-        # attribution ambiguous and revocation meaningless, since
-        # the same key stays valid under the other name.
-        for key in _actor_keys(actor):
-            owner = self._key_owner(key)
-            if owner is not None:
-                raise ValueError(
-                    f"public key already bound to actor {owner!r}; "
-                    "a key cannot identify two actors"
-                )
-        self._actors[actor.actor_id] = actor
-        return actor
+        with self._lock:
+            if not isinstance(actor, Actor):
+                raise TypeError("register expects an Actor")
+            # Store a plain copy: a subclass overriding properties
+            # such as all_public_key_hexes must not bypass checks or
+            # change identity after registration.
+            actor = _plain_actor(actor)
+            if actor.actor_id in self._actors:
+                raise ValueError(f"actor {actor.actor_id!r} already registered")
+            # One key, one actor: a key bound to two identities makes
+            # attribution ambiguous and revocation meaningless, since
+            # the same key stays valid under the other name.
+            for key in _actor_keys(actor):
+                owner = self._key_owner(key)
+                if owner is not None:
+                    raise ValueError(
+                        f"public key already bound to actor {owner!r}; "
+                        "a key cannot identify two actors"
+                    )
+            self._actors[actor.actor_id] = actor
+            return actor
 
     def get(self, actor_id: str) -> Actor | None:
-        # A non-string id is simply not registered; dict lookup
-        # on an unhashable id leaked a raw TypeError instead.
-        if not isinstance(actor_id, str):
-            return None
-        return self._actors.get(_plain_str(actor_id))
+        with self._lock:
+            # A non-string id is simply not registered; dict lookup
+            # on an unhashable id leaked a raw TypeError instead.
+            if not isinstance(actor_id, str):
+                return None
+            return self._actors.get(_plain_str(actor_id))
 
     def revoke(self, actor_id: str) -> Actor:
-        actor = self.get(actor_id)
-        if actor is None:
-            raise ValueError(f"unknown actor {_safe_repr(actor_id)}")
-        actor_id = actor.actor_id
-        revoked = Actor(
-            actor_id=actor.actor_id,
-            roles=actor.roles,
-            public_key_hex=actor.public_key_hex,
-            revoked=True,
-            previous_public_key_hexes=actor.previous_public_key_hexes,
-        )
-        self._actors[actor_id] = revoked
-        return revoked
+        with self._lock:
+            actor = self.get(actor_id)
+            if actor is None:
+                raise ValueError(f"unknown actor {_safe_repr(actor_id)}")
+            actor_id = actor.actor_id
+            revoked = Actor(
+                actor_id=actor.actor_id,
+                roles=actor.roles,
+                public_key_hex=actor.public_key_hex,
+                revoked=True,
+                previous_public_key_hexes=actor.previous_public_key_hexes,
+            )
+            self._actors[actor_id] = revoked
+            return revoked
 
     def rotate_key(self, actor_id: str, new_public_key_hex: str) -> Actor:
-        """Rotate an actor's signing key, keeping the old key on record.
+        with self._lock:
+            """Rotate an actor's signing key, keeping the old key on record.
 
-        Historical events signed with the old key stay verifiable
-        through ``previous_public_key_hexes``; new events must use
-        the new key. Rotation of a revoked actor is refused:
-        revocation is terminal, re-registration uses a new id.
-        Pair with a rotation certificate signed by the old key
-        (``world.signed_events.make_rotation_certificate``) when a
-        third party must check the rotation was authorized by the
-        old key holder rather than merely asserted by the registry.
-        """
-        actor = self.get(actor_id)
-        if actor is None:
-            raise ValueError(f"unknown actor {_safe_repr(actor_id)}")
-        actor_id = actor.actor_id
-        if actor.revoked:
-            raise ValueError(f"actor {actor_id!r} is revoked; cannot rotate")
-        new_key = _normalize_key(new_public_key_hex)
-        if new_key == actor.public_key_hex:
-            raise ValueError("new key is already the current key")
-        if new_key in actor.previous_public_key_hexes:
-            raise ValueError("new key was already used and retired")
-        owner = self._key_owner(new_key, excluding=actor_id)
-        if owner is not None:
-            raise ValueError(
-                f"new key is already bound to actor {owner!r}; "
-                "a key cannot identify two actors"
+            Historical events signed with the old key stay verifiable
+            through ``previous_public_key_hexes``; new events must use
+            the new key. Rotation of a revoked actor is refused:
+            revocation is terminal, re-registration uses a new id.
+            Pair with a rotation certificate signed by the old key
+            (``world.signed_events.make_rotation_certificate``) when a
+            third party must check the rotation was authorized by the
+            old key holder rather than merely asserted by the registry.
+            """
+            actor = self.get(actor_id)
+            if actor is None:
+                raise ValueError(f"unknown actor {_safe_repr(actor_id)}")
+            actor_id = actor.actor_id
+            if actor.revoked:
+                raise ValueError(f"actor {actor_id!r} is revoked; cannot rotate")
+            new_key = _normalize_key(new_public_key_hex)
+            if new_key == actor.public_key_hex:
+                raise ValueError("new key is already the current key")
+            if new_key in actor.previous_public_key_hexes:
+                raise ValueError("new key was already used and retired")
+            owner = self._key_owner(new_key, excluding=actor_id)
+            if owner is not None:
+                raise ValueError(
+                    f"new key is already bound to actor {owner!r}; "
+                    "a key cannot identify two actors"
+                )
+            previous = actor.previous_public_key_hexes
+            if actor.public_key_hex is not None:
+                previous = (*previous, actor.public_key_hex)
+            rotated = Actor(
+                actor_id=actor.actor_id,
+                roles=actor.roles,
+                public_key_hex=new_key,
+                revoked=False,
+                previous_public_key_hexes=previous,
             )
-        previous = actor.previous_public_key_hexes
-        if actor.public_key_hex is not None:
-            previous = (*previous, actor.public_key_hex)
-        rotated = Actor(
-            actor_id=actor.actor_id,
-            roles=actor.roles,
-            public_key_hex=new_key,
-            revoked=False,
-            previous_public_key_hexes=previous,
-        )
-        self._actors[actor_id] = rotated
-        return rotated
+            self._actors[actor_id] = rotated
+            return rotated
 
     def can(self, actor_id: str, permission: Permission) -> bool:
-        if not isinstance(permission, Permission):
-            raise TypeError("permission must be a Permission")
-        actor = self.get(actor_id)
-        if actor is None:
-            return False
-        return permission in actor.permissions
+        with self._lock:
+            if not isinstance(permission, Permission):
+                raise TypeError("permission must be a Permission")
+            actor = self.get(actor_id)
+            if actor is None:
+                return False
+            return permission in actor.permissions
 
     def require(self, actor_id: str, permission: Permission) -> Actor:
-        if not isinstance(permission, Permission):
-            raise TypeError("permission must be a Permission")
-        actor = self.get(actor_id)
-        if actor is None:
-            raise PermissionDenied(
-                f"actor {_safe_repr(actor_id)} is not registered; "
-                f"permission {permission.value!r} denied"
-            )
-        if actor.revoked:
-            raise PermissionDenied(
-                f"actor {actor_id!r} is revoked; permission {permission.value!r} denied"
-            )
-        if permission not in actor.permissions:
-            raise PermissionDenied(
-                f"actor {actor_id!r} lacks permission {permission.value!r}"
-            )
-        return actor
+        with self._lock:
+            if not isinstance(permission, Permission):
+                raise TypeError("permission must be a Permission")
+            actor = self.get(actor_id)
+            if actor is None:
+                raise PermissionDenied(
+                    f"actor {_safe_repr(actor_id)} is not registered; "
+                    f"permission {permission.value!r} denied"
+                )
+            if actor.revoked:
+                raise PermissionDenied(
+                    f"actor {actor_id!r} is revoked; permission {permission.value!r} denied"
+                )
+            if permission not in actor.permissions:
+                raise PermissionDenied(
+                    f"actor {actor_id!r} lacks permission {permission.value!r}"
+                )
+            return actor
 
     def actor_ids(self) -> list[str]:
-        return sorted(self._actors)
+        with self._lock:
+            return sorted(self._actors)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "actors": [
-                self._actors[actor_id].to_dict() for actor_id in self.actor_ids()
-            ]
-        }
+        with self._lock:
+            return {
+                "actors": [
+                    self._actors[actor_id].to_dict() for actor_id in self.actor_ids()
+                ]
+            }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ActorRegistry:
