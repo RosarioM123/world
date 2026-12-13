@@ -1070,6 +1070,8 @@ def begin_compensation(
     )
     if created or has_activity:
         key_override = None
+        flag_landed = False
+        last_conflict: ConflictError | None = None
         for _ in range(8):
             doc, version = w.read()
             records = _records(doc)
@@ -1077,6 +1079,7 @@ def begin_compensation(
                 raise SagaError(f"saga {saga_id!r} disappeared")
             record = _deepcopy_state(_validate_saga_record(records[saga_id], saga_id))
             if record.get("compensating") is True and not created:
+                flag_landed = True
                 break
             record["compensating"] = True
             new_doc = dict(doc)
@@ -1092,13 +1095,26 @@ def begin_compensation(
             except IdempotencyConflictError:
                 key_override = f"saga:{saga_id}:compensating:retry:{uuid.uuid4().hex}"
                 continue
-            except ConflictError:
+            except ConflictError as exc:
+                last_conflict = exc
                 continue
             if seq <= version:
                 stored = _records(w.state()).get(saga_id)
                 if isinstance(stored, dict) and stored.get("compensating") is True:
+                    flag_landed = True
                     break
                 key_override = f"saga:{saga_id}:compensating:retry:{uuid.uuid4().hex}"
                 continue
+            flag_landed = True
             break
+        if not flag_landed:
+            # Like every other write path, contention that never
+            # resolves is an error the caller hears about, not a
+            # silent return with the flag unset. The proposed
+            # compensations stay; a retry lands the flag without
+            # proposing duplicates.
+            raise SagaError(
+                f"saga {saga_id!r} compensating flag stayed "
+                "contended after 8 attempts"
+            ) from last_conflict
     return created

@@ -392,3 +392,35 @@ def test_begin_compensation_squatted_id_raises_saga_error(world, monkeypatch):
     monkeypatch.setattr(sagas, "plan_compensation", racing_plan)
     with pytest.raises(sagas.SagaError, match="s0:compensate"):
         sagas.begin_compensation(world, "sg", actor="a")
+
+
+# Bug 21: the compensating flag write must not silently give up.
+
+
+def test_begin_compensation_flag_write_conflict_raises(world, monkeypatch):
+    from world.core import ConflictError
+
+    sagas.create_saga(world, "sg", _steps(), actor="a")
+    _complete(world, "s0")
+    tx.abort(world, "s1", actor="a")
+    real_update = world.update
+
+    def conflicting(doc, actor=None, note="", expected_version=None, idempotency_key=None):
+        if note.startswith("begin compensation"):
+            raise ConflictError("forced conflict")
+        return real_update(
+            doc,
+            actor=actor,
+            note=note,
+            expected_version=expected_version,
+            idempotency_key=idempotency_key,
+        )
+
+    monkeypatch.setattr(world, "update", conflicting)
+    with pytest.raises(sagas.SagaError, match="compensating flag"):
+        sagas.begin_compensation(world, "sg", actor="a")
+    # The compensation was proposed; a retry must be able to land
+    # the flag without proposing a duplicate.
+    monkeypatch.setattr(world, "update", real_update)
+    assert sagas.begin_compensation(world, "sg", actor="a") == []
+    assert sagas.get_saga(world, "sg")["compensating"] is True
