@@ -139,3 +139,22 @@ def test_wilson_interval_huge_counts_do_not_overflow():
     lo, hi = wilson_interval(10**400 // 2, 10**400)
     assert lo <= 0.5 <= hi
     assert hi - lo < 1e-12
+
+
+def test_simulated_drop_hash_has_no_field_boundary_collision():
+    from world.benchmarks import Bench, BenchTask, _simulated_answer
+
+    same = 0
+    for i in range(50):
+        a = BenchTask(
+            f"t{i}:x", Bench.HANDOFF, "r", "Continue.", ("x",), {"decisions": ["y"]}
+        )
+        b = BenchTask(
+            f"t{i}", Bench.HANDOFF, "r", "Continue.", ("x",), {"decisions": ["x:y"]}
+        )
+        same += ("y" in _simulated_answer(a, "world")) == (
+            "x:y" in _simulated_answer(b, "world")
+        )
+    # With a colon-joined hash input these pairs hashed identically
+    # and always shared a drop outcome (50 of 50).
+    assert same < 50

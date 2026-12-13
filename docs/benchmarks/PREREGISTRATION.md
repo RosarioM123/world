@@ -61,3 +61,10 @@ python tools/bench_simulated.py
 Prints the simulated report as JSON, including
 `dataset_fingerprint`, `config_fingerprint`, and per-arm
 `mean_score_ci95`. Simulated only; no model runs.
+
+Note (2026-12-12): the simulated drop-hash encoding changed from a
+colon-joined string to structured JSON after a field-boundary
+collision was found. Simulated drop outcomes and the simulated
+`config_fingerprint` changed with it (the fingerprint now records
+`simulated_drop_encoding: json-v2`); the dataset fingerprint above
+is unchanged. Simulated only; no model runs.

@@ -796,7 +796,12 @@ def _simulated_answer(task: BenchTask, arm: str) -> set[str]:
     drop_percent, hallucinate = _SIMULATED_BEHAVIOR[arm]
     kept = set()
     for item in truth:
-        digest = hashlib.sha256(f"{arm}:{task.task_id}:{item}".encode()).digest()
+        # Structured encoding: a colon-joined string let field
+        # boundaries shift (task "t:x" item "y" versus task "t"
+        # item "x:y") and forced identical drop outcomes.
+        digest = hashlib.sha256(
+            json.dumps([arm, task.task_id, item], separators=(",", ":")).encode()
+        ).digest()
         if int.from_bytes(digest[:2]) % 100 >= drop_percent:
             kept.add(item)
     if hallucinate:
@@ -887,6 +892,11 @@ def run_simulated(
         ],
         "arms": sorted(arms),
         "behavior": {arm: _SIMULATED_BEHAVIOR[arm] for arm in arms},
+        # The simulated drop-hash encoding changed (structured
+        # JSON, no field-boundary collisions), so simulated
+        # outcomes changed with it; the fingerprint must say so
+        # instead of reading as the same config as before.
+        "simulated_drop_encoding": "json-v2",
         "simulated": True,
     }
     fingerprint = hashlib.sha256(
