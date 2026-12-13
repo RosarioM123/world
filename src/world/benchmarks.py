@@ -27,6 +27,7 @@ import hashlib
 import json
 import math
 import random
+import unicodedata
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -147,6 +148,18 @@ def _has_lone_surrogate(value: str) -> bool:
     return False
 
 
+def _nfc(value: str) -> str:
+    """NFC form for identity keys.
+
+    Canonically equivalent strings (composed cafe-acute versus
+    e plus combining acute) are the same text to every reader,
+    so duplicate checks keyed on raw strings let one scenario
+    double-weight a dataset under a decomposed relabeling.
+    Identity keys normalize; stored content is untouched.
+    """
+    return unicodedata.normalize("NFC", value)
+
+
 @dataclass(frozen=True)
 class BenchTask:
     task_id: str
@@ -183,7 +196,7 @@ class BenchTask:
             raise ValueError("stages must be nonempty stage names")
         if any(stage != stage.strip() for stage in self.stages):
             raise ValueError("stages must not be whitespace-padded")
-        if len(set(self.stages)) != len(self.stages):
+        if len({_nfc(stage) for stage in self.stages}) != len(self.stages):
             raise ValueError("stages must not contain duplicates")
         if not isinstance(self.ground_truth, dict):
             raise TypeError("ground_truth must be a dict")
@@ -233,9 +246,9 @@ def _validate_dataset(tasks: list[BenchTask], *, require_coverage: bool) -> list
         if not isinstance(task, BenchTask):
             problems.append(f"entry {index} is not a BenchTask: {type(task).__name__}")
             continue
-        if task.task_id in seen:
+        if _nfc(task.task_id) in seen:
             problems.append(f"duplicate task_id {task.task_id!r}")
-        seen.add(task.task_id)
+        seen.add(_nfc(task.task_id))
         if task.task_id != task.task_id.strip():
             problems.append(
                 f"{task.task_id!r}: task_id is whitespace-padded: "
@@ -243,7 +256,7 @@ def _validate_dataset(tasks: list[BenchTask], *, require_coverage: bool) -> list
             )
         if any(stage != stage.strip() for stage in task.stages):
             problems.append(f"{task.task_id}: stages must not be whitespace-padded")
-        if len(set(task.stages)) != len(task.stages):
+        if len({_nfc(stage) for stage in task.stages}) != len(task.stages):
             problems.append(f"{task.task_id}: stages must not contain duplicates")
         if not task.failure_injection.strip():
             problems.append(f"{task.task_id}: failure_injection must not be empty")
@@ -258,17 +271,20 @@ def _validate_dataset(tasks: list[BenchTask], *, require_coverage: bool) -> list
                     "an id with lone surrogates"
                 )
         # Scenario identity ignores task_id and domain: relabeling
-        # either one does not make a second task.
+        # either one does not make a second task. Keys are NFC:
+        # a canonically equivalent prompt or truth id is the same
+        # scenario under a decomposed relabeling.
         scenario = (
             task.bench,
-            " ".join(task.prompt.lower().split()),
-            task.stages,
+            " ".join(_nfc(_nfc(task.prompt).lower()).split()),
+            tuple(_nfc(stage) for stage in task.stages),
             tuple(
                 sorted(
-                    (key, tuple(sorted(ids))) for key, ids in task.ground_truth.items()
+                    (_nfc(key), tuple(sorted(_nfc(item) for item in ids)))
+                    for key, ids in task.ground_truth.items()
                 )
             ),
-            task.failure_injection,
+            _nfc(task.failure_injection),
         )
         duplicate_scenario = scenario in seen_scenarios
         if duplicate_scenario:
@@ -282,7 +298,11 @@ def _validate_dataset(tasks: list[BenchTask], *, require_coverage: bool) -> list
         truth_key = _TRUTH_KEYS[task.bench]
         truth_ids = task.ground_truth.get(truth_key)
         if truth_ids:
-            truth_set = (task.bench, truth_key, frozenset(truth_ids))
+            truth_set = (
+                task.bench,
+                truth_key,
+                frozenset(_nfc(item) for item in truth_ids),
+            )
             if truth_set in seen_truth_sets and not duplicate_scenario:
                 problems.append(
                     f"{task.task_id}: duplicate ground-truth set of "
@@ -326,7 +346,10 @@ def _validate_dataset(tasks: list[BenchTask], *, require_coverage: bool) -> list
                     "whitespace-padded id: it evades duplicate checks "
                     "and silently caps recall"
                 )
-            duplicates = sorted({item for item in ids if ids.count(item) > 1})
+            normalized = [_nfc(item) for item in ids]
+            duplicates = sorted(
+                {item for item in normalized if normalized.count(item) > 1}
+            )
             for item in duplicates:
                 problems.append(
                     f"{task.task_id}: duplicate ground-truth id {item!r} under {key!r}"
@@ -520,7 +543,7 @@ def dataset_fingerprint(tasks: list[BenchTask]) -> str:
         raise TypeError("tasks must contain only BenchTask entries")
     if not tasks:
         raise ValueError("tasks must not be empty")
-    ids = [task.task_id for task in tasks]
+    ids = [_nfc(task.task_id) for task in tasks]
     if len(set(ids)) != len(ids):
         raise ValueError("tasks must not contain duplicate task_id values")
     payload = [
