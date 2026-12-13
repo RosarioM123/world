@@ -1174,8 +1174,12 @@ def _require_tip_hash(value: Any) -> str:
     str() on a BLOB hash signed (or pinned) the repr of the bytes,
     so sign_tip attested to garbage and a checkpoint pin matched
     the same garbage on read and served the row as verified.
+    Canonical lowercase only: issued hashes are lowercase, and an
+    uppercase stored hash already fails chain verification, so
+    signing, pinning, appending over, or exporting it only
+    attests to a broken tip.
     """
-    if not _is_hex_hash(value):
+    if not _is_canonical_hex_hash(value):
         raise ValueError(f"stored tip hash is not a hex hash: {value!r:.80}")
     return value
 

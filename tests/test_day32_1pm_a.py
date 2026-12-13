@@ -258,3 +258,19 @@ def test_export_refuses_bad_field_key_record(tmp_path, capsys):
     cx.close()
     assert cli.main(["--dir", str(tmp_path), "export", "w"]) == 1
     assert "key_fp" in capsys.readouterr().err
+
+
+def test_uppercase_stored_hash_refused_at_export_and_append(tmp_path):
+    w = World("w", dir=str(tmp_path))
+    w.update({"a": 1})
+    cx = sqlite3.connect(w.path)
+    cx.execute("UPDATE versions SET hash = upper(hash)")
+    cx.commit()
+    cx.close()
+    # The chain no longer verifies (recomputed hashes are
+    # lowercase); export used to emit the uppercase hash into a
+    # file import refused, and append extended the broken tip.
+    with pytest.raises(ValueError, match="not a hex hash"):
+        w._export_snapshot()
+    with pytest.raises(ValueError, match="not a hex hash"):
+        w.update({"a": 2})
