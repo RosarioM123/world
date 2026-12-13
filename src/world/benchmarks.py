@@ -408,17 +408,32 @@ def wilson_interval(successes: int, n: int, *, z: float = 1.96) -> tuple[float, 
         raise ValueError("n must be positive")
     if not 0 <= successes <= n:
         raise ValueError("successes must lie between 0 and n")
-    if (
-        isinstance(z, bool)
-        or not isinstance(z, (int, float))
-        or not math.isfinite(z)
-        or z <= 0
-    ):
+    if isinstance(z, bool) or not isinstance(z, (int, float)):
+        raise TypeError("z must be a positive finite number")
+    try:
+        z = float(z)
+    except OverflowError:
+        raise ValueError("z must be a positive finite number") from None
+    if not math.isfinite(z) or z <= 0:
         raise ValueError("z must be a positive finite number")
-    phat = successes / n
-    denom = 1.0 + z * z / n
-    center = (phat + z * z / (2 * n)) / denom
-    half = z * math.sqrt(phat * (1 - phat) / n + z * z / (4 * n * n)) / denom
+    if not math.isfinite(z * z):
+        # Limit as z grows without bound; exact at float precision
+        # long before z*z overflows.
+        return (0.0, 1.0)
+    # Ratios through Fraction: float(n) overflows for huge counts
+    # (n=10**400 raised a raw OverflowError), while the interval
+    # itself is perfectly representable, collapsing to phat.
+    from fractions import Fraction
+
+    phat = float(Fraction(successes, n))
+    inv_n = float(Fraction(1, n))
+    denom = 1.0 + z * z * inv_n
+    center = (phat + z * z * inv_n / 2) / denom
+    half = (
+        z
+        * math.sqrt(phat * (1 - phat) * inv_n + z * z * inv_n * inv_n / 4)
+        / denom
+    )
     return (max(0.0, center - half), min(1.0, center + half))
 
 

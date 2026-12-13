@@ -129,3 +129,13 @@ def test_bootstrap_ci_constant_input_returns_exact_value():
 
     for value in (5e-13, 0.12345678901249, 0.9999999999999):
         assert bootstrap_mean_ci([value, value, value]) == (value, value)
+
+
+def test_wilson_interval_huge_counts_do_not_overflow():
+    from world.benchmarks import wilson_interval
+
+    assert wilson_interval(10**400, 10**400) == (1.0, 1.0)
+    assert wilson_interval(0, 10**400) == (0.0, 0.0)
+    lo, hi = wilson_interval(10**400 // 2, 10**400)
+    assert lo <= 0.5 <= hi
+    assert hi - lo < 1e-12
