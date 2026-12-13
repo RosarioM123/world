@@ -135,12 +135,75 @@ def _in_prime_subgroup(p: tuple[int, int, int, int]) -> bool:
     return _is_identity(_scalarmult(p, _L))
 
 
+# Small-scalar denylist bound. A public key k*B (or (L-k)*B) for
+# small k has a publicly known discrete log, so anyone can forge
+# signatures under it exactly as with a small-order key: choose r,
+# set R = r*B and S = r + H(R, A, m) * k. Legitimately generated
+# keys are clamped scalars (a multiple of 8 in [2**254, 2**255)),
+# so no legit key falls within this bound of 0 or L; the bound is
+# a denylist of trivially brute-forceable scalars, not a proof
+# that a key above it was generated honestly.
+_SMALL_SCALAR_BOUND = 16384
+_small_scalar_encodings: frozenset[bytes] | None = None
+
+
+def _small_scalar_key_encodings() -> frozenset[bytes]:
+    """Encodings of k*B and (L-k)*B for 1 <= k <= bound, cached.
+
+    Built once per process with one batch inversion instead of a
+    modular inverse per point. Negation flips only the x sign bit,
+    so (L-k)*B comes from k*B for free.
+    """
+    global _small_scalar_encodings
+    if _small_scalar_encodings is not None:
+        return _small_scalar_encodings
+    points = []
+    point = _IDENTITY
+    for _ in range(_SMALL_SCALAR_BOUND):
+        point = _edwards(point, _BASE_EXT)
+        points.append(point)
+    prefix: list[int] = []
+    acc = 1
+    for _x, _y, z, _t in points:
+        acc = acc * z % _Q
+        prefix.append(acc)
+    inv = pow(acc, _Q - 2, _Q)
+    encodings: set[bytes] = set()
+    for index in range(len(points) - 1, -1, -1):
+        x, y, z, _t = points[index]
+        zi = inv * (prefix[index - 1] if index else 1) % _Q
+        inv = inv * z % _Q
+        x_affine = x * zi % _Q
+        y_affine = y * zi % _Q
+        encoded = ((y_affine & _MASK255) | ((x_affine & 1) << 255)).to_bytes(
+            32, "little"
+        )
+        encodings.add(encoded)
+        negated = bytearray(encoded)
+        negated[31] ^= 0x80
+        encodings.add(bytes(negated))
+    _small_scalar_encodings = frozenset(encodings)
+    return _small_scalar_encodings
+
+
+def _is_small_scalar_key(raw: bytes) -> bool:
+    """True for a canonical encoding of k*B or (L-k)*B, small k."""
+    return raw in _small_scalar_key_encodings()
+
+
 def is_valid_public_key(public_key: bytes) -> bool:
-    """Canonical, on-curve, prime-subgroup public key check."""
+    """Canonical, on-curve, prime-subgroup public key check.
+
+    Small-scalar keys (k*B or (L-k)*B for small k) are rejected
+    too: their discrete log is public, so signatures under them
+    are forgeable by anyone.
+    """
     if not isinstance(public_key, (bytes, bytearray, memoryview)):
         return False
     raw = bytes(public_key)
     if len(raw) != 32:
+        return False
+    if _is_small_scalar_key(raw):
         return False
     try:
         return _in_prime_subgroup(_decodepoint(raw))
@@ -221,10 +284,14 @@ def checkvalid(sig: bytes, message: bytes, public_key: bytes) -> bool:
         big_r = _decodepoint(sig[:32])
         a_pt = _decodepoint(public_key)
         # A must be in the prime subgroup (small-order and mixed
-        # torsion keys are forgeable or misattributing). R only
-        # needs small-order rejection: under the exact equation
-        # with a subgroup A, a torsion component in R cannot be
-        # arranged without the secret key.
+        # torsion keys are forgeable or misattributing) and must
+        # not be a small-scalar key, whose discrete log is public
+        # and equally forgeable. R only needs small-order
+        # rejection: under the exact equation with a subgroup A,
+        # a torsion component in R cannot be arranged without
+        # the secret key.
+        if _is_small_scalar_key(public_key):
+            return False
         if not _in_prime_subgroup(a_pt) or _is_identity(_scalarmult(big_r, 8)):
             return False
         s = int.from_bytes(sig[32:], "little")
