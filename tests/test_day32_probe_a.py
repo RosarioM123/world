@@ -189,6 +189,7 @@ def test_idempotency_race_rejudges_against_moved_state(tmp_path):
         (2, "COMMITTED"),
         (3, "REJECTED"),
     ]
+<<<<<<< HEAD
 
 
 def test_idempotency_payload_includes_actor_and_note(tmp_path):
@@ -530,3 +531,17 @@ def test_update_many_judges_the_document_it_commits(tmp_path):
     assert w2.update(s3) == 1
     assert seen2 == [{"x": 5}]
     assert w2.state() == {"x": 5}
+=======
+>>>>>>> parent of 7a6c985 (test(core): idempotency payload must include actor and note)
+
+
+def test_idempotent_retry_by_successor_actor_dedupes(tmp_path):
+    # A successor agent retrying after a lost acknowledgement is
+    # the core handoff case: same key and state must return the
+    # original seq even though actor and note differ. Attribution
+    # stays with the first writer in history, which is accurate.
+    w = World("w", dir=tmp_path)
+    seq = w.update({"x": 1}, actor="agent-a", note="first", idempotency_key="K")
+    retry = w.update({"x": 1}, actor="agent-b", note="retry", idempotency_key="K")
+    assert retry == seq
+    assert [row["actor"] for row in w.history()] == ["agent-a"]
