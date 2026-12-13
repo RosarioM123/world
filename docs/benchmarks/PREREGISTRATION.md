@@ -68,3 +68,43 @@ collision was found. Simulated drop outcomes and the simulated
 `config_fingerprint` changed with it (the fingerprint now records
 `simulated_drop_encoding: json-v2`); the dataset fingerprint above
 is unchanged. Simulated only; no model runs.
+
+## Preregistration v2 (2026-12-13, T8): 48 seed tasks
+
+Supersedes the v1 dataset above for future runs. V1 is preserved
+unchanged; a report carrying the v1 fingerprint ran the v1
+dataset. No model has run either dataset.
+
+- 48 seed tasks, twelve per bench, two per bench-domain cell
+  across the same six domains, defined in
+  `src/world/benchmarks.py::seed_tasks`. Truth-set sizes span
+  1 to 5 (v1 clustered at 2 to 3, making per-task F1 coarse).
+- Dataset fingerprint (content hash, order-insensitive):
+  `a61dfdb3fbb731f41206b1e5a48458c1f57b6a15bff97bd4130a6a6813ee1a0a`
+- Arms, metrics, and protocol rules are unchanged from v1, with
+  one addition: arm comparisons are paired. Arms run identical
+  tasks, so a comparison quotes the paired bootstrap CI of the
+  mean difference and the sign-flip permutation p-value
+  (`compare_arms`), never CI-overlap eyeballing of unpaired
+  per-arm intervals.
+
+## Power: what 48 tasks can detect (2026-12-13)
+
+Reproduce with `python tools/bench_power.py` (seed 20261213,
+200 simulated datasets per size; simulated draws, no model runs).
+
+| Tasks | Wilson width at p=0.5 | Paired MDE, sd=0.25 | Paired MDE, sd=0.15 | Simulated mean CI width (median) |
+|---|---|---|---|---|
+| 12 | 0.492 | 0.202 | 0.121 | 0.122 |
+| 24 | 0.372 | 0.143 | 0.086 | 0.090 |
+| 48 | 0.272 | 0.101 | 0.061 | 0.066 |
+| 96 | 0.196 | 0.072 | 0.043 | 0.048 |
+| 192 | 0.140 | 0.051 | 0.030 | 0.034 |
+
+Minimum detectable effect is the paired normal approximation at
+alpha 0.05, power 0.80 (`minimum_detectable_effect`). The honest
+reading: at a plausible paired-difference sd of 0.25, the
+48-task dataset detects about a 0.10 mean-score gap between
+arms. A 0.02 gap is noise at this size and must not be reported
+as a win. Per-bench comparisons (n=12) detect only gaps above
+about 0.20 and are descriptive, not confirmatory.
