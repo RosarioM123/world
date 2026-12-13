@@ -7,6 +7,19 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Day 32 07:00 super hard session (2026-12-13, T1 saga
+  compensation verification plus T2 stateful differential,
+  suite 2182 to 2271): `spec/saga_model_check.py` enumerates
+  108,241 abstract two-step saga configurations (397,008
+  reduced three-step) and 304,704 reachable states, asserting
+  S1 to S10 (compensated is strict and exactly-once, completed,
+  active, and failed hide no compensation activity, the plan
+  never duplicates a refund or undoes around an unknown
+  outcome, begin is idempotent), with five inject-bug
+  counterexamples, model-to-code conformance over constructed
+  sagas, and a Hypothesis stateful differential machine.
+  Writeup: `docs/spec/saga-compensation.md`; guarantees doc
+  updated with the evidence and bounds.
 - Day 31 22:00 super hard session (2026-12-12, T1 formal
   verification, suite 1912 to 2182): `spec/tx_model_check.py`
   exhaustively explores the transaction lifecycle (status, receipt,
@@ -21,6 +34,36 @@ Versions follow [Semantic Versioning](https://semver.org/).
   model. Writeup: `docs/spec/transaction-lifecycle.md`.
 
 ### Fixed
+- Saga status hid compensation activity behind active, failed,
+  and compensated claims (manual, anomalous, live, and double
+  committed compensations, unknown-outcome steps), and a saga
+  whose steps all recovered read needs_compensation forever
+  with an empty plan. Unknown-outcome transactions (begun
+  attempt, flagged, no receipt) could re-authorize for a blind
+  retry or abort as never-happened; both now require reconcile
+  proof of absence, and reconcile and reconcile_all accept the
+  flagged state.
+- Three adversarial probes confirmed 40 further bugs, fixed
+  test-first: tip, checkpoint-pin, and rotation verification
+  checked only the stored hash column, not row content; CLI
+  import never verified exported row hashes and re-import
+  duplicated history; plain update could forge or erase
+  transactions and sagas; scoped invariants were bypassed by
+  restructuring the parent; envelope AAD bound a dotted string
+  instead of the structural path; planted core table definitions
+  were accepted; redact_field raced concurrent writers; short
+  HMAC tip keys, bogus escrow linkage, world-readable storage,
+  and update_many aliasing; payload and signed-event duplicate
+  canonical keys and subclass lies, zero-width approver,
+  non-NFC and constructor-bypass actor identities, revocation
+  during callbacks, SignedEvent copy and pickle, hostile
+  verify_chain iterables; duplicate packet entity ids, projected
+  packets indistinguishable from full, rendered-text spoofing
+  and dropped provenance, failed verification and refuted
+  claims invisible to support, state_diff handoff removal,
+  impact duplicate ids, legacy checkpoint lineage, checkpoint
+  list snapshot, transcript restore order and presence, and
+  benchmark Unicode duplicate scenarios.
 - Authorize accepted an executing transaction and returned it to
   authorized with no reconciliation lookup, returning a
   possibly-completed action to the retry pool; authorize is now
