@@ -129,3 +129,28 @@ def test_update_encrypted_reserved_key_leaves_no_escrow(tmp_path):
     with pytest.raises(ReservedKeyError):
         w.update_encrypted(MASTER, {"actors": {"a": 1}}, ["actors"])
     assert w.field_keys() == []
+
+
+def test_update_encrypted_refuses_unescrowed_preencrypted_envelope(tmp_path):
+    from world.core import World
+
+    w = World("w", dir=str(tmp_path))
+    w.update({"n": 1})
+    other = World("other", dir=str(tmp_path))
+    state, _records = other.encrypt_fields(MASTER, {"s": "secret"}, ["s"])
+    # Committing this would create a field nobody can decrypt:
+    # encrypt_fields skips the full envelope and no key is escrowed.
+    with pytest.raises(ValueError, match="no escrowed key"):
+        w.update_encrypted(MASTER, state, ["s"])
+    assert w.version == 1
+    assert w.field_keys() == []
+    # With the key escrowed first, the same envelope commits.
+    own_state, own_records = w.encrypt_fields(MASTER, {"s": "secret"}, ["s"])
+    w.store_field_keys(own_records)
+    seq = w.update_encrypted(MASTER, own_state, ["s"])
+    assert w.decrypt_fields(MASTER, w.state(version=seq)) == {"s": "secret"}
+    # A malformed envelope anywhere in the state is refused too,
+    # not just at a named field.
+    bad = dict(own_state["s"], extra=1)
+    with pytest.raises(ValueError, match="malformed envelope"):
+        w.update_encrypted(MASTER, {"t": bad, "s": "y"}, ["s"])

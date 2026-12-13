@@ -673,6 +673,30 @@ def _envelopes_at_field(state: Any, field: str) -> list[dict[str, Any]]:
     return found
 
 
+def _envelopes_in_state(state: Any) -> list[tuple[str, dict[str, Any]]]:
+    """Every envelope in ``state`` as ``(dotted_path, envelope)``.
+
+    Iterative, and never descends into an envelope (its members are
+    ciphertext metadata, not nested fields). The root itself is not
+    an envelope candidate, matching decrypt_fields.
+    """
+    found: list[tuple[str, dict[str, Any]]] = []
+    stack: list[tuple[Any, str]] = [
+        (v, str(k)) for k, v in reversed(list(state.items()))
+    ] if isinstance(state, dict) else []
+    while stack:
+        node, path = stack.pop()
+        if _fieldcrypto.is_envelope(node):
+            found.append((path, node))
+        elif isinstance(node, dict):
+            for k, v in reversed(list(node.items())):
+                stack.append((v, f"{path}.{k}"))
+        elif isinstance(node, list):
+            for i in reversed(range(len(node))):
+                stack.append((node[i], f"{path}.{i}"))
+    return found
+
+
 _KEY_FP_RE = re.compile(r"[0-9a-f]{16}")
 _FIELD_KEY_FIELDS = {"key_id", "seq", "field", "wrapped_key", "key_fp", "created_at"}
 
@@ -2694,6 +2718,36 @@ class World:
         # too. update() re-checks inside its transaction, so a
         # gated change racing this pre-check still cannot land.
         _check_reserved_unchanged(self.state(), new_state, frozenset())
+        # A pre-encrypted envelope in the state is skipped by
+        # encrypt_fields; committing it without an escrowed key
+        # would create a field nobody can ever decrypt (the key
+        # exists only wherever the envelope was made). Refuse
+        # before escrowing or appending unless every envelope in
+        # the state is covered by this call's records or by key
+        # material already escrowed here. This also refuses
+        # carrying a redacted envelope forward through
+        # update_encrypted; plain update() remains the carry path.
+        envelopes = _envelopes_in_state(new_state)
+        if envelopes:
+            covered = {str(r["key_id"]) for r in records}
+            with closing(self._connect()) as cx:
+                covered.update(
+                    str(r[0])
+                    for r in cx.execute("SELECT key_id FROM field_keys")
+                )
+            for path, envelope in envelopes:
+                shape_error = _envelope_shape_error(envelope)
+                if shape_error is not None or not _fieldcrypto.is_full_envelope(
+                    envelope
+                ):
+                    raise ValueError(f"field {path!r}: malformed envelope")
+                if str(envelope["key_id"]) not in covered:
+                    raise ValueError(
+                        f"field {path!r} holds a pre-encrypted envelope "
+                        f"(key {envelope['key_id']}) with no escrowed key "
+                        "in this world; refusing to commit an "
+                        "undecryptable field"
+                    )
         self.store_field_keys(records)
         seq = self.update(new_state, **kw)
         with closing(self._connect()) as cx:
