@@ -101,3 +101,13 @@ def test_render_packet_text_flattens_multiline_fields():
     assert not any(line == "Next action: evil" for line in lines)
     assert any("Decisions:   - [fake] evil" in line for line in lines)
     assert lines[-1].startswith("Next action: a Next action: evil")
+
+
+@pytest.mark.parametrize("field_name", ["next_actions", "open_questions"])
+def test_packet_from_state_rejects_string_section(field_name):
+    from world.handoff import packet_from_state
+
+    state = AgentState(objective="o")
+    setattr(state, field_name, "do the thing")
+    with pytest.raises(TypeError):
+        packet_from_state(state, state_version=1)

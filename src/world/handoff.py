@@ -1727,6 +1727,11 @@ def packet_from_state(
     """
     if not isinstance(state, AgentState):
         raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
+    # Post-construction mutation can turn a string section into a
+    # bare string, which list(...) then char-splits into fabricated
+    # one-character actions/questions instead of failing.
+    _require_str_list(state.next_actions, "next_actions")
+    _require_str_list(state.open_questions, "open_questions")
     if isinstance(state_version, bool) or not isinstance(state_version, int):
         raise TypeError(
             f"state_version must be an int, got {type(state_version).__name__}"
