@@ -65,3 +65,25 @@ def test_tampered_record_actor_is_malformed(world):
     with pytest.raises(tx.TransactionError, match="malformed"):
         tx.authorize(world, "t1", actor="bob", approver="alice")
     assert tx.get_transaction(world, "t1")["status"] == tx.PROPOSED
+
+
+# Bug 6: verify must pin transitions and review_reason, not only
+# status, receipt, and payload.
+
+
+def test_verify_refuses_flag_raised_during_check(world):
+    key = _executing(world)
+    tx.record_observation(
+        world, "t1", {"idempotency_key": key, "outcome": "paid"}, actor="carol"
+    )
+    tx.flag_for_review(world, "t1", actor="vera", reason="first")
+
+    def check(receipt, payload):
+        tx.flag_for_review(world, "t1", actor="vera", reason="new objection")
+        return True
+
+    with pytest.raises(tx.TransactionError, match="changed during verification"):
+        tx.verify(world, "t1", check, actor="vera")
+    record = tx.get_transaction(world, "t1")
+    assert record["status"] == tx.NEEDS_REVIEW
+    assert record["review_reason"] == "new objection"

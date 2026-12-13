@@ -1057,6 +1057,12 @@ def verify(
     # checked; if either changed meanwhile, refuse and let the
     # caller re-verify against the new evidence.
     checked_status = current["status"]
+    # Pin the transition count and review reason too: a flag
+    # raised during the check from needs_review keeps the same
+    # status, receipt, and payload, and landing verified would
+    # silently erase that new objection.
+    checked_transitions = current["transitions"]
+    checked_review_reason = current.get("review_reason")
     checked_receipt = _canonical_json(_strict_json_copy(current["receipt"], "receipt"))
     checked_payload = _canonical_json(_strict_json_copy(current["payload"]))
     failure_reason: str | None = None
@@ -1074,7 +1080,11 @@ def verify(
         )
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
-        if record["status"] != checked_status:
+        if (
+            record["status"] != checked_status
+            or record["transitions"] != checked_transitions
+            or record.get("review_reason") != checked_review_reason
+        ):
             raise TransactionError(
                 f"transaction {tx_id!r} changed during verification; "
                 "re-verify against the current record"
