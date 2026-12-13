@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -98,6 +99,10 @@ def _require_str(name: str, value: Any) -> str:
     for char in value:
         if 0xD800 <= ord(char) <= 0xDFFF:
             raise ValueError(f"{name} must not contain lone surrogates")
+        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
+            raise ValueError(
+                f"{name} must not contain control or format characters"
+            )
     return value
 
 

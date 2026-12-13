@@ -92,3 +92,20 @@ def test_actor_subclass_cannot_bypass_one_key_one_actor():
     assert registry.actor_ids() == ["alice"]
 
 
+# Bug 27: zero-width and bidi-control actor ids.
+@pytest.mark.parametrize(
+    "bad_id",
+    ["alice\u200b", "alice\u202e", "alice\u2066", "alice\x00", "alice\x7f", "\ufeffalice"],
+)
+def test_control_format_actor_ids_rejected(bad_id):
+    with pytest.raises(ValueError):
+        Actor(bad_id, roles={Role.ADMIN})
+    with pytest.raises((TypeError, ValueError)):
+        sign_event(
+            actor_id=bad_id,
+            secret_key=SK1,
+            event_type="t",
+            payload={},
+            prev_hash=GENESIS_PREV_HASH,
+            timestamp="t1",
+        )

@@ -24,6 +24,7 @@ Scope and limits, stated plainly:
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -105,6 +106,10 @@ def _validate_actor_id(value: Any) -> str:
     for char in plain:
         if 0xD800 <= ord(char) <= 0xDFFF:
             raise ValueError("actor_id must not contain lone surrogates")
+        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
+            raise ValueError(
+                "actor_id must not contain control or format characters"
+            )
     return plain
 
 
