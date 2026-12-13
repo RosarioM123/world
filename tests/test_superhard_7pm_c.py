@@ -1,0 +1,51 @@
+"""Super hard mode 7pm area C regression tests."""
+
+import pytest
+
+from world import AgentState, Decision, World, save_state
+from world.provenance import reconstruct_provenance
+
+
+@pytest.fixture()
+def world(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORLD_DIR", str(tmp_path))
+    return World("area-c")
+
+
+def test_provenance_records_handoff_removal_and_reintroduction(world):
+    state = AgentState(objective="o", decisions=[Decision("d", id="d1")])
+    save_state(world, state)
+    doc = dict(world.state())
+    del doc["handoff"]
+    world.update(doc, actor="a", note="drop handoff")
+    absent_version = world.version
+    pinned = reconstruct_provenance(world, version=absent_version)
+    assert pinned["decisions"]["d1"]["present"] is False
+    assert pinned["decisions"]["d1"]["removed_seqs"] == [absent_version]
+    assert pinned["scalars"]["objective"]["present"] is False
+    assert pinned["scalars"]["objective"]["removed_seqs"] == [absent_version]
+    save_state(world, state)
+    record = reconstruct_provenance(world)["decisions"]["d1"]
+    assert record["removed_seqs"] == [absent_version]
+    assert record["reintroduced_seqs"] == [world.version]
+    assert record["present"] is True
+    scalar = reconstruct_provenance(world)["scalars"]["objective"]
+    assert scalar["reintroduced_seqs"] == [world.version]
+    assert scalar["present"] is True
+
+
+def test_provenance_duplicate_id_is_visible(world):
+    state = AgentState(objective="o", decisions=[Decision("d", id="d1")])
+    save_state(world, state)
+    doc = world.state()
+    doc["handoff"]["decisions"].append(dict(doc["handoff"]["decisions"][0]))
+    world.update(doc, actor="a", note="plant identical duplicate")
+    record = reconstruct_provenance(world)["decisions"]["d1"]
+    assert record["duplicate_seqs"] == [world.version]
+    assert record["changed_seqs"] == [world.version]
+    assert record["present"] is True
+    # Removing one copy again is also a change, not a no-op.
+    save_state(world, state)
+    record = reconstruct_provenance(world)["decisions"]["d1"]
+    assert record["duplicate_seqs"] == [2]
+    assert record["changed_seqs"] == [2, 3]

@@ -123,15 +123,17 @@ def _coerce_world(world: World | str) -> World:
 
 def _snapshots(
     w: World, *, version: int | None = None
-) -> list[tuple[int, dict[str, Any], AgentState]]:
-    """Committed handoff snapshots oldest to newest, up to ``version``.
+) -> list[tuple[int, dict[str, Any], AgentState | None]]:
+    """Committed snapshots oldest to newest, up to ``version``.
 
-    Each entry is ``(seq, history row, state)``. Snapshots without a
-    handoff section are skipped: provenance is about handoff
-    entities, and a world can hold other keys. REJECTED rows never
-    entered the timeline and are skipped with them.
+    Each entry is ``(seq, history row, state)``. A snapshot without
+    a handoff dict yields ``state`` None instead of being skipped:
+    skipping it hid the removal of every handoff entity at that
+    version, so a deleted handoff read as still present and its
+    later identical re-add read as a no-op. REJECTED rows never
+    entered the timeline and are skipped.
     """
-    out: list[tuple[int, dict[str, Any], AgentState]] = []
+    out: list[tuple[int, dict[str, Any], AgentState | None]] = []
     for row in w.history():
         if row["status"] != "COMMITTED":
             continue
@@ -140,25 +142,38 @@ def _snapshots(
             continue
         doc = w.state(version=seq)
         raw = doc.get("handoff")
-        if not isinstance(raw, dict):
-            continue
-        out.append((seq, row, AgentState.from_dict(raw)))
+        out.append(
+            (seq, row, AgentState.from_dict(raw) if isinstance(raw, dict) else None)
+        )
     return out
 
 
 def _entities_by_section(
     state: AgentState,
-) -> dict[str, dict[str, dict[str, Any]]]:
-    """Entity dicts per section, keyed by id; id-less entities skipped."""
+) -> dict[str, dict[str, list[dict[str, Any]]]]:
+    """Entity dicts per section, keyed by id; id-less entities skipped.
+
+    Each id maps to every copy carrying it, in listed order: an
+    id-keyed last-wins dict hid an identical duplicate entirely,
+    so planting a second copy diffed as no change at all.
+    """
+
+    def grouped(items: list[Any]) -> dict[str, list[dict[str, Any]]]:
+        out: dict[str, list[dict[str, Any]]] = {}
+        for item in items:
+            if item.id:
+                out.setdefault(item.id, []).append(item.to_dict())
+        return out
+
     return {
-        "decisions": {d.id: d.to_dict() for d in state.decisions if d.id},
-        "assumptions": {a.id: a.to_dict() for a in state.assumptions if a.id},
-        "evidence": {e.id: e.to_dict() for e in state.evidence if e.id},
-        "tasks": {t.id: t.to_dict() for t in state.tasks if t.id},
-        "sources": {s.id: s.to_dict() for s in state.sources if s.id},
-        "claims": {c.id: c.to_dict() for c in state.claims if c.id},
-        "artifacts": {a.id: a.to_dict() for a in state.artifacts if a.id},
-        "verifications": {v.id: v.to_dict() for v in state.verifications if v.id},
+        "decisions": grouped(state.decisions),
+        "assumptions": grouped(state.assumptions),
+        "evidence": grouped(state.evidence),
+        "tasks": grouped(state.tasks),
+        "sources": grouped(state.sources),
+        "claims": grouped(state.claims),
+        "artifacts": grouped(state.artifacts),
+        "verifications": grouped(state.verifications),
     }
 
 
@@ -176,7 +191,10 @@ def reconstruct_provenance(
     entity's content differed from its last recorded content),
     ``removed_seqs`` and ``reintroduced_seqs`` (removal and
     reappearance are recorded, never silent: an identical re-add
-    after removal is a reintroduction, not a no-op), and
+    after removal is a reintroduction, not a no-op, and a snapshot
+    whose handoff section is absent altogether removes every
+    entity), ``duplicate_seqs`` (versions where more than one
+    entity in the section carried the id), and
     ``present`` (whether the entity is in the latest snapshot
     considered). Entities
     without an id cannot be tracked across snapshots and are absent.
@@ -210,13 +228,22 @@ def reconstruct_provenance(
     )
     provenance: dict[str, Any] = {name: {} for name in sections}
     provenance["scalars"] = {}
-    previous: dict[str, dict[str, dict[str, Any]]] = {name: {} for name in sections}
-    last_content: dict[str, dict[str, dict[str, Any]]] = {name: {} for name in sections}
+    previous: dict[str, dict[str, list[dict[str, Any]]]] = {
+        name: {} for name in sections
+    }
+    last_content: dict[str, dict[str, list[dict[str, Any]]]] = {
+        name: {} for name in sections
+    }
     previous_scalars: dict[str, Any] = {}
+    last_scalars: dict[str, Any] = {}
     for seq, row, state in _snapshots(w, version=version):
-        current = _entities_by_section(state)
+        current = (
+            _entities_by_section(state)
+            if state is not None
+            else {name: {} for name in sections}
+        )
         for section, entities in current.items():
-            for entity_id, content in entities.items():
+            for entity_id, copies in entities.items():
                 record = provenance[section].get(entity_id)
                 if record is None:
                     provenance[section][entity_id] = {
@@ -227,26 +254,39 @@ def reconstruct_provenance(
                         "changed_seqs": [],
                         "removed_seqs": [],
                         "reintroduced_seqs": [],
+                        "duplicate_seqs": [seq] if len(copies) > 1 else [],
                         "present": True,
                     }
                 else:
                     if entity_id not in previous[section]:
                         record["reintroduced_seqs"].append(seq)
-                    if last_content[section].get(entity_id) != content:
+                    # Compare the whole multiset of copies, order
+                    # aside: one copy becoming two identical ones
+                    # is a change, and so is two becoming one.
+                    if sorted(
+                        json.dumps(c, sort_keys=True)
+                        for c in last_content[section].get(entity_id, [])
+                    ) != sorted(json.dumps(c, sort_keys=True) for c in copies):
                         record["changed_seqs"].append(seq)
+                    if len(copies) > 1:
+                        record["duplicate_seqs"].append(seq)
                     record["present"] = True
-                last_content[section][entity_id] = content
+                last_content[section][entity_id] = copies
             for entity_id in previous[section]:
                 if entity_id not in entities:
                     record = provenance[section][entity_id]
                     record["removed_seqs"].append(seq)
                     record["present"] = False
         previous = current
-        scalars = {
-            "objective": state.objective,
-            "open_questions": list(state.open_questions),
-            "next_actions": list(state.next_actions),
-        }
+        scalars: dict[str, Any] = (
+            {
+                "objective": state.objective,
+                "open_questions": list(state.open_questions),
+                "next_actions": list(state.next_actions),
+            }
+            if state is not None
+            else {}
+        )
         for name, value in scalars.items():
             record = provenance["scalars"].get(name)
             if record is None:
@@ -258,10 +298,21 @@ def reconstruct_provenance(
                     "changed_seqs": [],
                     "removed_seqs": [],
                     "reintroduced_seqs": [],
+                    "duplicate_seqs": [],
                     "present": True,
                 }
-            elif previous_scalars.get(name) != value:
-                record["changed_seqs"].append(seq)
+            else:
+                if name not in previous_scalars:
+                    record["reintroduced_seqs"].append(seq)
+                if last_scalars.get(name) != value:
+                    record["changed_seqs"].append(seq)
+                record["present"] = True
+            last_scalars[name] = value
+        for name in previous_scalars:
+            if name not in scalars:
+                record = provenance["scalars"][name]
+                record["removed_seqs"].append(seq)
+                record["present"] = False
         previous_scalars = scalars
     return provenance
 
@@ -629,7 +680,11 @@ def evidence_for_assumption(
         # carrying it.
         run_start: tuple[int, dict[str, Any]] | None = None
         for seq, row, snap in _snapshots(w, version=version):
-            match = next((a for a in snap.assumptions if a.id == assumption_id), None)
+            match = (
+                next((a for a in snap.assumptions if a.id == assumption_id), None)
+                if snap is not None
+                else None
+            )
             if match is not None and match.validated_by == assumption.validated_by:
                 if run_start is None:
                     run_start = (seq, row)
