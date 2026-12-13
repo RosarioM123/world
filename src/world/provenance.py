@@ -423,30 +423,47 @@ def _challenged_evidence(state: AgentState) -> dict[str, tuple[str, str]]:
     return challenged
 
 
-def _failed_verification_evidence(
+def _failed_verification_subjects(
     state: AgentState,
-) -> dict[str, list[str]]:
-    """Evidence ids whose latest recorded check outcome is failed.
+) -> dict[tuple[str, str], list[str]]:
+    """(subject_kind, subject_id) pairs with an outstanding failed check.
 
-    Maps evidence id to the verification ids that failed. A later
+    Maps each subject to the verification ids that failed. A later
     passed result for the same subject and check clears the
     failure (list order is record order): re-verification that
     passes must settle the flag, or the trigger could never clear.
-    A pass on a different check does not clear a failure.
+    A pass on a different check does not clear a failure. Every
+    subject kind counts: a failed check on the claim, decision, or
+    source a conclusion rests on unsettles it exactly as a failed
+    check on its evidence does, and only counting evidence subjects
+    let those conclusions read as supported.
     """
-    outstanding: dict[tuple[str, str], list[str]] = {}
+    outstanding: dict[tuple[str, str, str], list[str]] = {}
     for result in state.verifications:
-        if result.subject_kind != "evidence" or not result.subject_id:
+        if not result.subject_id:
             continue
-        key = (result.subject_id, result.check)
+        key = (result.subject_kind, result.subject_id, result.check)
         if result.outcome == "failed":
             outstanding.setdefault(key, []).append(result.id or "(anonymous)")
         elif result.outcome == "passed":
             outstanding.pop(key, None)
-    failed: dict[str, list[str]] = {}
-    for (evidence_id, _check), verification_ids in outstanding.items():
-        failed.setdefault(evidence_id, []).extend(verification_ids)
+    failed: dict[tuple[str, str], list[str]] = {}
+    for (kind, subject_id, _check), verification_ids in outstanding.items():
+        failed.setdefault((kind, subject_id), []).extend(verification_ids)
     return failed
+
+
+def _failed_verification_evidence(
+    state: AgentState,
+) -> dict[str, list[str]]:
+    """Evidence ids whose latest recorded check outcome is failed."""
+    return {
+        subject_id: verification_ids
+        for (kind, subject_id), verification_ids in (
+            _failed_verification_subjects(state).items()
+        )
+        if kind == "evidence"
+    }
 
 
 def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
@@ -526,16 +543,39 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
     # A failed verification on cited evidence is not settled
     # support: the record's own check failed, so the decision
     # reads challenged however fresh or uncontradicted it is.
-    failed_map = _failed_verification_evidence(state)
+    # The same holds for a failed check on the decision itself,
+    # on a live claim it rests on, or on the source its cited
+    # evidence was drawn from.
+    failed_subjects = _failed_verification_subjects(state)
     failed = [
-        f"{eid} (failed verification {', '.join(failed_map[eid])})"
+        f"{eid} (failed verification {', '.join(ids)})"
         for eid in dict.fromkeys(cited)
-        if eid in failed_map
+        if (ids := failed_subjects.get(("evidence", eid))) is not None
     ]
     if failed:
         return (
             "evidence_challenged",
             "cited evidence failed verification: " + "; ".join(failed),
+        )
+    failed_basis = [
+        f"{kind} {subject_id} (failed verification {', '.join(ids)})"
+        for kind, subject_id in [
+            ("decision", decision.id),
+            *(("claim", claim.id) for claim in live_claims),
+            *(
+                ("source", evidence_by_id[eid].source_id)
+                for eid in dict.fromkeys(cited)
+                if evidence_by_id[eid].source_id
+            ),
+        ]
+        if subject_id and (ids := failed_subjects.get((kind, subject_id))) is not None
+    ]
+    # Deduplicate repeated subjects (one source behind two items).
+    failed_basis = list(dict.fromkeys(failed_basis))
+    if failed_basis:
+        return (
+            "evidence_challenged",
+            "decision basis failed verification: " + "; ".join(failed_basis),
         )
     challenged_map = _challenged_evidence(state)
     challenged = [

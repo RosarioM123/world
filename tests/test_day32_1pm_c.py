@@ -1,0 +1,82 @@
+"""Day 32 13:00 probe C: handoff, provenance, impact, freshness, benchmarks."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from world.core import World
+from world.handoff import (
+    AgentState,
+    Claim,
+    Decision,
+    Evidence,
+    Source,
+    VerificationResult,
+    save_state,
+)
+from world.provenance import unsupported_conclusions
+
+NOW = datetime(2026, 12, 13, tzinfo=UTC)
+FRESH = "2026-12-12T00:00:00+00:00"
+
+
+@pytest.fixture()
+def world(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORLD_DIR", str(tmp_path))
+    return World("probe-c")
+
+
+def _failed(subject_id, subject_kind, check="hash"):
+    return VerificationResult(
+        subject_id=subject_id,
+        subject_kind=subject_kind,
+        check=check,
+        outcome="failed",
+        id="v1",
+    )
+
+
+# Bug 1: a failed verification on the claim, decision, or source a
+# conclusion rests on was ignored; only evidence subjects counted, so
+# unsupported_conclusions read the decision as supported.
+@pytest.mark.parametrize(
+    "subject_id,subject_kind",
+    [("c1", "claim"), ("d1", "decision"), ("s1", "source")],
+)
+def test_failed_verification_subjects_flag_decision(world, subject_id, subject_kind):
+    state = AgentState(
+        objective="o",
+        sources=[Source(reference="r", id="s1")],
+        evidence=[Evidence(claim="sup", id="e1", source_id="s1")],
+        claims=[Claim(text="c", id="c1", evidence_ids=["e1"])],
+        decisions=[Decision(text="d", id="d1", claim_ids=["c1"])],
+        verifications=[_failed(subject_id, subject_kind)],
+    )
+    save_state(world, state)
+    rows = unsupported_conclusions(world)
+    assert [r["decision_id"] for r in rows] == ["d1"]
+    assert rows[0]["kind"] == "evidence_challenged"
+    assert subject_id in rows[0]["detail"]
+
+
+def test_passed_reverification_clears_failed_claim_check(world):
+    state = AgentState(
+        objective="o",
+        evidence=[Evidence(claim="sup", id="e1")],
+        claims=[Claim(text="c", id="c1", evidence_ids=["e1"])],
+        decisions=[Decision(text="d", id="d1", claim_ids=["c1"])],
+        verifications=[
+            _failed("c1", "claim"),
+            VerificationResult(
+                subject_id="c1",
+                subject_kind="claim",
+                check="hash",
+                outcome="passed",
+                id="v2",
+            ),
+        ],
+    )
+    save_state(world, state)
+    assert unsupported_conclusions(world) == []
