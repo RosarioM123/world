@@ -82,6 +82,17 @@ def _plain_str(value: Any) -> str:
     return str.__str__(value)
 
 
+def _snapshot_list(value: list[Any]) -> list[Any]:
+    """Elements of a list, read once through unbound list slots.
+
+    A list subclass can change its story between iterations, so
+    validation saw ["viewer"] while construction read ["admin"].
+    Unbound __len__/__getitem__ read the stored elements and the
+    subclass __iter__ never runs.
+    """
+    return [list.__getitem__(value, i) for i in range(list.__len__(value))]
+
+
 def _safe_repr(value: Any) -> str:
     try:
         return repr(value)
@@ -283,6 +294,11 @@ class Actor:
                 f"actor record has unknown keys {_unknown_keys_text(unknown)}"
             )
         roles_raw = data.get("roles", [])
+        if isinstance(roles_raw, list):
+            roles_raw = [
+                _plain_str(value) if isinstance(value, str) else value
+                for value in _snapshot_list(roles_raw)
+            ]
         if not isinstance(roles_raw, list) or not all(
             isinstance(value, str) for value in roles_raw
         ):
@@ -292,6 +308,7 @@ class Actor:
         previous_raw = data.get("previous_public_key_hexes", [])
         if not isinstance(previous_raw, list):
             raise TypeError("previous_public_key_hexes must be a list")
+        previous_raw = _snapshot_list(previous_raw)
         # No coercion: revoked "false" used to become True, and a
         # truthy string from a hand-edited record must fail loudly
         # instead of silently changing who is trusted.
@@ -518,7 +535,7 @@ class ActorRegistry:
                 f"registry record has unknown keys {_unknown_keys_text(unknown)}"
             )
         registry = cls()
-        for entry in data["actors"]:
+        for entry in _snapshot_list(data["actors"]):
             registry.register(Actor.from_dict(entry))
         return registry
 
