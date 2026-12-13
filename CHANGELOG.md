@@ -7,6 +7,24 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Day 32 13:00 super hard session (2026-12-13, T6 real
+  framework conformance plus T5 scale, suite 2429 to 2525):
+  `world.langgraph_saver.WorldCheckpointSaver`, a real
+  `BaseCheckpointSaver` subclass verified against langgraph
+  1.3.3 (graph invoke, interrupt/resume, async, serde
+  round-trip); pending writes with InMemorySaver semantics
+  and orphan writes held until their checkpoint lands;
+  list filter/before, copy_thread, prune, delete_for_runs;
+  Letta blocks preserve real letta-client BlockResponse
+  fields; `conformance` extra and a CI job that fails on
+  skipped conformance tests. Scale ceilings measured
+  (`experiments/perf/bench_scale.py`): checkpoint storage
+  quadratic (1000 checkpoints, 176 MB), hub impact dedupe
+  fix 488 ms to 156 ms at 5000 claims, concurrent OCC writers
+  exact at 8 writers. Three adversarial probes confirmed 51
+  bugs, all fixed test-first across core/server/cli,
+  transactions/sagas/actors/crypto, and evidence/handoff.
+  Docs: `docs/FRAMEWORK_CONFORMANCE.md`.
 - Day 32 10:00 super hard session (2026-12-13, T3 fuzzing plus
   T4 mutation testing, suite 2271 to 2429): `fuzz/` structured
   harness over nine parser and verifier boundaries with committed
