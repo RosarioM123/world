@@ -54,10 +54,14 @@ __all__ = [
 ]
 
 #: Document keys that trust decisions rely on: the actor registry
-#: (roles, public keys, revocations) and the signed-event log.
-#: They may only change through their gated APIs
+#: (roles, public keys, revocations), the signed-event log, the
+#: transaction records (status, receipts, history), and the saga
+#: records. They may only change through their gated APIs
 #: (``world.actors.save_registry``, ``world.signed_events.append_event``,
-#: and the operator CLI import). The plain write path
+#: ``world.transactions``, ``world.sagas``, and the operator CLI
+#: import). A plain update that could rewrite a transaction to
+#: committed, or delete the saga log, would forge exactly the
+#: evidence those modules exist to make trustworthy. The plain write path
 #: (:meth:`World.update`, :meth:`World.update_many`, and therefore
 #: the HTTP ``/v1/update`` endpoint and checkpoint resume) refuses
 #: any proposal that introduces, deletes, or changes them, while
@@ -66,7 +70,7 @@ __all__ = [
 #: boundary against local code or database-file access, which can
 #: always rewrite the file out of band (and is what ``verify``
 #: and the signed chain exist to detect).
-RESERVED_TRUST_KEYS = frozenset({"actors", "signed_events"})
+RESERVED_TRUST_KEYS = frozenset({"actors", "signed_events", "transactions", "sagas"})
 
 
 class ReservedKeyError(ValueError):
@@ -106,7 +110,8 @@ def _check_reserved_unchanged(
         ):
             raise ReservedKeyError(
                 f"document key {key!r} is reserved: it may only change "
-                "through its gated API (save_registry / append_event), "
+                "through its gated API (save_registry / append_event / "
+                "transactions / sagas), "
                 "not through a plain update"
             )
 

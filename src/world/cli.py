@@ -1006,7 +1006,7 @@ def cmd_import(args: argparse.Namespace) -> int:
                 actor=row.get("actor"),
                 note=note,
                 idempotency_key=import_key(row),
-                _allow_reserved={"actors", "signed_events"},
+                _allow_reserved={"actors", "signed_events", "transactions", "sagas"},
             )
         except InvariantViolation as e:
             print(
