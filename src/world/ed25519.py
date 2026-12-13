@@ -155,60 +155,108 @@ def _in_prime_subgroup(p: tuple[int, int, int, int]) -> bool:
     return _is_identity(_scalarmult(p, _L))
 
 
-# Small-scalar denylist bound. A public key k*B (or (L-k)*B) for
-# small k has a publicly known discrete log, so anyone can forge
+# Small-scalar bound. A public key k*B (or (L-k)*B) for small k
+# has a publicly known discrete log, so anyone can forge
 # signatures under it exactly as with a small-order key: choose r,
 # set R = r*B and S = r + H(R, A, m) * k. Legitimately generated
 # keys are clamped scalars (a multiple of 8 in [2**254, 2**255)),
-# so no legit key falls within this bound of 0 or L; the bound is
-# a denylist of trivially brute-forceable scalars, not a proof
-# that a key above it was generated honestly.
-_SMALL_SCALAR_BOUND = 16384
-_small_scalar_encodings: frozenset[bytes] | None = None
+# so no legit key falls within this bound of 0 or L.
+#
+# The bound is 2**24 (effectively 2**24 + 16383, see below),
+# checked by baby-step giant-step instead of a denylist of
+# encodings: baby steps j*B for j < 16384 are precomputed once
+# per process, and each key then needs 1025 giant steps in each
+# direction (A and -A), batch-inverted. Measured on the mission
+# VM: baby table build about 0.16 s once; a distinct legit key
+# adds about 20 ms over the subgroup check; repeat keys hit a
+# verdict cache. A larger bound is not free in pure Python: the
+# giant-step count grows linearly with bound / baby steps, and
+# an attacker with optimized code can baby-step giant-step far
+# past 2**24, so this remains a denylist of trivially
+# brute-forceable scalars, not a proof that a key above the
+# bound was generated honestly or that its discrete log is
+# unknown to whoever chose it.
+_SMALL_SCALAR_BOUND = 1 << 24
+_BABY_STEPS = 16384
+_GIANT_STEPS = _SMALL_SCALAR_BOUND // _BABY_STEPS
+_baby_x_coords: frozenset[int] | None = None
+_small_scalar_verdicts: dict[bytes, bool] = {}
 
 
-def _small_scalar_key_encodings() -> frozenset[bytes]:
-    """Encodings of k*B and (L-k)*B for 1 <= k <= bound, cached.
-
-    Built once per process with one batch inversion instead of a
-    modular inverse per point. Negation flips only the x sign bit,
-    so (L-k)*B comes from k*B for free.
-    """
-    global _small_scalar_encodings
-    if _small_scalar_encodings is not None:
-        return _small_scalar_encodings
-    points = []
-    point = _IDENTITY
-    for _ in range(_SMALL_SCALAR_BOUND):
-        point = _edwards(point, _BASE_EXT)
-        points.append(point)
+def _batch_affine_x(points: list[tuple[int, int, int, int]]) -> list[int]:
+    """Affine x coordinates with one modular inverse total."""
     prefix: list[int] = []
     acc = 1
     for _x, _y, z, _t in points:
         acc = acc * z % _Q
         prefix.append(acc)
     inv = pow(acc, _Q - 2, _Q)
-    encodings: set[bytes] = set()
+    xs = [0] * len(points)
     for index in range(len(points) - 1, -1, -1):
-        x, y, z, _t = points[index]
+        x, _y, z, _t = points[index]
         zi = inv * (prefix[index - 1] if index else 1) % _Q
         inv = inv * z % _Q
-        x_affine = x * zi % _Q
-        y_affine = y * zi % _Q
-        encoded = ((y_affine & _MASK255) | ((x_affine & 1) << 255)).to_bytes(
-            32, "little"
-        )
-        encodings.add(encoded)
-        negated = bytearray(encoded)
-        negated[31] ^= 0x80
-        encodings.add(bytes(negated))
-    _small_scalar_encodings = frozenset(encodings)
-    return _small_scalar_encodings
+        xs[index] = x * zi % _Q
+    return xs
+
+
+def _baby_step_x_coords() -> frozenset[int]:
+    """Affine x of j*B for 0 <= j < _BABY_STEPS, cached.
+
+    x alone identifies a point up to sign, which is exactly the
+    k versus L-k ambiguity the check must cover.
+    """
+    global _baby_x_coords
+    if _baby_x_coords is not None:
+        return _baby_x_coords
+    points = [_IDENTITY]
+    point = _IDENTITY
+    for _ in range(_BABY_STEPS - 1):
+        point = _edwards(point, _BASE_EXT)
+        points.append(point)
+    _baby_x_coords = frozenset(_batch_affine_x(points))
+    return _baby_x_coords
+
+
+def _is_small_scalar_point(point: tuple[int, int, int, int]) -> bool:
+    """True when point is k*B or (L-k)*B for k <= bound + baby - 1.
+
+    Giant steps walk A - i*_BABY_STEPS*B for i in
+    [0, _GIANT_STEPS]; an x-coordinate match with a baby step
+    j*B means A = (i*_BABY_STEPS +/- j)*B. Walking -A as well
+    covers (L-k)*B. Callers check prime-subgroup membership
+    first, so the x=0 match is the identity, not the order-2
+    point, and no legit key false-positives.
+    """
+    baby = _baby_step_x_coords()
+    step = _scalarmult(_BASE_EXT, _BABY_STEPS)
+    neg_step = ((-step[0]) % _Q, step[1], step[2], (-step[3]) % _Q)
+    for start in (point, ((-point[0]) % _Q, point[1], point[2],
+                          (-point[3]) % _Q)):
+        points = [start]
+        current = start
+        for _ in range(_GIANT_STEPS):
+            current = _edwards(current, neg_step)
+            points.append(current)
+        if any(x in baby for x in _batch_affine_x(points)):
+            return True
+    return False
 
 
 def _is_small_scalar_key(raw: bytes) -> bool:
     """True for a canonical encoding of k*B or (L-k)*B, small k."""
-    return raw in _small_scalar_key_encodings()
+    cached = _small_scalar_verdicts.get(raw)
+    if cached is not None:
+        return cached
+    try:
+        point = _decodepoint(raw)
+    except ValueError:
+        return False
+    verdict = _in_prime_subgroup(point) and _is_small_scalar_point(point)
+    if len(_small_scalar_verdicts) >= 8192:
+        _small_scalar_verdicts.clear()
+    _small_scalar_verdicts[raw] = verdict
+    return verdict
 
 
 def is_valid_public_key(public_key: bytes) -> bool:
@@ -221,12 +269,20 @@ def is_valid_public_key(public_key: bytes) -> bool:
     raw = _as_bytes(public_key)
     if raw is None or len(raw) != 32:
         return False
-    if _is_small_scalar_key(raw):
-        return False
     try:
-        return _in_prime_subgroup(_decodepoint(raw))
+        point = _decodepoint(raw)
     except ValueError:
         return False
+    if not _in_prime_subgroup(point):
+        return False
+    cached = _small_scalar_verdicts.get(raw)
+    if cached is not None:
+        return not cached
+    verdict = _is_small_scalar_point(point)
+    if len(_small_scalar_verdicts) >= 8192:
+        _small_scalar_verdicts.clear()
+    _small_scalar_verdicts[raw] = verdict
+    return not verdict
 
 
 def _clamp(h: bytes) -> int:

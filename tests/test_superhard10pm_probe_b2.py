@@ -594,3 +594,26 @@ def test_verify_chain_hostile_repr_pins():
 
     assert verify_chain([], registry, expected_length=EvilInt()).ok is False
     assert verify_chain([], registry, expected_length=0).ok is True
+
+
+# Bug 12: small-scalar bound extended by baby-step giant-step.
+@pytest.mark.parametrize("k", [16385, 1_000_000, 2**24])
+def test_small_scalar_keys_beyond_old_bound_rejected(k):
+    public = ed25519._encodepoint(ed25519._scalarmult(ed25519._BASE_EXT, k))
+    assert ed25519.is_valid_public_key(public) is False
+    # Forgery with the known scalar must not verify.
+    message = b"transfer 100 to attacker"
+    r = 123456789
+    big_r = ed25519._encodepoint(ed25519._scalarmult(ed25519._BASE_EXT, r))
+    h = ed25519._hint(big_r + public + message)
+    s = (r + h * k) % ed25519._L
+    forged = big_r + s.to_bytes(32, "little")
+    assert ed25519.checkvalid(forged, message, public) is False
+
+
+@pytest.mark.parametrize("k", [16385, 2**24])
+def test_negative_small_scalar_keys_rejected(k):
+    public = ed25519._encodepoint(
+        ed25519._scalarmult(ed25519._BASE_EXT, ed25519._L - k)
+    )
+    assert ed25519.is_valid_public_key(public) is False
