@@ -82,3 +82,26 @@ def test_lying_field_key_record_seq_not_stored(tmp_path):
     # The stored row carries the record's real seq, not the
     # None its lying get() reported.
     assert w.field_keys()[0]["seq"] == 999
+
+
+def test_append_over_blob_hash_tip_clean_error(tmp_path):
+    w = World("w", dir=str(tmp_path))
+    w.update({"a": 1})
+    cx = sqlite3.connect(w.path)
+    cx.execute("UPDATE versions SET hash = x'00ff'")
+    cx.commit()
+    cx.close()
+    with pytest.raises(ValueError, match="not a hex hash"):
+        w.update({"a": 2})
+    assert w.verify() is False
+
+
+def test_append_at_seq_max_clean_error(tmp_path):
+    w = World("w", dir=str(tmp_path))
+    w.update({"a": 1})
+    cx = sqlite3.connect(w.path)
+    cx.execute("UPDATE versions SET seq = 9223372036854775807")
+    cx.commit()
+    cx.close()
+    with pytest.raises(ValueError, match="sequence space exhausted"):
+        w.update({"a": 2})

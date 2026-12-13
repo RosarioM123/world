@@ -2142,10 +2142,19 @@ class World:
         latest = cx.execute(
             "SELECT seq, hash FROM versions ORDER BY seq DESC LIMIT 1"
         ).fetchone()
+        # A tampered tip hash (BLOB, non-hex) crashed the row hash
+        # with a raw AttributeError; refuse cleanly instead of
+        # extending a chain whose tip cannot even be named. A tip
+        # at the SQLite integer ceiling likewise leaked a raw
+        # OverflowError on the seq binding.
         prev_hash = (
-            latest["hash"] if latest is not None else _genesis_prev_hash(self._name)
+            _require_tip_hash(latest["hash"])
+            if latest is not None
+            else _genesis_prev_hash(self._name)
         )
         seq = int(latest["seq"]) + 1 if latest is not None else 1
+        if seq > _SQLITE_INT_MAX:
+            raise ValueError("sequence space exhausted: tip seq is at the maximum")
         row_hash = _row_hash(
             prev_hash=prev_hash,
             seq=seq,
