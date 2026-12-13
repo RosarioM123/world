@@ -4162,7 +4162,7 @@ class World:
         # Refuse to attest a chain that does not verify.
         if not self.verify():
             raise ValueError(
-                "chain does not verify; refusing a Merkle root over tampered rows"
+                "chain hash does not verify; refusing a Merkle root over tampered rows"
             )
         with closing(self._connect()) as cx:
             leaves = [
@@ -4193,7 +4193,7 @@ class World:
             raise KeyError(f"no row with seq {seq}")
         if not self.verify():
             raise ValueError(
-                "chain does not verify; refusing an inclusion proof over tampered rows"
+                "chain hash does not verify; refusing an inclusion proof over tampered rows"
             )
         with closing(self._connect()) as cx:
             rows = cx.execute("SELECT seq, hash FROM versions ORDER BY seq").fetchall()
