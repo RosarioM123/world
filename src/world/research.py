@@ -295,6 +295,35 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
             "would leave two accepted decisions in one revision chain; "
             "retire the accepted revision first"
         )
+    # A failed verification on the decision's cited evidence
+    # (directly or through a live claim) blocks approval: minting
+    # an accepted decision on a basis whose own check failed
+    # would bury the failure under the approval. Re-verify (a
+    # later passed result for the same check clears it) or
+    # replace the citation first.
+    from .provenance import _failed_verification_evidence
+
+    failed_map = _failed_verification_evidence(out)
+    claims_by_id = {c.id: c for c in out.claims if c.id}
+    basis = list(match.evidence_ids)
+    for claim_id in match.claim_ids:
+        claim = claims_by_id.get(claim_id)
+        if (
+            claim is not None
+            and claim.status in ("asserted", "contested")
+            and claim.verification != "refuted"
+        ):
+            basis.extend(claim.evidence_ids)
+    failed_basis = [eid for eid in dict.fromkeys(basis) if eid in failed_map]
+    if failed_basis:
+        raise ValueError(
+            f"decision {decision_id!r} rests on evidence with a "
+            "failed verification: "
+            + ", ".join(
+                f"{eid} ({', '.join(failed_map[eid])})" for eid in failed_basis
+            )
+            + "; re-verify or replace the citation before approval"
+        )
     match.status = "accepted"
     # Never mint an invalid accepted revision: a proposed
     # predecessor (or any other chain defect) makes the output

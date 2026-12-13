@@ -151,9 +151,10 @@ def reverification_triggers(
                     )
                 seen_subject_ids.add(item.id)
     stance = {e.id: e.stance for e in state.evidence if e.id}
-    from .provenance import _challenged_evidence
+    from .provenance import _challenged_evidence, _failed_verification_evidence
 
     challenged_map = _challenged_evidence(state)
+    failed_map = _failed_verification_evidence(state)
     triggers: list[dict[str, Any]] = []
 
     def assess(cited: list[str]) -> tuple[str, list[str], list[str]] | None:
@@ -178,6 +179,10 @@ def reverification_triggers(
             return "all supporting evidence stale", supporting, missing
         if "fresh" not in statuses and "unknown" in statuses:
             return "supporting evidence age unknown", supporting, missing
+        if any(eid in failed_map for eid in supporting):
+            # The record's own check failed on this support: it
+            # needs re-verification however fresh it is.
+            return "supporting evidence failed verification", supporting, missing
         if any(eid in challenged_map for eid in supporting):
             # Fresh but contradicted support is not settled support.
             # Age reasons keep priority when both hold, preserving

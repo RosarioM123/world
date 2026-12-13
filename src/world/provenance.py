@@ -423,6 +423,32 @@ def _challenged_evidence(state: AgentState) -> dict[str, tuple[str, str]]:
     return challenged
 
 
+def _failed_verification_evidence(
+    state: AgentState,
+) -> dict[str, list[str]]:
+    """Evidence ids whose latest recorded check outcome is failed.
+
+    Maps evidence id to the verification ids that failed. A later
+    passed result for the same subject and check clears the
+    failure (list order is record order): re-verification that
+    passes must settle the flag, or the trigger could never clear.
+    A pass on a different check does not clear a failure.
+    """
+    outstanding: dict[tuple[str, str], list[str]] = {}
+    for result in state.verifications:
+        if result.subject_kind != "evidence" or not result.subject_id:
+            continue
+        key = (result.subject_id, result.check)
+        if result.outcome == "failed":
+            outstanding.setdefault(key, []).append(result.id or "(anonymous)")
+        elif result.outcome == "passed":
+            outstanding.pop(key, None)
+    failed: dict[str, list[str]] = {}
+    for (evidence_id, _check), verification_ids in outstanding.items():
+        failed.setdefault(evidence_id, []).extend(verification_ids)
+    return failed
+
+
 def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
     """Support status of one decision in a state.
 
@@ -477,6 +503,20 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
         return (
             "evidence_missing",
             "cited evidence no longer in state: " + ", ".join(missing),
+        )
+    # A failed verification on cited evidence is not settled
+    # support: the record's own check failed, so the decision
+    # reads challenged however fresh or uncontradicted it is.
+    failed_map = _failed_verification_evidence(state)
+    failed = [
+        f"{eid} (failed verification {', '.join(failed_map[eid])})"
+        for eid in dict.fromkeys(cited)
+        if eid in failed_map
+    ]
+    if failed:
+        return (
+            "evidence_challenged",
+            "cited evidence failed verification: " + "; ".join(failed),
         )
     challenged_map = _challenged_evidence(state)
     challenged = [
