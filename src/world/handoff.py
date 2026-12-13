@@ -2439,6 +2439,13 @@ def render_packet_text(packet: dict[str, Any]) -> str:
         # A comma inside one id must not read as two ids.
         return ", ".join(value.replace(",", "\\,") for value in values)
 
+    def suffix(label: str, value: Any) -> str:
+        # Provenance suffix: hashes, dates, and attribution the
+        # JSON packet carries must reach the text successor too,
+        # or the rendered bundle drops exactly the fields that
+        # let a successor judge freshness and origin.
+        return f" ({label}: {value})" if value else ""
+
     # Escape a shallow copy; the caller's packet is not mutated.
     # Malformed shapes pass through untouched so the validation
     # below raises its usual clean errors. Transaction payload
@@ -2791,6 +2798,8 @@ def render_packet_text(packet: dict[str, Any]) -> str:
         lines.append(
             f"  - [{e.get('id', '')}, {e.get('kind', '')}] {e.get('claim', '')} "
             f"(source: {e.get('source', '')}){source_link}{stance}{challenges}"
+            f"{suffix('observed_at', e.get('observed_at'))}"
+            f"{suffix('valid_until', e.get('valid_until'))}"
         )
     lines.append("Claims:")
     if not items("claims"):
@@ -2805,20 +2814,24 @@ def render_packet_text(packet: dict[str, Any]) -> str:
             f"  - [{c.get('id', '')}, {c.get('status', '')}, "
             f"confidence {c.get('confidence', '')}, "
             f"verification {c.get('verification', '')}] {c.get('text', '')}{ev}"
+            f"{suffix('asserted_by', c.get('asserted_by'))}"
+            f"{suffix('asserted_at', c.get('asserted_at'))}"
+            f"{suffix('supersedes', c.get('supersedes'))}"
         )
     lines.append("Sources:")
     if not items("sources"):
         lines.append("  (none)")
     for src in items("sources"):
-        digest = (
-            f" (sha256: {src['content_hash'][:12]}...)"
-            if src.get("content_hash")
-            else ""
-        )
+        # Full hash, not a truncated prefix: a successor holding
+        # the source bytes must be able to verify them from the
+        # text bundle alone.
+        digest = suffix("sha256", src.get("content_hash"))
         title = f" -- {src['title']}" if src.get("title") else ""
         lines.append(
             f"  - [{src.get('id', '')}, {src.get('kind', '')}] "
             f"{src.get('reference', '')}{title}{digest}"
+            f"{suffix('retrieved_by', src.get('retrieved_by'))}"
+            f"{suffix('retrieved_at', src.get('retrieved_at'))}"
         )
     if items("verifications"):
         lines.append("Verifications:")
@@ -2828,6 +2841,8 @@ def render_packet_text(packet: dict[str, Any]) -> str:
                 f"{v.get('check', '')} on {v.get('subject_kind', '')} "
                 f"{v.get('subject_id', '')}"
                 + (f": {v['detail']}" if v.get("detail") else "")
+                + suffix("verified_by", v.get("verified_by"))
+                + suffix("verified_at", v.get("verified_at"))
             )
     lines.append("Assumptions:")
     if not items("assumptions"):
@@ -2861,6 +2876,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
             lines.append(
                 f"  - [{a.get('id', '')}, {a.get('kind', '')}] "
                 f"{a.get('location', '')}{title}{produced}"
+                f"{suffix('sha256', a.get('content_hash'))}"
             )
     dependencies = packet.get("dependencies")
     if dependencies is None:
