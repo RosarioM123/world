@@ -87,3 +87,49 @@ def test_verify_refuses_flag_raised_during_check(world):
     record = tx.get_transaction(world, "t1")
     assert record["status"] == tx.NEEDS_REVIEW
     assert record["review_reason"] == "new objection"
+
+
+# Bug 1: reconcile must pin the executing attempt it looked up.
+
+
+def test_reconcile_absent_does_not_cancel_newer_attempt(world):
+    _executing(world)
+
+    def lookup(key):
+        assert tx.reconcile(world, "t1", lambda k: None, actor="bob") == "retryable"
+        tx.begin_execution(world, "t1", actor="carol")
+
+    with pytest.raises(tx.TransactionError, match="changed during reconciliation"):
+        tx.reconcile(world, "t1", lookup, actor="bob")
+    record = tx.get_transaction(world, "t1")
+    assert record["status"] == tx.EXECUTING
+    assert record["attempts"] == 2
+
+
+def test_reconcile_found_does_not_land_on_newer_attempt(world):
+    key = _executing(world)
+
+    def lookup(k):
+        assert tx.reconcile(world, "t1", lambda kk: None, actor="bob") == "retryable"
+        tx.begin_execution(world, "t1", actor="carol")
+        return {"idempotency_key": key, "outcome": "paid"}
+
+    with pytest.raises(tx.TransactionError, match="changed during reconciliation"):
+        tx.reconcile(world, "t1", lookup, actor="bob")
+    record = tx.get_transaction(world, "t1")
+    assert record["status"] == tx.EXECUTING
+    assert record["attempts"] == 2
+    assert record["receipt"] is None
+
+
+def test_reconcile_absent_does_not_erase_flag_during_lookup(world):
+    _executing(world)
+
+    def lookup(key):
+        tx.flag_for_review(world, "t1", actor="vera", reason="suspect")
+
+    with pytest.raises(tx.TransactionError, match="changed during reconciliation"):
+        tx.reconcile(world, "t1", lookup, actor="bob")
+    record = tx.get_transaction(world, "t1")
+    assert record["status"] == tx.NEEDS_REVIEW
+    assert record["review_reason"] == "suspect"

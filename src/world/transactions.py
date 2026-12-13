@@ -1238,16 +1238,49 @@ def reconcile(
             f"only an executing transaction can be reconciled, "
             f"this one is {current['status']}"
         )
+    # Pin the executing attempt the lookup is about. The lookup
+    # callback (or a concurrent writer) can resolve this attempt,
+    # return the transaction to authorized, and begin a newer
+    # attempt while the lookup runs; a stale absence verdict must
+    # not cancel that newer attempt, a stale receipt must not
+    # land on it, and a stale unknown must not flag it.
+    pinned = (current["status"], current["transitions"], current["attempts"])
+
+    def check_pin(record: dict[str, Any]) -> None:
+        if (record["status"], record["transitions"], record["attempts"]) != pinned:
+            raise TransactionError(
+                f"transaction {tx_id!r} changed during reconciliation; "
+                "re-reconcile against the current attempt"
+            )
+
+    def flag_pinned(reason: str) -> None:
+        if registry is not None:
+            registry.require(actor, Permission.VERIFY)
+
+        def change(record: dict[str, Any]) -> dict[str, Any]:
+            check_pin(record)
+            record = _move(record, NEEDS_REVIEW)
+            record["review_reason"] = reason
+            return record
+
+        try:
+            _mutate(w, tx_id, actor, f"flag transaction {tx_id}", change)
+        except TransactionError:
+            # The attempt moved on during the lookup; whoever
+            # moved it owns the outcome. The verdict stays
+            # unknown, but the newer state is not flagged.
+            current_now = get_transaction(w, tx_id)
+            if (
+                current_now.get("status"),
+                current_now.get("transitions"),
+                current_now.get("attempts"),
+            ) == pinned:
+                raise
+
     try:
         receipt = lookup(str(current["idempotency_key"]))
     except Exception:  # noqa: BLE001 - any lookup failure means unknown
-        flag_for_review(
-            w,
-            tx_id,
-            actor=actor,
-            reason="reconciliation lookup failed; outcome unknown",
-            registry=registry,
-        )
+        flag_pinned("reconciliation lookup failed; outcome unknown")
         return "unknown"
     existing_receipt = current.get("receipt")
     if receipt is None and receipt_store is not None:
@@ -1272,28 +1305,16 @@ def reconcile(
         if receipt.get("idempotency_key") != current["idempotency_key"] or set(
             receipt
         ) <= {"idempotency_key"}:
-            flag_for_review(
-                w,
-                tx_id,
-                actor=actor,
-                reason="reconciliation found a receipt with a wrong key",
-                registry=registry,
-            )
+            flag_pinned("reconciliation found a receipt with a wrong key")
             return "unknown"
 
         if existing_receipt is not None:
             try:
                 _check_existing_receipt(current, receipt)
             except TransactionError:
-                flag_for_review(
-                    w,
-                    tx_id,
-                    actor=actor,
-                    reason=(
-                        "reconciliation receipt conflicts with the "
-                        "receipt already on record; original preserved"
-                    ),
-                    registry=registry,
+                flag_pinned(
+                    "reconciliation receipt conflicts with the "
+                    "receipt already on record; original preserved"
                 )
                 return "unknown"
         _check_receipt_store_conflict(receipt, receipt_store)
@@ -1302,6 +1323,7 @@ def reconcile(
         _record_receipt_store(receipt, receipt_store)
 
         def found(record: dict[str, Any]) -> dict[str, Any]:
+            check_pin(record)
             _check_existing_receipt(record, receipt)
             record = _move(record, OBSERVED)
             record["receipt"] = _deepcopy_state(receipt)
@@ -1316,19 +1338,14 @@ def reconcile(
         # nothing: the action evidently happened, so declaring it
         # retryable would invite a duplicate execution that
         # overwrites the stored receipt.
-        flag_for_review(
-            w,
-            tx_id,
-            actor=actor,
-            reason=(
-                "receipt already on record but reconciliation lookup "
-                "found none; outcome needs review"
-            ),
-            registry=registry,
+        flag_pinned(
+            "receipt already on record but reconciliation lookup "
+            "found none; outcome needs review"
         )
         return "unknown"
 
     def absent(record: dict[str, Any]) -> dict[str, Any]:
+        check_pin(record)
         record = _move(record, AUTHORIZED)
         record["reconciliations"] = int(record["reconciliations"]) + 1
         return record
