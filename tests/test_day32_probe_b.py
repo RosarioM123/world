@@ -446,3 +446,34 @@ def test_observe_rechecks_revocation_after_receipt_store_callback(world):
         )
     assert recorded == []
     assert tx.get_transaction(world, "t1")["status"] == "executing"
+
+
+# --- 9: SignedEvent deepcopy, pickle, and hash ---
+
+
+def test_signed_event_deepcopy_pickle_and_hash():
+    import copy
+    import pickle
+
+    from world import ed25519
+    from world.signed_events import GENESIS_PREV_HASH, sign_event
+
+    secret, _public = ed25519.create_keypair(b"\x09" * 32)
+    event = sign_event(
+        actor_id="alice",
+        secret_key=secret,
+        event_type="pay",
+        payload={"a": [1, {"b": 2}]},
+        prev_hash=GENESIS_PREV_HASH,
+        timestamp="2026-01-01",
+    )
+    copied = copy.deepcopy(event)
+    restored = pickle.loads(pickle.dumps(event))
+    assert copied == event
+    assert restored == event
+    assert copied.payload == {"a": [1, {"b": 2}]}
+    with pytest.raises(TypeError, match="immutable"):
+        copied.payload["a"] = []
+    assert hash(copied) == hash(event)
+    assert hash(restored) == hash(event)
+    assert len({event, copied, restored}) == 1
