@@ -386,9 +386,10 @@ def thesis_challenge_report(state: AgentState) -> dict[str, Any]:
     whether the defended parts are true.
     """
     _require_state(state)
-    from .provenance import _challenged_evidence
+    from .provenance import _by_unique_id, _challenged_evidence
 
     challenged = _challenged_evidence(state)
+    evidence_by_id = _by_unique_id(state.evidence, "evidence")
     return {
         "unsupported_decisions": [
             {
@@ -418,6 +419,19 @@ def thesis_challenge_report(state: AgentState) -> dict[str, Any]:
             if a.status != "invalidated"
             and a.validated_by is not None
             and a.validated_by in challenged
+        ],
+        # A validated mark with no validating evidence, a missing
+        # one, or a non-supporting one is undefended by definition;
+        # it used to appear nowhere in this report.
+        "unsupported_assumptions": [
+            a.id
+            for a in state.assumptions
+            if a.status == "validated"
+            and (
+                not a.validated_by
+                or a.validated_by not in evidence_by_id
+                or evidence_by_id[a.validated_by].stance != "supports"
+            )
         ],
         "open_questions": list(state.open_questions),
         "blocked_tasks": [t.id for t in state.tasks if t.status == "blocked"],

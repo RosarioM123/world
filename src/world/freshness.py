@@ -385,6 +385,19 @@ def reverification_triggers(
                 }
             )
             continue
+        if assumption.status == "validated" and not assumption.validated_by:
+            # A validated mark naming no validating evidence is a
+            # contradiction on the record, not settled support.
+            triggers.append(
+                {
+                    "subject_kind": "assumption",
+                    "subject_id": assumption.id,
+                    "reason": "validated assumption names no validating evidence",
+                    "evidence_ids": [],
+                    "decision_ids": [],
+                }
+            )
+            continue
         if assumption.status in ("invalidated",) or not assumption.validated_by:
             continue
         if assumption.validated_by in challenged_map:

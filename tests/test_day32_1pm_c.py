@@ -324,3 +324,33 @@ def test_surrogate_text_rejected_at_handoff_boundaries():
         )
     with pytest.raises(ValueError, match="surrogate"):
         content_hash_for("bad\ud800")
+
+
+# Bug 9: an assumption marked validated with no validating evidence
+# (or only contradicting evidence) triggered nothing in freshness
+# and appeared nowhere in the thesis challenge report.
+def test_validated_assumption_without_support_is_flagged():
+    from world.freshness import reverification_triggers
+    from world.handoff import Assumption
+    from world.research import thesis_challenge_report
+
+    for evidence, validated_by in [
+        ([], None),
+        ([Evidence(claim="no", id="e1", stance="contradicts")], "e1"),
+        ([Evidence(claim="ctx", id="e1", stance="context")], "e1"),
+    ]:
+        state = AgentState(
+            objective="o",
+            evidence=evidence,
+            assumptions=[
+                Assumption(
+                    text="a", id="a1", status="validated", validated_by=validated_by
+                )
+            ],
+        )
+        triggers = reverification_triggers(state, now=NOW)
+        assert [(t["subject_kind"], t["subject_id"]) for t in triggers] == [
+            ("assumption", "a1")
+        ]
+        report = thesis_challenge_report(state)
+        assert report["unsupported_assumptions"] == ["a1"]
