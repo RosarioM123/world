@@ -238,3 +238,84 @@ def test_resume_checkpoint_pin_mismatch_error_shape(tmp_path):
     from world.core import World
 
     assert World("srv", dir=str(tmp_path)).version == 2
+
+
+def _cli(args):
+    from world.cli import main as cli_main
+
+    return cli_main(args)
+
+
+def test_export_import_carries_checkpoints_repinned(tmp_path):
+    import json as _json
+
+    from world.core import World
+    from world.invariants import no_negative
+
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    w = World("w", dir=str(src), invariants=[no_negative()])
+    w.update({"n": 1})
+    w.checkpoint("c1")
+    with pytest.raises(InvariantViolation):
+        w.update({"n": -1})
+    w.update({"n": 3})
+    w.checkpoint("c3")
+    dump = tmp_path / "dump.jsonl"
+    assert _cli(["--dir", str(src), "export", "w", "--file", str(dump)]) == 0
+    lines = [_json.loads(line) for line in dump.read_text().splitlines()]
+    cps = [line for line in lines if line.get("type") == "checkpoint"]
+    assert [(c["name"], c["seq"]) for c in cps] == [("c1", 1), ("c3", 3)]
+    assert all(c["pinned_hash"] for c in cps)
+    # Row hashes ride along so import can validate the source pin.
+    rows = {line["seq"]: line for line in lines if "status" in line}
+    assert cps[0]["pinned_hash"] == rows[1]["hash"]
+
+    # Import into a world that already has a row: seqs remap
+    # (rejected seq 2 skipped), checkpoints re-pin to remapped seqs.
+    World("w", dir=str(dst)).update({"existing": True})
+    assert _cli(["--dir", str(dst), "import", "w", "--file", str(dump)]) == 0
+    imported = World("w", dir=str(dst))
+    assert [(c["name"], c["seq"]) for c in imported.checkpoints()] == [
+        ("c1", 2),
+        ("c3", 3),
+    ]
+    assert imported.state(checkpoint="c1") == {"n": 1}
+    assert imported.state(checkpoint="c3") == {"n": 3}
+    assert imported.verify()
+
+
+def test_import_refuses_checkpoint_pin_mismatch_and_bad_target(tmp_path):
+    import json as _json
+
+    from world.core import World
+
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    w = World("w", dir=str(src))
+    w.update({"n": 1})
+    w.checkpoint("c1")
+    dump = tmp_path / "dump.jsonl"
+    assert _cli(["--dir", str(src), "export", "w", "--file", str(dump)]) == 0
+    lines = [_json.loads(line) for line in dump.read_text().splitlines()]
+
+    tampered = [
+        dict(line, pinned_hash="0" * 64) if line.get("type") == "checkpoint" else line
+        for line in lines
+    ]
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text("\n".join(_json.dumps(line) for line in tampered) + "\n")
+    assert _cli(["--dir", str(dst), "import", "w", "--file", str(bad)]) != 0
+    assert World("w", dir=str(dst)).version == 0  # refused before importing
+
+    # Legacy export without checkpoint lines still imports.
+    legacy = tmp_path / "legacy.jsonl"
+    legacy.write_text(
+        "\n".join(
+            _json.dumps(line)
+            for line in lines
+            if line.get("type") != "checkpoint"
+        )
+        + "\n"
+    )
+    assert _cli(["--dir", str(dst), "import", "w", "--file", str(legacy)]) == 0
+    assert World("w", dir=str(dst)).state() == {"n": 1}
+    assert World("w", dir=str(dst)).checkpoints() == []

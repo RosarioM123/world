@@ -500,8 +500,10 @@ def _envelope_key_ids(state: Any, prefix: str = "") -> list[tuple[str, str]]:
 def cmd_export(args: argparse.Namespace) -> int:
     """Dump every proposal row as JSONL (committed and rejected).
 
-    The first line names the source world; wrapped field keys follow
-    the rows as ``{"type": "field_key", ...}`` lines, so an import that
+    The first line names the source world; each row carries its
+    chain ``hash``; checkpoints follow as ``{"type": "checkpoint",
+    ...}`` lines with their pinned hash, and wrapped field keys as
+    ``{"type": "field_key", ...}`` lines, so an import that
     restores this world's identity restores decryptability. The wrapped
     keys are useless without the master key, which is never stored in
     the world and must be carried separately. Envelopes are bound to
@@ -560,7 +562,21 @@ def cmd_export(args: argparse.Namespace) -> int:
             sort_keys=True,
         )
     ]
-    lines += [json.dumps(w.proposal(r["seq"]), sort_keys=True) for r in w.history()]
+    row_hashes = w._row_hashes()
+    lines += [
+        json.dumps(
+            {**w.proposal(r["seq"]), "hash": row_hashes[r["seq"]]},
+            sort_keys=True,
+        )
+        for r in w.history()
+    ]
+    # Checkpoints ride along with their source pin; import
+    # validates the pin against the exported row hash, then
+    # re-pins to the remapped row in the new chain.
+    lines += [
+        json.dumps({"type": "checkpoint", **record}, sort_keys=True)
+        for record in w._checkpoint_records()
+    ]
     lines += [
         json.dumps({"type": "field_key", **record}, sort_keys=True)
         for record in w.field_keys()
@@ -578,7 +594,11 @@ def cmd_import(args: argparse.Namespace) -> int:
 
     The import builds a fresh hash chain (new timestamps, new hashes);
     use ``export`` + ``verify`` on the source for audit fidelity. Rejected
-    rows are skipped: they were never state, only evidence.
+    rows are skipped: they were never state, only evidence. Checkpoint
+    lines are restored re-pinned to the remapped seq of the row they
+    named, after validating the carried pin against that row's
+    exported hash (a mismatch refuses the import before anything
+    lands); legacy exports without checkpoint lines import as before.
 
     Escrowed field keys from the export are stored alongside the
     replay, each re-tagged with the new seq of the first imported
@@ -595,6 +615,7 @@ def cmd_import(args: argparse.Namespace) -> int:
     source_name: str | None = None
     source_world_id: str | None = None
     key_records: list[dict[str, Any]] = []
+    checkpoint_records: list[dict[str, Any]] = []
     rows: list[dict[str, Any]] = []
     seen_content = False
     for line in text.splitlines():
@@ -653,6 +674,36 @@ def cmd_import(args: argparse.Namespace) -> int:
                     "key_fp": row["key_fp"],
                     "created_at": row["created_at"],
                 }
+            )
+        elif line_type == "checkpoint":
+            seen_content = True
+            name = row.get("name")
+            if not isinstance(name, str) or not name:
+                raise ValueError("malformed checkpoint record: missing 'name'")
+            try:
+                name.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError(
+                    "malformed checkpoint record: name must not contain"
+                    " lone surrogates"
+                ) from None
+            if type(row.get("seq")) is not int or row["seq"] < 1:
+                raise ValueError(
+                    "malformed checkpoint record: 'seq' must be a"
+                    " positive integer"
+                )
+            pinned = row.get("pinned_hash")
+            if pinned is not None and (
+                not isinstance(pinned, str)
+                or len(pinned) != 64
+                or any(c not in "0123456789abcdef" for c in pinned)
+            ):
+                raise ValueError(
+                    "malformed checkpoint record: 'pinned_hash' must be"
+                    " a 64-char hex hash or null"
+                )
+            checkpoint_records.append(
+                {"name": name, "seq": row["seq"], "pinned_hash": pinned}
             )
         elif line_type is not None:
             raise ValueError(f"unknown export line type {line_type!r}")
@@ -728,6 +779,45 @@ def cmd_import(args: argparse.Namespace) -> int:
             )
         seen_keys[record["key_id"]] = record
     key_records = list(seen_keys.values())
+    # Checkpoint records likewise: the pinned seq must be a
+    # COMMITTED row in this export, and a carried pin must match
+    # that row's exported hash. A mismatch means the export was
+    # tampered with or the checkpoint was repointed in the source;
+    # refuse before importing anything rather than re-pin blindly.
+    # Legacy exports carry no checkpoint lines and skip all of this.
+    rows_by_seq = {row["seq"]: row for row in rows}
+    seen_checkpoints: dict[str, dict[str, Any]] = {}
+    for record in checkpoint_records:
+        prior = seen_checkpoints.get(record["name"])
+        if prior is not None and prior != record:
+            raise ValueError(
+                f"conflicting checkpoint records for {record['name']!r}"
+            )
+        seen_checkpoints[record["name"]] = record
+        target = rows_by_seq.get(record["seq"])
+        if target is None or target.get("status") != "COMMITTED":
+            raise ValueError(
+                f"malformed export: checkpoint {record['name']!r} pins"
+                f" seq {record['seq']}, which is not a committed row"
+                " in this export; refusing to import"
+            )
+        pinned = record["pinned_hash"]
+        if pinned is not None:
+            row_hash = target.get("hash")
+            if row_hash is None:
+                print(
+                    f"warning: checkpoint {record['name']!r} carries a"
+                    " pin but its row has no exported hash to validate"
+                    " it against; re-pinning to the imported row.",
+                    file=sys.stderr,
+                )
+            elif row_hash != pinned:
+                raise ValueError(
+                    f"checkpoint {record['name']!r} pin does not match"
+                    f" the exported row hash at seq {record['seq']};"
+                    " refusing to import"
+                )
+    checkpoint_records = list(seen_checkpoints.values())
     w = _world(args)
     existing_keys = {record["key_id"]: record for record in w.field_keys()}
     # Predict the seq each imported envelope will land at, so an
@@ -736,12 +826,24 @@ def cmd_import(args: argparse.Namespace) -> int:
     history = w.history()
     next_seq = (history[-1]["seq"] + 1) if history else 1
     predicted: dict[str, int] = {}
+    seq_map: dict[int, int] = {}
     for row in rows:
         if row.get("status") != "COMMITTED":
             continue
+        seq_map[row["seq"]] = next_seq
         for _path, key_id in _envelope_key_ids(row["state"]):
             predicted.setdefault(key_id, next_seq)
         next_seq += 1
+    # A checkpoint name already taken in the target by a different
+    # row is refused now, not after the versions land.
+    existing_checkpoints = {c["name"]: c["seq"] for c in w.checkpoints()}
+    for record in checkpoint_records:
+        existing_seq = existing_checkpoints.get(record["name"])
+        if existing_seq is not None and existing_seq != seq_map[record["seq"]]:
+            raise ValueError(
+                f"checkpoint {record['name']!r} already exists in this"
+                " world pinning a different row; refusing to import"
+            )
     for record in key_records:
         existing = existing_keys.get(record["key_id"])
         if existing is None:
@@ -806,6 +908,7 @@ def cmd_import(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 1
+        seq_map[row["seq"]] = new_seq
         for path, key_id in _envelope_key_ids(row["state"]):
             envelopes.append((path, key_id))
             key_id_to_new_seq.setdefault(key_id, new_seq)
@@ -821,6 +924,14 @@ def cmd_import(args: argparse.Namespace) -> int:
         ]
         w.store_field_keys(remapped)
         stored = len(remapped)
+    restored_checkpoints = 0
+    for record in checkpoint_records:
+        # Re-pin to the remapped row: _restore_checkpoint computes
+        # the pin from the imported row's hash and refuses a name
+        # pinning a different row, so a restored checkpoint always
+        # verifies against this chain.
+        if w._restore_checkpoint(record["name"], seq_map[record["seq"]]):
+            restored_checkpoints += 1
     escrowed = {record["key_id"] for record in w.field_keys()}
     for path, key_id in sorted({(p, k) for p, k in envelopes if k not in escrowed}):
         print(
@@ -850,6 +961,8 @@ def cmd_import(args: argparse.Namespace) -> int:
     summary = f"imported {imported} versions, skipped {skipped} rejected"
     if stored:
         summary += f", {stored} field keys"
+    if restored_checkpoints:
+        summary += f", {restored_checkpoints} checkpoints"
     print(summary)
     return 0
 

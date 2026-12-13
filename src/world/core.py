@@ -1832,6 +1832,98 @@ class World:
                 )
         return out
 
+    def _checkpoint_records(self) -> list[dict[str, Any]]:
+        """Checkpoints with their pinned hashes, for export.
+
+        :meth:`checkpoints` keeps its public shape (name, seq,
+        timestamp); the pin is export/import plumbing.
+        """
+        with closing(self._connect()) as cx:
+            rows = cx.execute(
+                "SELECT name, seq, timestamp, pinned_hash"
+                " FROM checkpoints ORDER BY rowid"
+            ).fetchall()
+        out = []
+        for row in rows:
+            _require_stored_text(row["name"], "checkpoint name")
+            _require_stored_text(row["timestamp"], "timestamp")
+            if type(row["seq"]) is not int:
+                raise ValueError("stored checkpoint seq is not an integer")
+            if row["pinned_hash"] is not None and not isinstance(
+                row["pinned_hash"], str
+            ):
+                raise ValueError("stored pinned hash is not text")
+            out.append(dict(row))
+        return out
+
+    def _row_hashes(self) -> dict[int, str]:
+        """Row hash by seq, for export pin validation."""
+        with closing(self._connect()) as cx:
+            return {
+                int(r["seq"]): _require_tip_hash(r["hash"])
+                for r in cx.execute("SELECT seq, hash FROM versions")
+            }
+
+    def _restore_checkpoint(self, name: str, seq: int) -> bool:
+        """Pin ``name`` to the committed row at ``seq`` (import path).
+
+        The pin is recomputed from the imported row's hash, never
+        carried from the source chain, whose hashes the replay does
+        not reproduce. Returns True when created; an existing
+        checkpoint already pinning this row is idempotent (False),
+        and one pinning a different seq is refused.
+        """
+        if not _NAME_RE.fullmatch(name):
+            raise ValueError(f"invalid checkpoint name {name!r}")
+        with closing(self._connect()) as cx:
+            cx.execute("BEGIN IMMEDIATE")
+            try:
+                row = cx.execute(
+                    "SELECT hash FROM versions"
+                    " WHERE seq = ? AND status = 'COMMITTED'",
+                    (seq,),
+                ).fetchone()
+                if row is None:
+                    raise ValueError(
+                        f"cannot restore checkpoint {name!r}:"
+                        f" no committed row at seq {seq}"
+                    )
+                pinned_hash = _require_tip_hash(row["hash"])
+                existing = cx.execute(
+                    "SELECT seq, pinned_hash FROM checkpoints WHERE name = ?",
+                    (name,),
+                ).fetchone()
+                if existing is not None:
+                    if type(existing["seq"]) is int and int(existing["seq"]) == seq:
+                        if existing["pinned_hash"] == pinned_hash:
+                            cx.rollback()
+                            return False
+                        if existing["pinned_hash"] is None:
+                            # Pre-pin checkpoint on the same row:
+                            # upgrade it to a pinned one.
+                            cx.execute(
+                                "UPDATE checkpoints SET pinned_hash = ?"
+                                " WHERE name = ?",
+                                (pinned_hash, name),
+                            )
+                            cx.commit()
+                            return True
+                    raise ValueError(
+                        f"checkpoint {name!r} already exists in this"
+                        " world pinning a different row; refusing to import"
+                    )
+                cx.execute(
+                    "INSERT INTO checkpoints(name, seq, timestamp, pinned_hash)"
+                    " VALUES (?, ?, ?, ?)",
+                    (name, seq, _utcnow(), pinned_hash),
+                )
+            except BaseException:
+                cx.rollback()
+                raise
+            else:
+                cx.commit()
+            return True
+
     def resume(
         self,
         name: str,
