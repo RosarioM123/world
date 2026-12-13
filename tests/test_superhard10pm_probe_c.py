@@ -657,3 +657,33 @@ def test_c4_continuation_packet_pinned_to_content_version(tmp_path, monkeypatch)
     assert load_state(world, version=packet["state_version"]).objective == (
         packet["objective"]
     )
+
+
+def test_c5_save_state_preserves_concurrent_other_keys(tmp_path):
+    from world.handoff import AgentState, load_state, save_state
+
+    world = World("probe-c5", dir=tmp_path)
+    world.update({"keep": 1})
+    other = World("probe-c5", dir=tmp_path)
+    real_update = world.update
+    fired = []
+
+    def racing_update(doc, **kwargs):
+        if not fired:
+            fired.append(True)
+            # Concurrent writer adds a key after save_state read the
+            # document but before its write lands.
+            concurrent = other.state()
+            concurrent["concurrent"] = 2
+            other.update(concurrent, actor="other", note="concurrent")
+        return real_update(doc, **kwargs)
+
+    world.update = racing_update
+    try:
+        save_state(world, AgentState(objective="o"))
+    finally:
+        world.update = real_update
+    doc = world.state()
+    assert doc["keep"] == 1
+    assert doc["concurrent"] == 2
+    assert load_state(world).objective == "o"

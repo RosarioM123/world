@@ -41,7 +41,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
 
-from .core import World
+from .core import ConflictError, IdempotencyConflictError, World
 from .transactions import live_transactions
 
 __all__ = [
@@ -1369,15 +1369,44 @@ def save_state(
     """
     validate_state(state)
     w = _coerce_world(world)
-    doc = dict(w.state())
-    doc[HANDOFF_KEY] = state.to_dict()
-    return w.update(
-        doc,
-        actor=actor,
-        note=note,
-        expected_version=expected_version,
-        idempotency_key=idempotency_key,
-    )
+    if expected_version is not None:
+        # Caller pinned the version: one attempt, conflict is theirs
+        # to see.
+        doc = dict(w.state())
+        doc[HANDOFF_KEY] = state.to_dict()
+        return w.update(
+            doc,
+            actor=actor,
+            note=note,
+            expected_version=expected_version,
+            idempotency_key=idempotency_key,
+        )
+    # Default path: read-modify-write with OCC retry, like the
+    # adapters' section mutation. A plain read then unconditional
+    # update clobbered any other document key a concurrent writer
+    # committed in between, silently.
+    last_error: ConflictError | None = None
+    for _ in range(8):
+        doc, version = w.read()
+        doc = dict(doc)
+        doc[HANDOFF_KEY] = state.to_dict()
+        try:
+            return w.update(
+                doc,
+                actor=actor,
+                note=note,
+                expected_version=version,
+                idempotency_key=idempotency_key,
+            )
+        except IdempotencyConflictError:
+            # Retrying under the same key can never succeed.
+            raise
+        except ConflictError as exc:
+            last_error = exc
+            continue
+    raise ConflictError(
+        "handoff save stayed contended after 8 attempts"
+    ) from last_error
 
 
 def load_state(
