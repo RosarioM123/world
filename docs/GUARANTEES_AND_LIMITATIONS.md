@@ -60,6 +60,25 @@ reliability in general. That claim is unproven (see Limitations).
   those limits are themselves pinned by
   `*_undetected_documents_limit` tests in the same file and
   listed in `docs/SECURITY.md`.
+- **Parser and verifier boundaries reject mutated artifacts.**
+  Structured fuzzing over nine boundaries (AgentState, Actor,
+  ActorRegistry, signed events, rotation certificates, inclusion
+  proofs, field envelopes, field decode, stored receipt JSON):
+  parsers round-trip stably or raise documented exceptions, and
+  verifiers never accept a mutated artifact. Evidence:
+  `fuzz/` harness and corpus, `tests/test_fuzz_targets.py`
+  (800 seeded mutations per target in CI), and a recorded
+  180,000-mutation run with zero crashes on 2026-12-13
+  (`docs/FUZZING.md`). Limit: structure-aware mutation of valid
+  seeds, not coverage-guided fuzzing; SQLite, HTTP, and CLI
+  argument parsing are covered by separate abuse suites.
+- **Invariant and freshness tests pin module behavior.**
+  Mutation testing with a seeded sample: invariants 60/60
+  mutants killed, freshness 39/40, each score recorded with its
+  module, test subset, sample, and seed. Evidence:
+  `tools/mutation.py`, `docs/MUTATION_TESTING.md`. Limit:
+  syntactic operators only; unsampled mutants are not claimed
+  killed.
 - **Signed tips anchor the chain, if a verifier holds the key.**
   HMAC and Ed25519 signed tips detect rollback and full rewrite
   for a verifier holding key material out of band; the Ed25519

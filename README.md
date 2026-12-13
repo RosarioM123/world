@@ -572,7 +572,11 @@ the repo): protocol model checking (1,220,255 states, P1 to
 P6); Hypothesis stateful testing against a reference model;
 linearizability checking; deterministic simulation; verifier
 fuzzing and a red-team suite with tested limits
-(`docs/SECURITY.md`); crash-consistency fault injection (15 of
+(`docs/SECURITY.md`, `docs/FUZZING.md`: nine parser and verifier
+boundaries, 180,000 seeded mutations with zero crashes on
+2026-12-13); mutation testing with published scores
+(`docs/MUTATION_TESTING.md`: invariants 60/60 and freshness
+39/40 seeded-sample mutants killed); crash-consistency fault injection (15 of
 15 recorded mid-transaction kills recovered, plus 39 further
 rounds with zero durability violations in 2026-11-02 checks);
 a 1.06M-row soak (`experiments/soak/`); and an independent C#
