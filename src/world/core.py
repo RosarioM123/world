@@ -681,9 +681,11 @@ def _envelopes_in_state(state: Any) -> list[tuple[str, dict[str, Any]]]:
     an envelope candidate, matching decrypt_fields.
     """
     found: list[tuple[str, dict[str, Any]]] = []
-    stack: list[tuple[Any, str]] = [
-        (v, str(k)) for k, v in reversed(list(state.items()))
-    ] if isinstance(state, dict) else []
+    stack: list[tuple[Any, str]] = (
+        [(v, str(k)) for k, v in reversed(list(state.items()))]
+        if isinstance(state, dict)
+        else []
+    )
     while stack:
         node, path = stack.pop()
         if _fieldcrypto.is_envelope(node):
@@ -1879,8 +1881,7 @@ class World:
             cx.execute("BEGIN IMMEDIATE")
             try:
                 row = cx.execute(
-                    "SELECT hash FROM versions"
-                    " WHERE seq = ? AND status = 'COMMITTED'",
+                    "SELECT hash FROM versions WHERE seq = ? AND status = 'COMMITTED'",
                     (seq,),
                 ).fetchone()
                 if row is None:
@@ -1902,8 +1903,7 @@ class World:
                             # Pre-pin checkpoint on the same row:
                             # upgrade it to a pinned one.
                             cx.execute(
-                                "UPDATE checkpoints SET pinned_hash = ?"
-                                " WHERE name = ?",
+                                "UPDATE checkpoints SET pinned_hash = ? WHERE name = ?",
                                 (pinned_hash, name),
                             )
                             cx.commit()
@@ -2557,9 +2557,12 @@ class World:
         # name-bound envelope transplanted between them, escrowed
         # key and all, used to decrypt. JSON list form keeps the
         # field/key_id boundary unambiguous.
-        return b"world-field-aad-v2:" + json.dumps(
-            [self._world_id, field, key_id], separators=(",", ":")
-        ).encode()
+        return (
+            b"world-field-aad-v2:"
+            + json.dumps(
+                [self._world_id, field, key_id], separators=(",", ":")
+            ).encode()
+        )
 
     @staticmethod
     def _enc_aad_legacy(name: str, field: str, key_id: str) -> bytes:
@@ -2840,8 +2843,7 @@ class World:
             covered = {str(r["key_id"]) for r in records}
             with closing(self._connect()) as cx:
                 covered.update(
-                    str(r[0])
-                    for r in cx.execute("SELECT key_id FROM field_keys")
+                    str(r[0]) for r in cx.execute("SELECT key_id FROM field_keys")
                 )
             for path, envelope in envelopes:
                 shape_error = _envelope_shape_error(envelope)
@@ -2872,8 +2874,7 @@ class World:
         """Unwrap a field key; raises RedactedError/DecryptionError."""
         with closing(self._connect()) as cx:
             row = cx.execute(
-                "SELECT field, wrapped_key, key_fp FROM field_keys"
-                " WHERE key_id = ?",
+                "SELECT field, wrapped_key, key_fp FROM field_keys WHERE key_id = ?",
                 (key_id,),
             ).fetchone()
         if row is None:
@@ -2890,8 +2891,7 @@ class World:
             # the unwrapped key, the record was tampered with or
             # swapped, and decrypting anyway would bless it.
             raise _fieldcrypto.DecryptionError(
-                f"escrowed key {key_id}: key_fp does not match the "
-                "unwrapped data key"
+                f"escrowed key {key_id}: key_fp does not match the unwrapped data key"
             )
         return data_key, {"field": str(row["field"])}
 

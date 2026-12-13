@@ -105,9 +105,7 @@ def _validate_steps(steps: Any, *, stored: bool = False) -> list[dict[str, Any]]
             raise TypeError(f"step {i} must be a dict")
         unknown = set(step) - {"tx_id", "kind", "payload", "compensation"}
         if unknown:
-            raise ValueError(
-                f"step {i} has unknown keys {_unknown_keys_text(unknown)}"
-            )
+            raise ValueError(f"step {i} has unknown keys {_unknown_keys_text(unknown)}")
         tx_id, kind, payload = step.get("tx_id"), step.get("kind"), step.get("payload")
         tx_id = _require_canonical(tx_id, f"step {i} tx_id")
         if tx_id in seen:

@@ -163,9 +163,7 @@ class BenchTask:
             ):
                 raise TypeError("ground_truth values must be lists of id strings")
             if any(_has_lone_surrogate(item) for item in value):
-                raise ValueError(
-                    "ground_truth ids must not contain lone surrogates"
-                )
+                raise ValueError("ground_truth ids must not contain lone surrogates")
             copied[key] = _FrozenList(value)
         object.__setattr__(self, "ground_truth", _FrozenDict(copied))
         if not isinstance(self.failure_injection, str):
@@ -200,9 +198,7 @@ def validate_dataset(tasks: list[BenchTask]) -> list[str]:
         # The !a conversion escapes the surrogate so the problem string
         # itself stays printable and hashable.
         if _has_lone_surrogate(task.task_id):
-            problems.append(
-                f"task_id {task.task_id!a} contains lone surrogates"
-            )
+            problems.append(f"task_id {task.task_id!a} contains lone surrogates")
         for key, ids in task.ground_truth.items():
             if any(_has_lone_surrogate(item) for item in ids):
                 problems.append(

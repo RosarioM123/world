@@ -57,8 +57,11 @@ def test_write_routes_require_json_content_type(tmp_path):
         ("/v1/checkpoint", b'{"name": "c1"}'),
         ("/v1/resume", b'{"name": "c1"}'),
     ):
-        for ctype in ("text/plain", "application/x-www-form-urlencoded",
-                      "multipart/form-data; boundary=x"):
+        for ctype in (
+            "text/plain",
+            "application/x-www-form-urlencoded",
+            "multipart/form-data; boundary=x",
+        ):
             r = c.post(route, content=body, headers={"Content-Type": ctype})
             assert r.status_code == 415, (route, ctype, r.text)
             assert r.json()["error"] == "unsupported_media_type"
@@ -310,9 +313,7 @@ def test_import_refuses_checkpoint_pin_mismatch_and_bad_target(tmp_path):
     legacy = tmp_path / "legacy.jsonl"
     legacy.write_text(
         "\n".join(
-            _json.dumps(line)
-            for line in lines
-            if line.get("type") != "checkpoint"
+            _json.dumps(line) for line in lines if line.get("type") != "checkpoint"
         )
         + "\n"
     )

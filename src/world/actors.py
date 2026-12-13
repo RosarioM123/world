@@ -209,7 +209,9 @@ class Actor:
             "previous_public_key_hexes",
         }
         if unknown:
-            raise ValueError(f"actor record has unknown keys {_unknown_keys_text(unknown)}")
+            raise ValueError(
+                f"actor record has unknown keys {_unknown_keys_text(unknown)}"
+            )
         roles_raw = data.get("roles", [])
         if not isinstance(roles_raw, list) or not all(
             isinstance(value, str) for value in roles_raw

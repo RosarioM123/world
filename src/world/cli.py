@@ -684,13 +684,11 @@ def cmd_import(args: argparse.Namespace) -> int:
                 name.encode("utf-8")
             except UnicodeEncodeError:
                 raise ValueError(
-                    "malformed checkpoint record: name must not contain"
-                    " lone surrogates"
+                    "malformed checkpoint record: name must not contain lone surrogates"
                 ) from None
             if type(row.get("seq")) is not int or row["seq"] < 1:
                 raise ValueError(
-                    "malformed checkpoint record: 'seq' must be a"
-                    " positive integer"
+                    "malformed checkpoint record: 'seq' must be a positive integer"
                 )
             pinned = row.get("pinned_hash")
             if pinned is not None and (
@@ -790,9 +788,7 @@ def cmd_import(args: argparse.Namespace) -> int:
     for record in checkpoint_records:
         prior = seen_checkpoints.get(record["name"])
         if prior is not None and prior != record:
-            raise ValueError(
-                f"conflicting checkpoint records for {record['name']!r}"
-            )
+            raise ValueError(f"conflicting checkpoint records for {record['name']!r}")
         seen_checkpoints[record["name"]] = record
         target = rows_by_seq.get(record["seq"])
         if target is None or target.get("status") != "COMMITTED":
@@ -940,12 +936,14 @@ def cmd_import(args: argparse.Namespace) -> int:
             " predates key export, or the field was redacted in the source)",
             file=sys.stderr,
         )
-    identity_restored = (
-        source_world_id is not None and source_world_id == w.world_id
-    )
-    if envelopes and not identity_restored and (
-        source_world_id is not None
-        or (source_name is not None and source_name != w.name)
+    identity_restored = source_world_id is not None and source_world_id == w.world_id
+    if (
+        envelopes
+        and not identity_restored
+        and (
+            source_world_id is not None
+            or (source_name is not None and source_name != w.name)
+        )
     ):
         # New envelopes bind the source world_id and legacy ones
         # the source name; with neither restored here they will

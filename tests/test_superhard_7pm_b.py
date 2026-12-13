@@ -54,9 +54,7 @@ def test_near_order_scalar_public_key_rejected(k):
     # (L - k) * B has discrete log L - k, equally public.
     public = _scalar_point(ed25519._L - k)
     assert not ed25519.is_valid_public_key(public)
-    assert not ed25519.checkvalid(
-        _forge(ed25519._L - k, b"hi"), b"hi", public
-    )
+    assert not ed25519.checkvalid(_forge(ed25519._L - k, b"hi"), b"hi", public)
     with pytest.raises(ValueError, match="not a valid"):
         Actor("mallory", public_key_hex=public.hex())
 
@@ -72,7 +70,6 @@ def test_legit_keypair_unaffected_by_small_scalar_rejection():
 
 
 # --- 2. Idempotency key must be bound to the world ---------------------
-
 
 
 def _executing(world, tx_id="t1"):
@@ -124,8 +121,9 @@ def test_legacy_unbound_key_still_honored_on_reconcile(tmp_path):
     records["t1"] = record
     new_doc = dict(doc)
     new_doc[tx.TX_KEY] = records
-    world.update(new_doc, actor="agent-a", note="legacy record",
-                 expected_version=version)
+    world.update(
+        new_doc, actor="agent-a", note="legacy record", expected_version=version
+    )
     store = InMemoryReceiptStore()
     store.record({"idempotency_key": "txkey-t1", "status": "done"})
     result = tx.reconcile(
@@ -198,8 +196,7 @@ def test_verify_callback_normal_message_preserved(tmp_path):
 def _registry_with(actor_id, public_hex):
     registry = ActorRegistry()
     registry.register(
-        Actor(actor_id, roles={Role.ADMIN, Role.CONTRIBUTOR},
-              public_key_hex=public_hex)
+        Actor(actor_id, roles={Role.ADMIN, Role.CONTRIBUTOR}, public_key_hex=public_hex)
     )
     return registry
 
@@ -209,8 +206,14 @@ def test_bootstrap_save_cannot_drop_signed_actor(tmp_path):
     secret_a, public_a = ed25519.create_keypair(b"\x11" * 32)
     _secret_b, public_b = ed25519.create_keypair(b"\x12" * 32)
     # Legacy unchecked append: no registry exists yet.
-    append_event(world, actor_id="alice", secret_key=secret_a,
-                 event_type="e", payload={}, timestamp="t1")
+    append_event(
+        world,
+        actor_id="alice",
+        secret_key=secret_a,
+        event_type="e",
+        payload={},
+        timestamp="t1",
+    )
     with pytest.raises(PermissionDenied, match="signed"):
         save_registry(world, _registry_with("bob", public_b.hex()), actor="bob")
     with pytest.raises(PermissionDenied, match="signed"):
@@ -224,8 +227,14 @@ def test_bootstrap_save_cannot_rebind_signed_actor(tmp_path):
     world = World("bootstrap-rebind", dir=tmp_path)
     secret_a, _public_a = ed25519.create_keypair(b"\x13" * 32)
     _secret_b, public_b = ed25519.create_keypair(b"\x14" * 32)
-    append_event(world, actor_id="alice", secret_key=secret_a,
-                 event_type="e", payload={}, timestamp="t1")
+    append_event(
+        world,
+        actor_id="alice",
+        secret_key=secret_a,
+        event_type="e",
+        payload={},
+        timestamp="t1",
+    )
     with pytest.raises(PermissionDenied, match="signed"):
         save_registry(world, _registry_with("alice", public_b.hex()), actor="alice")
     # No key at all is also dropping the attribution.
@@ -240,14 +249,25 @@ def test_empty_registry_save_cannot_drop_signed_actor(tmp_path):
     secret_a, public_a = ed25519.create_keypair(b"\x15" * 32)
     _secret_b, public_b = ed25519.create_keypair(b"\x16" * 32)
     save_registry(world, _registry_with("alice", public_a.hex()), actor="alice")
-    append_event(world, actor_id="alice", secret_key=secret_a,
-                 event_type="e", payload={}, timestamp="t1")
+    append_event(
+        world,
+        actor_id="alice",
+        secret_key=secret_a,
+        event_type="e",
+        payload={},
+        timestamp="t1",
+    )
     # Simulate a stored empty registry beside the signed log.
     doc, version = world.read()
     wiped = dict(doc)
     wiped["actors"] = {"actors": []}
-    world.update(wiped, actor="alice", note="wipe registry",
-                 expected_version=version, _allow_reserved={"actors"})
+    world.update(
+        wiped,
+        actor="alice",
+        note="wipe registry",
+        expected_version=version,
+        _allow_reserved={"actors"},
+    )
     with pytest.raises(PermissionDenied, match="signed"):
         save_registry(world, _registry_with("bob", public_b.hex()), actor="bob")
     save_registry(world, _registry_with("alice", public_a.hex()), actor="bob")
@@ -262,8 +282,9 @@ def _plant(world, record):
     records[record["tx_id"]] = record
     new_doc = dict(doc)
     new_doc[tx.TX_KEY] = records
-    world.update(new_doc, actor="agent-a", note="plant record",
-                 expected_version=version)
+    world.update(
+        new_doc, actor="agent-a", note="plant record", expected_version=version
+    )
 
 
 def _verified_record(world, tx_id="t1", payload=None):
@@ -331,8 +352,14 @@ def _committed_saga(world, payload=None):
     create_saga(
         world,
         "s1",
-        [{"tx_id": "step-1", "kind": "pay", "payload": payload or {"amount": 1},
-          "compensation": None}],
+        [
+            {
+                "tx_id": "step-1",
+                "kind": "pay",
+                "payload": payload or {"amount": 1},
+                "compensation": None,
+            }
+        ],
         actor="agent-a",
     )
     if payload and payload.get("requires_approval"):
@@ -341,7 +368,9 @@ def _committed_saga(world, payload=None):
         tx.authorize(world, "step-1", actor="agent-a")
     key = tx.begin_execution(world, "step-1", actor="agent-a")
     tx.record_observation(
-        world, "step-1", {"idempotency_key": key, "status": "done"},
+        world,
+        "step-1",
+        {"idempotency_key": key, "status": "done"},
         actor="agent-a",
     )
     tx.verify(world, "step-1", lambda r, p: True, actor="agent-a")

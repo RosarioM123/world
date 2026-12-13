@@ -949,6 +949,7 @@ def validate_state(state: AgentState) -> None:
     if not isinstance(state, AgentState):
         raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
     _require_roundtrip(state)
+
     # Lone surrogates anywhere in state strings: they cannot be
     # stored or rendered, and used to pass validation only to fail
     # later at the ledger write naming the wrong field.
@@ -957,9 +958,7 @@ def validate_state(state: AgentState) -> None:
             try:
                 value.encode("utf-8")
             except UnicodeEncodeError:
-                raise ValueError(
-                    f"{path} must not contain lone surrogates"
-                ) from None
+                raise ValueError(f"{path} must not contain lone surrogates") from None
         elif isinstance(value, dict):
             for key, item in value.items():
                 _check_surrogates(item, f"{path}.{key}")
@@ -983,10 +982,7 @@ def validate_state(state: AgentState) -> None:
             (f"claim {c.id or c.text!r} evidence_ids", c.evidence_ids)
             for c in state.claims
         ),
-        *(
-            (f"task {t.id or t.title!r} depends_on", t.depends_on)
-            for t in state.tasks
-        ),
+        *((f"task {t.id or t.title!r} depends_on", t.depends_on) for t in state.tasks),
         *((f"task {t.id or t.title!r} serves", t.serves) for t in state.tasks),
     ):
         seen_links: set[str] = set()
