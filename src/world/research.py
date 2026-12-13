@@ -319,9 +319,7 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
         raise ValueError(
             f"decision {decision_id!r} rests on evidence with a "
             "failed verification: "
-            + ", ".join(
-                f"{eid} ({', '.join(failed_map[eid])})" for eid in failed_basis
-            )
+            + ", ".join(f"{eid} ({', '.join(failed_map[eid])})" for eid in failed_basis)
             + "; re-verify or replace the citation before approval"
         )
     match.status = "accepted"
@@ -354,13 +352,19 @@ def thesis_challenge_report(state: AgentState) -> dict[str, Any]:
     unsupported live decisions (same rules as
     :func:`world.provenance.unsupported_conclusions`), decisions
     still ``"proposed"`` and therefore unapproved, low-confidence
-    active assumptions, invalidated assumptions, open questions,
-    and blocked tasks. An empty report means the state has no
+    active assumptions, invalidated assumptions, assumptions
+    whose validating evidence is challenged (a ``"validated"``
+    assumption resting on contradicted evidence is not settled,
+    even when no decision cites that evidence directly), open
+    questions, and blocked tasks. An empty report means the state has no
     flagged weakness under these rules, not that the thesis is
     right: the report lists what is undefended, it does not judge
     whether the defended parts are true.
     """
     _require_state(state)
+    from .provenance import _challenged_evidence
+
+    challenged = _challenged_evidence(state)
     return {
         "unsupported_decisions": [
             {
@@ -384,6 +388,13 @@ def thesis_challenge_report(state: AgentState) -> dict[str, Any]:
             a.id for a in state.assumptions if a.status == "invalidated"
         ],
         "stale_assumptions": [a.id for a in state.assumptions if a.status == "stale"],
+        "challenged_assumptions": [
+            a.id
+            for a in state.assumptions
+            if a.status != "invalidated"
+            and a.validated_by is not None
+            and a.validated_by in challenged
+        ],
         "open_questions": list(state.open_questions),
         "blocked_tasks": [t.id for t in state.tasks if t.status == "blocked"],
     }
