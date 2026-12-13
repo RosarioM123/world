@@ -1312,6 +1312,40 @@ def begin_compensation(
                     "existing transaction that is not this compensation"
                 ) from exc
             created.append(compensation_tx_id)
+            # The plan was computed before proposing; a concurrent
+            # recovery can complete the saga during propose, and
+            # the compensation then sits proposed against a
+            # completed saga, ready for a caller to refund work
+            # that succeeded. Revalidate: if no step is failed
+            # any more, abort what was just created and refuse.
+            fresh_records = _step_records(w, get_saga(w, saga_id))
+            if not any(
+                record.get("status") in _FAILED for record in fresh_records.values()
+            ):
+                unaborted = []
+                for created_id in created:
+                    try:
+                        tx.abort(
+                            w,
+                            created_id,
+                            actor=actor,
+                            reason=(
+                                "saga recovered during begin_compensation; stale plan"
+                            ),
+                            registry=registry,
+                        )
+                    except Exception:  # noqa: BLE001 - named in the error below
+                        unaborted.append(created_id)
+                raise SagaError(
+                    f"saga {saga_id!r} recovered during "
+                    "begin_compensation; compensation aborted"
+                    + (
+                        f"; could not abort {unaborted}, abort them "
+                        "before executing anything"
+                        if unaborted
+                        else ""
+                    )
+                )
             break
         else:
             raise SagaError(
