@@ -532,3 +532,32 @@ def test_classify_evidence_collapses_whitespace_runs(kind):
     from world.provenance import classify_evidence
 
     assert classify_evidence(Evidence("x", kind=kind)) == "model_interpretation"
+
+
+@pytest.mark.parametrize(
+    "label,match",
+    [("branch", "successors"), ("cycle", "cycle"), ("self", "itself|cycle")],
+)
+def test_explain_decision_rejects_branch_cycle_self(tmp_path, label, match):
+    from world.handoff import AgentState, Decision
+    from world.provenance import explain_decision
+
+    shapes = {
+        "branch": [
+            Decision("old", id="d1", status="superseded"),
+            Decision("a", id="d2", status="proposed", supersedes="d1"),
+            Decision("b", id="d3", status="proposed", supersedes="d1"),
+        ],
+        "cycle": [
+            Decision("a", id="d1", supersedes="d2"),
+            Decision("b", id="d2", supersedes="d1"),
+        ],
+        "self": [Decision("a", id="d1", supersedes="d1")],
+    }
+    w = World(label, dir=tmp_path / label)
+    w.update(
+        {"handoff": AgentState(objective="o", decisions=shapes[label]).to_dict()},
+        actor="p",
+    )
+    with pytest.raises(ValueError, match=match):
+        explain_decision(w, "d1")

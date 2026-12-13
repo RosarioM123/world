@@ -630,15 +630,37 @@ def explain_decision(
         )
     predecessors: list[str] = []
     cur = decision.supersedes
-    seen: set[str] = set()
-    while cur is not None and cur not in seen:
+    seen: set[str] = {decision_id}
+    while cur is not None:
+        if cur == decision_id and not predecessors:
+            raise ValueError(f"decision {decision_id!r} supersedes itself")
+        if cur in seen:
+            # A cycle (including back to the explained decision)
+            # used to return a chain containing the decision
+            # itself as its own predecessor.
+            raise ValueError(f"supersession cycle through decision id {cur!r}")
         seen.add(cur)
         predecessors.append(cur)
-        nxt = next((d for d in state.decisions if d.id == cur), None)
-        cur = nxt.supersedes if nxt is not None else None
-    successor = next(
-        (d.id for d in state.decisions if d.supersedes == decision_id), None
-    )
+        matches = [d for d in state.decisions if d.id == cur]
+        if len(matches) > 1:
+            raise ValueError(
+                f"duplicate decision id {cur!r}: supersession chain "
+                "would silently pick the first"
+            )
+        cur = matches[0].supersedes if matches else None
+    successor = None
+    for node_id in [decision_id, *predecessors]:
+        successors = [d.id for d in state.decisions if d.supersedes == node_id]
+        if len(successors) > 1:
+            # Picking the first successor hid the branch; the
+            # current revision is ambiguous, as validate_state
+            # already holds for saved state.
+            raise ValueError(
+                f"decision {node_id!r} has {len(successors)} successors "
+                f"{successors}: supersession is a chain, not a branch"
+            )
+        if node_id == decision_id and successors:
+            successor = successors[0]
     status, detail = _support_status(state, decision)
     return {
         "id": decision.id,
