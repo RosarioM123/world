@@ -60,9 +60,7 @@ def test_merkle_root_refuses_tampered_row_content(tmp_path):
     root = w.merkle_root()
     assert w.inclusion_proof(1)["root"] == root
     cx = sqlite3.connect(w.path)
-    cx.execute(
-        "UPDATE versions SET state='{\"balance\":999999}' WHERE seq=1"
-    )
+    cx.execute("UPDATE versions SET state='{\"balance\":999999}' WHERE seq=1")
     cx.commit()
     cx.close()
     assert not w.verify()
@@ -82,8 +80,7 @@ def test_leading_zero_index_part_not_bypassed_by_restructure():
 
 
 def test_cli_export_empty_file_flag_refused(tmp_path, capsys):
-    assert cli_main(["--dir", str(tmp_path), "update", "w", "--json", '{"a": 1}']) == 0
-    capsys.readouterr()
+    World("w", dir=str(tmp_path)).update({"a": 1})
     rc = cli_main(["--dir", str(tmp_path), "export", "w", "--file", ""])
     out = capsys.readouterr().out
     assert rc != 0
@@ -92,9 +89,7 @@ def test_cli_export_empty_file_flag_refused(tmp_path, capsys):
 
 def test_cli_jsonl_literal_u2028_accepted(tmp_path):
     payload = tmp_path / "in.jsonl"
-    payload.write_text(
-        '{"note": "a\u2028b"}\n{"note": "c"}\n', encoding="utf-8"
-    )
+    payload.write_text('{"note": "a\u2028b"}\n{"note": "c"}\n', encoding="utf-8")
     rc = cli_main(
         [
             "--dir",

@@ -236,7 +236,9 @@ def cmd_update_many(args: argparse.Namespace) -> int:
     """Apply many updates from a JSONL file (one state per line)."""
     w = _world(args)
     text = _read_input(args.file, max_bytes=args.max_input_bytes)
-    states = [_parse_json(line) for line in text.splitlines() if line.strip()]
+    # split("\n"), not splitlines(): U+2028/U+2029/U+0085 are
+    # legal inside JSON strings and splitlines() broke them.
+    states = [_parse_json(line) for line in text.split("\n") if line.strip()]
     try:
         seqs = w.update_many(
             states,
@@ -556,6 +558,10 @@ def cmd_export(args: argparse.Namespace) -> int:
     ciphertext but decryption fails authentication there by design;
     see ``cmd_import``.
     """
+    if args.file == "":
+        # An unset shell variable (--file "$OUT") must not dump
+        # the full export, wrapped field keys included, to stdout.
+        raise ValueError("--file must not be empty; use '-' for stdout")
     if args.file and args.file != "-":
         # Refuse the world's own db and sidecars before opening it:
         # opening runs hot-journal recovery, which deletes a
