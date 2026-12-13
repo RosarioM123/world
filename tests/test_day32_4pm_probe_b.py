@@ -103,9 +103,7 @@ def test_begin_compensation_revalidates_after_concurrent_recovery(
             )
             tx.verify(w, "s2", lambda r, p: True, actor="b")
             tx.commit(w, "s2", actor="b")
-        return real_propose(
-            world, tx_id, kind, payload, actor=actor, registry=registry
-        )
+        return real_propose(world, tx_id, kind, payload, actor=actor, registry=registry)
 
     monkeypatch.setattr(sagas.tx, "propose", racing_propose)
     with pytest.raises(sagas.SagaError):

@@ -73,11 +73,11 @@ def test_dangling_source_flagged(tmp_path):
     kinds = [e["kind"] for e in packet["known_errors"]]
     assert "dangling_source" in kinds
     w = World("w", dir=str(tmp_path))
-    from world.handoff import save_state
-
-    save_state(w, state, actor="a")
+    # Raw commit: save_state validation refuses dangling sources,
+    # but a raw handoff document can still carry one.
+    w.update({"handoff": state.to_dict()}, actor="raw")
     rows = unsupported_conclusions(w)
-    assert rows and rows[0]["status"] == "source_missing"
+    assert rows and rows[0]["kind"] == "source_missing"
 
 
 def test_projected_packet_without_manifest_refused():
@@ -146,3 +146,21 @@ def test_compare_arms_label_and_arm_type():
     assert compare_arms(report, "world", "summary")["simulated"] is True
     with pytest.raises((TypeError, ValueError)):
         compare_arms(report, ["world"], "summary")
+
+
+def test_serde_envelope_shaped_plain_dict_round_trips():
+    from world.adapters import decode_channel_value, encode_channel_value
+
+    class FakeSerde:
+        def dumps_typed(self, value):
+            return ("bytes", value)
+
+        def loads_typed(self, pair):
+            return pair[1]
+
+    plain = {"__world_serde__": "bytes", "data": "cmF3LWJ5dGVz"}
+    encoded = encode_channel_value(plain, FakeSerde())
+    assert decode_channel_value(encoded, FakeSerde()) == plain
+    # Non-JSON values still go through serde.
+    encoded_bytes = encode_channel_value(b"raw", FakeSerde())
+    assert decode_channel_value(encoded_bytes, FakeSerde()) == b"raw"
