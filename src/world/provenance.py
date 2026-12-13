@@ -546,10 +546,16 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
     # The same holds for a failed check on the decision itself,
     # on a live claim it rests on, or on the source its cited
     # evidence was drawn from.
+    # Only supporting cited evidence can unsettle support: a
+    # challenged, check-failed, or invalidated context item cited
+    # alongside support is not support, matching freshness.
+    supporting_cited = [
+        eid for eid in dict.fromkeys(cited) if evidence_by_id[eid].stance == "supports"
+    ]
     failed_subjects = _failed_verification_subjects(state)
     failed = [
         f"{eid} (failed verification {', '.join(ids)})"
-        for eid in dict.fromkeys(cited)
+        for eid in supporting_cited
         if (ids := failed_subjects.get(("evidence", eid))) is not None
     ]
     if failed:
@@ -564,7 +570,7 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
             *(("claim", claim.id) for claim in live_claims),
             *(
                 ("source", evidence_by_id[eid].source_id)
-                for eid in dict.fromkeys(cited)
+                for eid in supporting_cited
                 if evidence_by_id[eid].source_id
             ),
         ]
@@ -580,7 +586,7 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
     challenged_map = _challenged_evidence(state)
     challenged = [
         f"{eid} (contradicted by {challenger} on claim {claim_id})"
-        for eid in dict.fromkeys(cited)
+        for eid in supporting_cited
         if (hit := challenged_map.get(eid)) is not None
         for challenger, claim_id in [hit]
     ]
@@ -596,9 +602,6 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
         eid
         for eid in dict.fromkeys(cited)
         if evidence_by_id[eid].stance == "contradicts"
-    ]
-    supporting_cited = [
-        eid for eid in cited if evidence_by_id[eid].stance == "supports"
     ]
     if contradictors and supporting_cited:
         return (
@@ -623,7 +626,7 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
         for a in state.assumptions
         if a.status == "invalidated" and a.validated_by
     }
-    weakened = [eid for eid in dict.fromkeys(cited) if eid in invalidated]
+    weakened = [eid for eid in supporting_cited if eid in invalidated]
     if weakened:
         return (
             "weakened_by_invalidated_assumption",

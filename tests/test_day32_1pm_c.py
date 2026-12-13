@@ -185,3 +185,45 @@ def test_validate_validated_assumption_rejects_challenged_or_failed_evidence():
         )
         with pytest.raises(ValueError, match="validated"):
             validate_state(failed)
+
+
+# Bug 5: provenance flagged a decision for challenged, failed, or
+# invalidated-assumption context evidence it cited alongside fresh
+# support, while freshness (supporting stance only) read it settled.
+def test_context_evidence_does_not_unsettle_supported_decision(world):
+    from world.handoff import Assumption
+
+    variants = [
+        AgentState(
+            objective="o",
+            evidence=[
+                Evidence(claim="sup", id="e1"),
+                Evidence(claim="ctx", id="e2", stance="context"),
+                Evidence(claim="no", id="e3", stance="contradicts", challenges="e2"),
+            ],
+            decisions=[Decision(text="d", id="d1", evidence_ids=["e1", "e2"])],
+        ),
+        AgentState(
+            objective="o",
+            evidence=[
+                Evidence(claim="sup", id="e1"),
+                Evidence(claim="ctx", id="e2", stance="context"),
+            ],
+            decisions=[Decision(text="d", id="d1", evidence_ids=["e1", "e2"])],
+            verifications=[_failed("e2", "evidence")],
+        ),
+        AgentState(
+            objective="o",
+            evidence=[
+                Evidence(claim="sup", id="e1"),
+                Evidence(claim="ctx", id="e2", stance="context"),
+            ],
+            assumptions=[
+                Assumption(text="a", id="a1", status="invalidated", validated_by="e2")
+            ],
+            decisions=[Decision(text="d", id="d1", evidence_ids=["e1", "e2"])],
+        ),
+    ]
+    for index, state in enumerate(variants):
+        save_state(world, state, note=f"variant {index}")
+        assert unsupported_conclusions(world) == [], index
