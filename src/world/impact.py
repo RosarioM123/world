@@ -54,6 +54,39 @@ def _require_str(value: Any, name: str) -> str:
     return value
 
 
+def _require_unique_ids(state: AgentState) -> None:
+    """Reject duplicate ids within a section.
+
+    Impact is keyed by (section, id), so two claims sharing c1
+    merged into one node: the claim citing only e2 was reported
+    in e1's blast radius. validate_state rejects duplicates, but
+    impact queries accept unvalidated states, so they refuse the
+    ambiguous shape themselves, like packet_from_state and the
+    provenance lookups. Anonymous (empty id) entries cannot be
+    linked and stay allowed.
+    """
+    for label, section in (
+        ("source", state.sources),
+        ("evidence", state.evidence),
+        ("claim", state.claims),
+        ("decision", state.decisions),
+        ("assumption", state.assumptions),
+        ("task", state.tasks),
+        ("artifact", state.artifacts),
+        ("verification", state.verifications),
+    ):
+        seen: set[str] = set()
+        for item in section:
+            if not item.id:
+                continue
+            if item.id in seen:
+                raise ValueError(
+                    f"duplicate {label} id {item.id!r}: impact by id "
+                    "would merge distinct entities"
+                )
+            seen.add(item.id)
+
+
 def dependency_graph(state: AgentState) -> dict[str, list[str]]:
     """Who depends on whom, as an adjacency map over entity ids.
 
@@ -76,8 +109,10 @@ def dependency_graph(state: AgentState) -> dict[str, list[str]]:
       verification depends on the entity it checked.
 
     Entities without ids cannot be linked and do not appear.
+    Duplicate ids within a section raise ValueError.
     """
     _require_state(state)
+    _require_unique_ids(state)
     dependents: dict[str, list[str]] = {}
 
     def add(dependency: str | None, dependent: str) -> None:
@@ -123,6 +158,7 @@ def _typed_graph(state: AgentState) -> dict[tuple[str, str], list[tuple[str, str
     queries walk this typed graph; ``dependency_graph`` stays the
     bare-id adjacency view for display.
     """
+    _require_unique_ids(state)
     dependents: dict[tuple[str, str], list[tuple[str, str]]] = {}
 
     def add(
