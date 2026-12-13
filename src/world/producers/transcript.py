@@ -162,7 +162,11 @@ def _merge_restoring_order(
             speaker, text = desired[index]
             entry = {"speaker": speaker, "text": text}
             anchor = next(
-                (present_at[j] for j in range(index + 1, len(desired)) if j in present_at),
+                (
+                    present_at[j]
+                    for j in range(index + 1, len(desired))
+                    if j in present_at
+                ),
                 None,
             )
             if anchor is None:

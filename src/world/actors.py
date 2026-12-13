@@ -108,9 +108,7 @@ def _validate_actor_id(value: Any) -> str:
         if 0xD800 <= ord(char) <= 0xDFFF:
             raise ValueError("actor_id must not contain lone surrogates")
         if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
-            raise ValueError(
-                "actor_id must not contain control or format characters"
-            )
+            raise ValueError("actor_id must not contain control or format characters")
     return plain
 
 
@@ -131,9 +129,7 @@ def _plain_actor(actor: Actor) -> Actor:
         roles=fields.get("roles") or frozenset(),
         public_key_hex=fields.get("public_key_hex"),
         revoked=fields.get("revoked", False),
-        previous_public_key_hexes=tuple(
-            fields.get("previous_public_key_hexes") or ()
-        ),
+        previous_public_key_hexes=tuple(fields.get("previous_public_key_hexes") or ()),
     )
 
 

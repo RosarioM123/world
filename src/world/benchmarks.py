@@ -211,9 +211,7 @@ def validate_dataset(tasks: list[BenchTask]) -> list[str]:
     return _validate_dataset(tasks, require_coverage=True)
 
 
-def _validate_dataset(
-    tasks: list[BenchTask], *, require_coverage: bool
-) -> list[str]:
+def _validate_dataset(tasks: list[BenchTask], *, require_coverage: bool) -> list[str]:
     """Problems with a dataset, as strings; never crashes on shape.
 
     Non-BenchTask entries and duplicate ground-truth ids are
@@ -452,11 +450,7 @@ def wilson_interval(successes: int, n: int, *, z: float = 1.96) -> tuple[float, 
     inv_n = float(Fraction(1, n))
     denom = 1.0 + z * z * inv_n
     center = (phat + z * z * inv_n / 2) / denom
-    half = (
-        z
-        * math.sqrt(phat * (1 - phat) * inv_n + z * z * inv_n * inv_n / 4)
-        / denom
-    )
+    half = z * math.sqrt(phat * (1 - phat) * inv_n + z * z * inv_n * inv_n / 4) / denom
     return (max(0.0, center - half), min(1.0, center + half))
 
 

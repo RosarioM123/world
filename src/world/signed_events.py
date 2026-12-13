@@ -114,9 +114,7 @@ def _require_str(name: str, value: Any) -> str:
         if 0xD800 <= ord(char) <= 0xDFFF:
             raise ValueError(f"{name} must not contain lone surrogates")
         if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
-            raise ValueError(
-                f"{name} must not contain control or format characters"
-            )
+            raise ValueError(f"{name} must not contain control or format characters")
     return value
 
 
@@ -174,8 +172,7 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
                 stack.append(value)
         elif isinstance(node, list):
             stack.extend(
-                list.__getitem__(node, index)
-                for index in range(list.__len__(node))
+                list.__getitem__(node, index) for index in range(list.__len__(node))
             )
         elif isinstance(node, bool) or node is None:
             pass
@@ -205,8 +202,7 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
                 stack.extend(value for _key, value in dict.items(node))
             else:
                 stack.extend(
-                    list.__getitem__(node, index)
-                    for index in range(list.__len__(node))
+                    list.__getitem__(node, index) for index in range(list.__len__(node))
                 )
 
     def plain(item: Any) -> Any:
@@ -226,8 +222,7 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
     for node in reversed(order):
         if isinstance(node, dict):
             copies[id(node)] = {
-                _plain_str(key): plain(value)
-                for key, value in dict.items(node)
+                _plain_str(key): plain(value) for key, value in dict.items(node)
             }
         else:
             copies[id(node)] = [
@@ -299,8 +294,7 @@ def _freeze(value: Any) -> Any:
                 stack.extend(value for _key, value in dict.items(node))
             else:
                 stack.extend(
-                    list.__getitem__(node, index)
-                    for index in range(list.__len__(node))
+                    list.__getitem__(node, index) for index in range(list.__len__(node))
                 )
     frozen: dict[int, Any] = {}
     for node in reversed(order):
@@ -309,9 +303,7 @@ def _freeze(value: Any) -> Any:
             built = _FrozenDict.__new__(_FrozenDict)
             dict.__init__(built)
             for key, item in dict.items(node):
-                dict.__setitem__(
-                    built, _plain_str(key), frozen.get(id(item), item)
-                )
+                dict.__setitem__(built, _plain_str(key), frozen.get(id(item), item))
         else:
             built = _FrozenList.__new__(_FrozenList)
             list.__init__(built)
@@ -337,9 +329,7 @@ def _json_bytes(value: Any) -> bytes:
         if kind == "text":
             parts.append(node)
         elif isinstance(node, dict):
-            items = sorted(
-                (_plain_str(key), value) for key, value in dict.items(node)
-            )
+            items = sorted((_plain_str(key), value) for key, value in dict.items(node))
             stack.append(("text", "}"))
             for index in range(len(items) - 1, -1, -1):
                 key, item = items[index]
@@ -646,9 +636,7 @@ def verify_chain(
     # Pins come from a trusted record; a malformed pin must fail
     # closed as a verification failure, never crash the verifier
     # or pass through == coercion (True == 1, 1.0 == 1).
-    if isinstance(expected_length, int) and not isinstance(
-        expected_length, bool
-    ):
+    if isinstance(expected_length, int) and not isinstance(expected_length, bool):
         expected_length = int.__int__(expected_length)
     if expected_length is not None and (
         isinstance(expected_length, bool)
@@ -672,8 +660,7 @@ def verify_chain(
             expected_world_id = _require_str("expected_world_id", expected_world_id)
         except (TypeError, ValueError):
             failures.append(
-                "expected_world_id pin is malformed: "
-                f"{_safe_repr(expected_world_id)}"
+                f"expected_world_id pin is malformed: {_safe_repr(expected_world_id)}"
             )
             expected_world_id = None
     # Last key that verified per actor, tried first next time:
@@ -1083,8 +1070,7 @@ def append_event(
             if raw_secret is None:
                 raise ValueError("secret_key must be 32 bytes")
             if actor_record.public_key_hex is None or (
-                ed25519.publickey(raw_secret).hex()
-                != actor_record.public_key_hex
+                ed25519.publickey(raw_secret).hex() != actor_record.public_key_hex
             ):
                 raise ValueError(
                     f"secret key does not match the current public key "

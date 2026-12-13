@@ -179,14 +179,17 @@ def test_scalar_subclasses_stored_as_plain_values(tmp_path):
             assert store.get("k1") == stored
             assert store.get(_LyingStr("k1")) == stored
             # A plain replay is identical, not a conflict.
-            assert store.record(
-                {
-                    "idempotency_key": "k1",
-                    "note": "real",
-                    "amt": 5,
-                    "ratio": 1.5,
-                }
-            ) == stored
+            assert (
+                store.record(
+                    {
+                        "idempotency_key": "k1",
+                        "note": "real",
+                        "amt": 5,
+                        "ratio": 1.5,
+                    }
+                )
+                == stored
+            )
             with pytest.raises(ReceiptConflictError):
                 store.record({"idempotency_key": "k1", "amt": 6})
         finally:
@@ -316,9 +319,7 @@ def test_invalid_utf8_body_rejected_at_open_with_clean_error(tmp_path):
     path = tmp_path / "r.db"
     conn = sqlite3.connect(str(path))
     conn.execute(_OLD_SCHEMA)
-    conn.execute(
-        "INSERT INTO receipts VALUES ('k1', CAST(x'fffe' AS TEXT), 0)"
-    )
+    conn.execute("INSERT INTO receipts VALUES ('k1', CAST(x'fffe' AS TEXT), 0)")
     conn.commit()
     conn.close()
     # ValueError, not a raw sqlite3.OperationalError about decoding.
@@ -345,9 +346,7 @@ def test_new_table_rejects_null_key_at_sql_level(tmp_path):
         pass
     conn = sqlite3.connect(str(path))
     with pytest.raises(sqlite3.IntegrityError):
-        conn.execute(
-            "INSERT INTO receipts VALUES (NULL, ?, 0)", (_body("k0"),)
-        )
+        conn.execute("INSERT INTO receipts VALUES (NULL, ?, 0)", (_body("k0"),))
     conn.close()
 
 
@@ -400,9 +399,7 @@ def test_invalid_utf8_body_planted_after_open_clean_errors(tmp_path):
     store = SqliteReceiptStore(path)
     try:
         conn = sqlite3.connect(str(path))
-        conn.execute(
-            "INSERT INTO receipts VALUES ('k1', CAST(x'fffe' AS TEXT), 0)"
-        )
+        conn.execute("INSERT INTO receipts VALUES ('k1', CAST(x'fffe' AS TEXT), 0)")
         conn.commit()
         conn.close()
         with pytest.raises(ValueError, match="corrupt receipt"):
@@ -469,9 +466,7 @@ def test_record_under_external_write_lock_rolls_back(tmp_path):
         store._conn.execute("PRAGMA busy_timeout = 100")
         external = sqlite3.connect(str(path))
         external.execute("BEGIN IMMEDIATE")
-        external.execute(
-            "INSERT INTO receipts VALUES ('x', ?, 0)", (_body("x"),)
-        )
+        external.execute("INSERT INTO receipts VALUES ('x', ?, 0)", (_body("x"),))
         try:
             with pytest.raises(sqlite3.OperationalError, match="locked"):
                 store.record({"idempotency_key": "k1", "amt": 1})

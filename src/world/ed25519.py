@@ -231,8 +231,7 @@ def _is_small_scalar_point(point: tuple[int, int, int, int]) -> bool:
     baby = _baby_step_x_coords()
     step = _scalarmult(_BASE_EXT, _BABY_STEPS)
     neg_step = ((-step[0]) % _Q, step[1], step[2], (-step[3]) % _Q)
-    for start in (point, ((-point[0]) % _Q, point[1], point[2],
-                          (-point[3]) % _Q)):
+    for start in (point, ((-point[0]) % _Q, point[1], point[2], (-point[3]) % _Q)):
         points = [start]
         current = start
         for _ in range(_GIANT_STEPS):

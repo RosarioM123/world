@@ -481,15 +481,11 @@ _ROW_METADATA_SELECT = (
 
 def _decode_stored_text(raw: Any, type_name: Any, label: str) -> str:
     if type_name != "text" or not isinstance(raw, (bytes, bytearray)):
-        raise ValueError(
-            f"corrupt receipt row: {label} is {type_name}, not text"
-        )
+        raise ValueError(f"corrupt receipt row: {label} is {type_name}, not text")
     try:
         return bytes(raw).decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise ValueError(
-            f"corrupt receipt row: {label} is not valid UTF-8"
-        ) from exc
+        raise ValueError(f"corrupt receipt row: {label} is not valid UTF-8") from exc
 
 
 def _validate_stored_key(key_type: Any, key_raw: Any) -> str:
@@ -543,15 +539,12 @@ def _validate_stored_row(row: tuple[Any, ...]) -> tuple[str, dict[str, Any]]:
         raw = bytes(json_raw).decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError(
-            f"corrupt receipt row for key {key!r}: "
-            "receipt_json is not valid UTF-8"
+            f"corrupt receipt row for key {key!r}: receipt_json is not valid UTF-8"
         ) from exc
     try:
         parsed = _parse_receipt_json(raw)
     except (ValueError, RecursionError) as exc:
-        raise ValueError(
-            f"corrupt receipt row for key {key!r}: {exc}"
-        ) from exc
+        raise ValueError(f"corrupt receipt row for key {key!r}: {exc}") from exc
     if not isinstance(parsed, dict):
         raise ValueError(  # noqa: TRY004 - corrupt stored value
             f"corrupt receipt row for key {key!r}: receipt is not a mapping"

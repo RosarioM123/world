@@ -221,6 +221,8 @@ def test_transcript_lone_surrogates_raise_clean_value_error(world):
         import_transcript(world, "hi", actor="\ud800")
     with pytest.raises(ValueError, match="surrogates"):
         import_transcript(world, "Agent A: Decision: ship it.", actor="\ud800")
+
+
 def test_letta_import_blocks_validates_existing_section(world):
     from world.adapters import LettaMemoryAdapter
 
@@ -588,6 +590,8 @@ def test_freshness_now_with_none_utcoffset_is_naive_value_error():
         evidence_freshness(state, now=bad_now)
     with pytest.raises(ValueError, match="UTC offset"):
         reverification_triggers(state, now=bad_now)
+
+
 def test_c3_mutated_string_fields_not_char_split():
     from world.handoff import (
         AgentState,
@@ -654,8 +658,9 @@ def test_c4_continuation_packet_pinned_to_content_version(tmp_path, monkeypatch)
     monkeypatch.setattr(World, "version", property(racing_version))
     packet = continuation_packet(world)
     monkeypatch.undo()
-    assert load_state(world, version=packet["state_version"]).objective == (
-        packet["objective"]
+    assert (
+        load_state(world, version=packet["state_version"]).objective
+        == (packet["objective"])
     )
 
 

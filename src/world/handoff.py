@@ -1709,8 +1709,7 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
             decision = Decision.from_dict(match)
         except (TypeError, ValueError) as exc:
             raise type(exc)(
-                f"malformed decision {decision_id!r} at version "
-                f"{row['seq']}: {exc}"
+                f"malformed decision {decision_id!r} at version {row['seq']}: {exc}"
             ) from None
         entry = {
             "seq": int(row["seq"]),
@@ -1762,9 +1761,7 @@ def _require_json_transaction(record: dict[str, Any]) -> None:
                 ancestors.discard(id(node))
                 continue
             if id(node) in ancestors:
-                raise ValueError(
-                    "transaction record must be strict JSON: cyclic value"
-                )
+                raise ValueError("transaction record must be strict JSON: cyclic value")
             # Explicit cap, not just the encoder backstop below:
             # encoder depth limits differ per interpreter, and a
             # packet one interpreter builds must parse on another.
@@ -1799,8 +1796,7 @@ def _require_json_transaction(record: dict[str, Any]) -> None:
         elif isinstance(node, float):
             if not math.isfinite(node):
                 raise ValueError(
-                    "transaction record must be strict JSON: "
-                    "non-finite number"
+                    "transaction record must be strict JSON: non-finite number"
                 )
         else:
             raise TypeError(
@@ -1812,8 +1808,7 @@ def _require_json_transaction(record: dict[str, Any]) -> None:
         json.dumps(record, sort_keys=True, allow_nan=False)
     except RecursionError:
         raise ValueError(
-            "transaction record must be strict JSON: nested too "
-            "deeply to serialize"
+            "transaction record must be strict JSON: nested too deeply to serialize"
         ) from None
 
 
@@ -1898,9 +1893,7 @@ def packet_from_state(
     seen_task_ids: set[str] = set()
     for t in state.tasks:
         if not isinstance(t.id, str):
-            raise TypeError(
-                f"task id must be a string, got {type(t.id).__name__}"
-            )
+            raise TypeError(f"task id must be a string, got {type(t.id).__name__}")
         if t.id and t.id in seen_task_ids:
             raise ValueError(f"duplicate task id {t.id!r}")
         seen_task_ids.add(t.id)
@@ -2178,9 +2171,7 @@ def continuation_packet(
         try:
             raw = doc[HANDOFF_KEY]
         except KeyError:
-            raise KeyError(
-                f"world {w.name!r} has no saved handoff state"
-            ) from None
+            raise KeyError(f"world {w.name!r} has no saved handoff state") from None
         state = AgentState.from_dict(raw)
     if projected:
         state = project_state(state)
@@ -2312,8 +2303,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
     for _top in ("format", "world", "objective"):
         if _top in packet and not isinstance(packet[_top], str):
             raise TypeError(
-                f"packet {_top!r} must be a string, "
-                f"got {type(packet[_top]).__name__}"
+                f"packet {_top!r} must be a string, got {type(packet[_top]).__name__}"
             )
     if packet.get("next_action") is not None and not isinstance(
         packet["next_action"], str
@@ -2710,6 +2700,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
         for action in items("next_actions"):
             lines.append(f"  - {action}")
     lines.append(f"Next action: {packet.get('next_action') or 'none recorded'}")
+
     # One line per item, enforced at the boundary: a field carrying
     # embedded newlines (objective, decision text, a next action)
     # used to render extra lines indistinguishable from real

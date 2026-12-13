@@ -744,6 +744,7 @@ def _validate_field_key_record(
         datetime.fromisoformat(record["created_at"])
     except ValueError:
         raise ValueError("created_at must be an ISO timestamp") from None
+
     def reject_duplicates(pairs):
         out = {}
         for key, item in pairs:
@@ -753,9 +754,7 @@ def _validate_field_key_record(
         return out
 
     try:
-        wrapped = json.loads(
-            record["wrapped_key"], object_pairs_hook=reject_duplicates
-        )
+        wrapped = json.loads(record["wrapped_key"], object_pairs_hook=reject_duplicates)
     except ValueError:
         raise ValueError("wrapped_key must be a JSON envelope") from None
     if (
@@ -786,6 +785,7 @@ def _unwrap_wrapped_key(master: bytes, wrapped_text: Any, key_id: str) -> bytes:
     json.JSONDecodeError (or TypeError on a BLOB) from decrypt and
     redact paths instead of the documented DecryptionError.
     """
+
     def reject_duplicates(pairs):
         out = {}
         for key, item in pairs:
