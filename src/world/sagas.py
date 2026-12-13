@@ -425,7 +425,10 @@ def _step_records(world: World, saga: dict[str, Any]) -> dict[str, dict[str, Any
     different kind or amount is not this step completing. Extra
     payload keys are tolerated for legacy records (a stored step
     carrying a compensates marker still loads; it is excluded
-    from compensation matching by tx_id).
+    from compensation matching by tx_id), except undeclared
+    policy fields (requires_approval, max_attempts), which are
+    malformed: they would silently change authorization and
+    retry behavior the saga never declared.
     """
     records: dict[str, dict[str, Any]] = {}
     for index, step in enumerate(saga["steps"]):
@@ -453,6 +456,15 @@ def _step_records(world: World, saga: dict[str, Any]) -> dict[str, dict[str, Any
             or step_index != index
         ):
             problems.append("payload step_index does not match this step")
+        for policy_field in ("requires_approval", "max_attempts"):
+            if policy_field in payload and policy_field not in step["payload"]:
+                # Extra keys are tolerated for legacy records, but
+                # policy fields change authorization and retry
+                # behavior; an undeclared one is injected policy,
+                # not legacy data.
+                problems.append(
+                    f"payload carries undeclared policy field {policy_field!r}"
+                )
         for key, declared in step["payload"].items():
             if key not in payload:
                 problems.append(f"payload is missing declared field {key!r}")

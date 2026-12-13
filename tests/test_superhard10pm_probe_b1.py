@@ -133,3 +133,93 @@ def test_reconcile_absent_does_not_erase_flag_during_lookup(world):
     record = tx.get_transaction(world, "t1")
     assert record["status"] == tx.NEEDS_REVIEW
     assert record["review_reason"] == "suspect"
+
+
+# Bug 2: a valid receipt must land even if flagged during the call,
+# and must be recordable from needs_review for a begun attempt.
+
+
+def test_reconcile_found_lands_after_flag_during_lookup(world):
+    key = _executing(world)
+
+    def lookup(k):
+        tx.flag_for_review(world, "t1", actor="vera", reason="suspect")
+        return {"idempotency_key": key, "outcome": "paid"}
+
+    assert tx.reconcile(world, "t1", lookup, actor="bob") == "observed"
+    record = tx.get_transaction(world, "t1")
+    assert record["status"] == tx.OBSERVED
+    assert record["receipt"]["outcome"] == "paid"
+    with pytest.raises(tx.TransactionError):
+        tx.authorize(world, "t1", actor="bob")
+
+
+def test_record_observation_lands_after_flag_during_store(world):
+    key = _executing(world)
+
+    class Store:
+        def get(self, k):
+            return None
+
+        def record(self, receipt):
+            tx.flag_for_review(world, "t1", actor="vera", reason="suspect")
+
+    record = tx.record_observation(
+        world,
+        "t1",
+        {"idempotency_key": key, "outcome": "paid"},
+        actor="carol",
+        receipt_store=Store(),
+    )
+    assert record["status"] == tx.OBSERVED
+    assert record["receipt"]["outcome"] == "paid"
+
+
+def test_record_observation_from_needs_review_begun_attempt(world):
+    key = _executing(world)
+    tx.flag_for_review(world, "t1", actor="vera", reason="outcome unknown")
+    record = tx.record_observation(
+        world, "t1", {"idempotency_key": key, "outcome": "paid"}, actor="carol"
+    )
+    assert record["status"] == tx.OBSERVED
+    tx.verify(world, "t1", lambda r, p: True, actor="vera")
+    assert tx.commit(world, "t1", actor="carol")["status"] == tx.COMMITTED
+
+
+def test_record_observation_refused_without_begun_attempt(world):
+    tx.propose(world, "t1", "pay", {"amount": 1}, actor="alice")
+    tx.authorize(world, "t1", actor="bob")
+    tx.flag_for_review(world, "t1", actor="vera", reason="hold")
+    key = tx.get_transaction(world, "t1")["idempotency_key"]
+    with pytest.raises(tx.TransactionError):
+        tx.record_observation(
+            world, "t1", {"idempotency_key": key, "outcome": "paid"}, actor="carol"
+        )
+
+
+def test_record_observation_cannot_erase_failed_verification(world):
+    key = _executing(world)
+    receipt = {"idempotency_key": key, "outcome": "paid"}
+    tx.record_observation(world, "t1", receipt, actor="carol")
+    tx.verify(world, "t1", lambda r, p: False, actor="vera")
+    with pytest.raises(tx.TransactionError):
+        tx.record_observation(world, "t1", receipt, actor="carol")
+    assert tx.get_transaction(world, "t1")["status"] == tx.NEEDS_REVIEW
+
+
+# Bug 13: undeclared policy fields injected into a step payload.
+
+
+@pytest.mark.parametrize("field,value", [("requires_approval", True), ("max_attempts", 1)])
+def test_saga_step_undeclared_policy_field_is_malformed(world, field, value):
+    sagas.create_saga(
+        world,
+        "sg",
+        [{"tx_id": "s0", "kind": "pay", "payload": {"amount": 1}, "compensation": None}],
+        actor="a",
+    )
+    doc, _version = world.read()
+    doc["transactions"]["s0"]["payload"][field] = value
+    world.update(doc, actor="mallory", note="tamper")
+    with pytest.raises(sagas.SagaError, match="malformed"):
+        sagas.saga_status(world, "sg")
