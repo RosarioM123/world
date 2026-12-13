@@ -191,3 +191,20 @@ def test_unscoped_walk_descends_into_lists():
         no_negative()({}, {"a": [[1, -2]]})
     with pytest.raises(InvariantViolation, match=r"a\.0\.b"):
         finite_numbers()({}, {"a": [{"b": float("inf")}]})
+
+
+def test_scoped_container_descendants_carry_list_paths():
+    # Kills _walk_descendants `path + (i,)` -> `-` (line 133):
+    # scoped container targets expand into list descendants.
+    with pytest.raises(InvariantViolation, match=r"a\.0\.0"):
+        no_negative("a")({}, {"a": [[-2]]})
+    no_negative("a")({}, {"a": [[2]]})
+
+
+def test_lookup_int_part_missing_string_key_is_missing_not_keyerror():
+    # Kills _lookup `isinstance(part, int) and str(part) in cur`
+    # -> `or` (line 306): the or-form indexes cur[str(part)]
+    # unconditionally for int parts and raises KeyError when the
+    # string key is absent instead of reporting the field missing.
+    with pytest.raises(InvariantViolation, match="changed list -> dict"):
+        monotonic("a.0")({"a": [10]}, {"a": {}})
