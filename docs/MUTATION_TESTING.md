@@ -75,3 +75,28 @@ sample of 40.
   the point: the module's own tests should pin its behavior.
 - Timeout counts as killed and is reported as such in the JSON
   output.
+
+## Correction (2026-12-13, Day 32 16:00): bool double-count
+
+`visit_Constant` counted bool literals twice in apply (bool is
+an int subclass, and both branches called the counter) while
+enumeration counted them once. Every mutant after the first
+bool literal in a module landed on a different site than its
+label. The invariants and freshness scores above were measured
+with that bug: the killed counts were real kills of shifted
+mutants, but the survivor labels and the seeded sample identity
+were wrong, and the survivor-killing tests written from those
+labels killed partly different mutants than named.
+
+Re-run after the fix, same commands, same seed, same test
+subsets:
+
+- invariants.py: 52/60 killed, score 0.867 (not 60/60).
+- freshness.py: 32/40 killed, score 0.800 (not 39/40).
+- benchmarks.py (new, sample 40, seed 20261213, benchmark test
+  subset): 28/40 killed, score 0.700; survivors mostly in the
+  paired-statistics validation added the same day.
+
+The earlier figures stay in this file as history, superseded by
+this correction. No score above this section should be quoted
+without it.

@@ -73,8 +73,10 @@ reliability in general. That claim is unproven (see Limitations).
   seeds, not coverage-guided fuzzing; SQLite, HTTP, and CLI
   argument parsing are covered by separate abuse suites.
 - **Invariant and freshness tests pin module behavior.**
-  Mutation testing with a seeded sample: invariants 60/60
-  mutants killed, freshness 39/40, each score recorded with its
+  Mutation testing with a seeded sample: invariants 52/60
+  mutants killed, freshness 32/40, benchmarks 28/40 (corrected
+  2026-12-13 after a bool double-count in the runner invalidated
+  the earlier 60/60 and 39/40 labels), each score recorded with its
   module, test subset, sample, and seed. Evidence:
   `tools/mutation.py`, `docs/MUTATION_TESTING.md`. Limit:
   syntactic operators only; unsampled mutants are not claimed
