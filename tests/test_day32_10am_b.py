@@ -56,7 +56,9 @@ def test_subclass_approver_cannot_bypass_separation(world):
 
 
 def test_subclass_actor_and_tx_id_normalized(world):
-    record = tx.propose(world, HashLie("t1"), NeverEq("pay"), {}, actor=NeverEq("alice"))
+    record = tx.propose(
+        world, HashLie("t1"), NeverEq("pay"), {}, actor=NeverEq("alice")
+    )
     assert type(record["tx_id"]) is str
     assert type(record["kind"]) is str
     assert type(record["actor"]) is str
@@ -467,9 +469,7 @@ def test_prune_before_timestamp_subclass_lies(evil, tmp_path):
 # --- 7: receipt idempotency key identity policy ---
 
 
-@pytest.mark.parametrize(
-    "bad", [DECOMPOSED, "key\u200b", "a\x01b", "a\nb", "a\u202eb"]
-)
+@pytest.mark.parametrize("bad", [DECOMPOSED, "key\u200b", "a\x01b", "a\nb", "a\u202eb"])
 def test_receipt_key_identity_policy(bad, tmp_path):
     for store in (
         InMemoryReceiptStore(),

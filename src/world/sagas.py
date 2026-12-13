@@ -98,7 +98,9 @@ def _unknown_keys_text(unknown: set[Any]) -> str:
 
 def _require_canonical(value: Any, label: str) -> str:
     if not isinstance(value, str):
-        raise ValueError(
+        # ValueError is the established saga validation contract;
+        # stored-record checks catch it as malformed.
+        raise ValueError(  # noqa: TRY004
             f"{label} must be a nonempty string without surrounding whitespace"
         )
     # Plain text only: a str subclass can lie in __eq__/__hash__,
@@ -1048,6 +1050,7 @@ def _fresh_compensation_id(world: World, step_tx_id: str) -> str:
     while f"{base}:{n}" in existing:
         n += 1
     return f"{base}:{n}"
+
 
 def _unsettled_steps(
     saga: dict[str, Any], records: dict[str, dict[str, Any]]

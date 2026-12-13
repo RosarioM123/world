@@ -48,9 +48,7 @@ def _require_canonical_key(plain: str) -> str:
     deduplication identity for the same external action.
     """
     if not plain.strip() or plain != plain.strip():
-        raise ValueError(
-            "idempotency_key must not be empty or padded with whitespace"
-        )
+        raise ValueError("idempotency_key must not be empty or padded with whitespace")
     if any(0xD800 <= ord(char) <= 0xDFFF for char in plain):
         raise ValueError("idempotency_key must not contain lone surrogates")
     for char in plain:

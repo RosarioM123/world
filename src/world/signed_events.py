@@ -490,7 +490,7 @@ class SignedEvent:
             fields["signature_hex"],
         )
 
-    def __eq__(self, other: Any) -> bool:
+    def __eq__(self, other: object) -> bool:
         # Canonical-bytes equality: dataclass field equality
         # conflated payload 1, True, and 1.0 (Python ==) while
         # the hash distinguished them, so equal events could
