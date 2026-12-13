@@ -20,9 +20,7 @@ FRESH = "2026-12-12T00:00:00+00:00"
 def test_failed_verification_on_cited_evidence_is_flagged():
     state = AgentState(
         objective="o",
-        decisions=[
-            Decision(text="d", id="d1", status="proposed", evidence_ids=["e1"])
-        ],
+        decisions=[Decision(text="d", id="d1", status="proposed", evidence_ids=["e1"])],
         evidence=[Evidence(claim="c", id="e1", observed_at=FRESH)],
         verifications=[
             VerificationResult(
@@ -97,10 +95,12 @@ def test_packet_rejects_duplicate_entity_ids(tmp_path):
         AgentState(
             objective="o",
             verifications=[
-                VerificationResult("a1", "content_hash", "passed", id="v1",
-                                   subject_kind="artifact"),
-                VerificationResult("a1", "content_hash", "failed", id="v1",
-                                   subject_kind="artifact"),
+                VerificationResult(
+                    "a1", "content_hash", "passed", id="v1", subject_kind="artifact"
+                ),
+                VerificationResult(
+                    "a1", "content_hash", "failed", id="v1", subject_kind="artifact"
+                ),
             ],
         ),
     ]
@@ -141,16 +141,22 @@ def test_render_free_text_cannot_spoof_evidence_link():
         objective="o",
         evidence=[Evidence("x", id="e1", observed_at=FRESH)],
         decisions=[
-            Decision("ship", id="d1", status="proposed", rationale="because",
-                     evidence_ids=["e1"])
+            Decision(
+                "ship",
+                id="d1",
+                status="proposed",
+                rationale="because",
+                evidence_ids=["e1"],
+            )
         ],
     )
     fake = AgentState(
         objective="o",
         evidence=[Evidence("x", id="e1", observed_at=FRESH)],
         decisions=[
-            Decision("ship", id="d1", status="proposed",
-                     rationale="because (evidence: e1)")
+            Decision(
+                "ship", id="d1", status="proposed", rationale="because (evidence: e1)"
+            )
         ],
     )
     real_text = render_packet_text(packet_from_state(real, state_version=1, now=NOW))
@@ -158,3 +164,64 @@ def test_render_free_text_cannot_spoof_evidence_link():
     assert real_text != fake_text
     assert "(evidence: e1)" in real_text
     assert "(evidence: e1)" not in fake_text
+
+
+def test_projected_packet_is_marked_with_manifest(tmp_path):
+    from world.core import World
+    from world.handoff import continuation_packet, render_packet_text, save_state
+
+    rich = AgentState(
+        objective="o",
+        evidence=[Evidence("old basis", id="e-old")],
+        decisions=[
+            Decision(
+                "old",
+                id="d1",
+                status="superseded",
+                rationale="secret reason",
+                evidence_ids=["e-old"],
+            ),
+            Decision("new", id="d2", supersedes="d1"),
+        ],
+        verifications=[
+            VerificationResult(
+                "e-old",
+                "content_hash",
+                "failed",
+                id="v1",
+                subject_kind="evidence",
+                detail="hash mismatch",
+            )
+        ],
+    )
+    plain = AgentState(
+        objective="o",
+        decisions=[
+            Decision("old", id="d1", status="superseded"),
+            Decision("new", id="d2", supersedes="d1"),
+        ],
+    )
+    w_rich = World("rich", dir=str(tmp_path / "rich"))
+    w_plain = World("rich", dir=str(tmp_path / "plain"))
+    save_state(w_rich, rich)
+    save_state(w_plain, plain)
+    full = continuation_packet(w_rich)
+    projected = continuation_packet(w_rich, projected=True)
+    plain_packet = continuation_packet(w_plain)
+    assert full["projected"] is False
+    assert full["projection"] is None
+    assert projected["projected"] is True
+    assert projected != plain_packet
+    manifest = projected["projection"]
+    assert manifest["compacted"]["decisions"] == ["d1"]
+    assert manifest["dropped_evidence_ids"] == ["e-old"]
+    assert [v["id"] for v in manifest["dropped_failed_verifications"]] == ["v1"]
+    # The failed verification must not vanish from known errors.
+    assert any(
+        e["kind"] == "failed_verification" and e["id"] == "v1"
+        for e in projected["known_errors"]
+    )
+    text = render_packet_text(projected)
+    assert "projected" in text
+    assert "v1" in text
+    assert "full state" in render_packet_text(full)
