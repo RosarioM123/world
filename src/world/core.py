@@ -1317,10 +1317,28 @@ class World:
             cx.executescript(_SCHEMA)
             # Migration for databases created before Prompt 3 F3a: the
             # checkpoints table gains a pinned_hash column. Additive
-            # only; existing rows keep NULL (unverified) pins.
-            cols = {r["name"] for r in cx.execute("PRAGMA table_info(checkpoints)")}
-            if "pinned_hash" not in cols:
-                cx.execute("ALTER TABLE checkpoints ADD COLUMN pinned_hash TEXT")
+            # only; existing rows keep NULL (unverified) pins. The
+            # recheck and ALTER run under BEGIN IMMEDIATE: concurrent
+            # first opens of a legacy database both saw the column
+            # missing and one died with a raw duplicate-column
+            # OperationalError.
+            cx.execute("BEGIN IMMEDIATE")
+            try:
+                cols = {
+                    r["name"] for r in cx.execute("PRAGMA table_info(checkpoints)")
+                }
+                if "pinned_hash" not in cols:
+                    cx.execute(
+                        "ALTER TABLE checkpoints ADD COLUMN pinned_hash TEXT"
+                    )
+            except sqlite3.OperationalError as e:
+                cx.rollback()
+                cols = {
+                    r["name"] for r in cx.execute("PRAGMA table_info(checkpoints)")
+                }
+                if "duplicate column" not in str(e) or "pinned_hash" not in cols:
+                    raise
+            else:
                 cx.commit()
             self._validate_schema_objects(cx)
             self._world_id = self._init_world_id(cx)
