@@ -12,10 +12,12 @@ ever_verified)`` where ``cap`` is the payload ``max_attempts``
 capped and at a small bound when uncapped, so the space is finite.
 Each action mirrors one public function and its guards:
 
-- ``authorize``: proposed or needs_review, no receipt, and not
-  (needs_review with attempts at cap) -> authorized.
-- ``abort``: proposed, authorized, or needs_review, no receipt
-  -> aborted.
+- ``authorize``: proposed or needs_review, no receipt, not
+  (needs_review with attempts at cap), and not unknown-outcome
+  (needs_review entered from executing with no receipt: flagging
+  must not launder the reconcile requirement) -> authorized.
+- ``abort``: proposed, authorized, or needs_review, no receipt,
+  and not unknown-outcome -> aborted.
 - ``begin_execution``: authorized, no receipt, attempts below cap
   -> executing with attempts + 1. At cap the implementation
   escalates to needs_review and raises; the model has the same
@@ -32,9 +34,12 @@ Each action mirrors one public function and its guards:
 - ``commit``: verified with a receipt -> committed.
 - ``flag_for_review``: authorized, executing, observed, verified,
   or needs_review -> needs_review.
-- ``reconcile_found``: executing -> observed, receipt set.
-- ``reconcile_absent``: executing with no receipt -> authorized.
-- ``reconcile_unknown``: executing -> needs_review, receipt kept.
+- ``reconcile_found``: executing or unknown-outcome needs_review
+  -> observed, receipt set.
+- ``reconcile_absent``: executing or unknown-outcome needs_review,
+  no receipt -> authorized.
+- ``reconcile_unknown``: executing or unknown-outcome needs_review
+  -> needs_review, receipt kept.
 
 Properties:
 
@@ -53,8 +58,10 @@ Properties:
   (given a cooperative verify callback and reconcile lookup).
 - T9 executing returns to authorized only via reconcile_absent,
   the action that requires proof the external action did not
-  happen. ``--inject-bug`` re-allows authorize from executing and
-  must produce a T9 counterexample, proving the checker has teeth.
+  happen; the same holds for unknown-outcome needs_review, which
+  also cannot abort. ``--inject-bug`` re-allows authorize from
+  executing and must produce a T9 counterexample, proving the
+  checker has teeth.
 
 What this does not prove: the guards above are transcribed from
 the implementation, so the proof is about the lifecycle design.
@@ -94,6 +101,9 @@ class State:
     attempts: int
     cap: int | None
     ever_verified: bool
+    # needs_review entered from executing with no receipt: the
+    # outcome is unknown until reconcile or a receipt resolves it.
+    unknown: bool = False
 
     def replace(self, **changes: object) -> State:
         values = {
@@ -102,6 +112,7 @@ class State:
             "attempts": self.attempts,
             "cap": self.cap,
             "ever_verified": self.ever_verified,
+            "unknown": self.unknown,
         }
         values.update(changes)
         return State(**values)  # type: ignore[arg-type]
@@ -123,11 +134,16 @@ def actions(state: State, *, inject_bug: bool = False) -> list[tuple[str, State]
     if (
         status in authorize_from
         and not state.has_receipt
+        and not state.unknown
         and not (status == NEEDS_REVIEW and _at_cap(state))
     ):
         out.append(("authorize", state.replace(status=AUTHORIZED)))
 
-    if status in {PROPOSED, AUTHORIZED, NEEDS_REVIEW} and not state.has_receipt:
+    if (
+        status in {PROPOSED, AUTHORIZED, NEEDS_REVIEW}
+        and not state.has_receipt
+        and not state.unknown
+    ):
         out.append(("abort", state.replace(status=ABORTED)))
 
     if status == AUTHORIZED and not state.has_receipt:
@@ -141,18 +157,38 @@ def actions(state: State, *, inject_bug: bool = False) -> list[tuple[str, State]
 
     if status == NEEDS_REVIEW and not state.has_receipt and state.attempts >= 1:
         out.append(
-            ("record_observation", state.replace(status=OBSERVED, has_receipt=True))
+            (
+                "record_observation",
+                state.replace(status=OBSERVED, has_receipt=True, unknown=False),
+            )
         )
-    if status == EXECUTING:
+    if status == EXECUTING or state.unknown:
+        if status == EXECUTING:
+            out.append(
+                (
+                    "record_observation",
+                    state.replace(status=OBSERVED, has_receipt=True),
+                )
+            )
         out.append(
-            ("record_observation", state.replace(status=OBSERVED, has_receipt=True))
-        )
-        out.append(
-            ("reconcile_found", state.replace(status=OBSERVED, has_receipt=True))
+            (
+                "reconcile_found",
+                state.replace(status=OBSERVED, has_receipt=True, unknown=False),
+            )
         )
         if not state.has_receipt:
-            out.append(("reconcile_absent", state.replace(status=AUTHORIZED)))
-        out.append(("reconcile_unknown", state.replace(status=NEEDS_REVIEW)))
+            out.append(
+                (
+                    "reconcile_absent",
+                    state.replace(status=AUTHORIZED, unknown=False),
+                )
+            )
+        out.append(
+            (
+                "reconcile_unknown",
+                state.replace(status=NEEDS_REVIEW, unknown=True),
+            )
+        )
 
     if status in {OBSERVED, NEEDS_REVIEW} and state.has_receipt:
         out.append(("verify_pass", state.replace(status=VERIFIED, ever_verified=True)))
@@ -162,7 +198,15 @@ def actions(state: State, *, inject_bug: bool = False) -> list[tuple[str, State]
         out.append(("commit", state.replace(status=COMMITTED)))
 
     if status in {AUTHORIZED, EXECUTING, OBSERVED, VERIFIED, NEEDS_REVIEW}:
-        out.append(("flag_for_review", state.replace(status=NEEDS_REVIEW)))
+        out.append(
+            (
+                "flag_for_review",
+                state.replace(
+                    status=NEEDS_REVIEW,
+                    unknown=state.unknown or status == EXECUTING,
+                ),
+            )
+        )
 
     return out
 
@@ -216,6 +260,10 @@ def _check_edge(before: State, action: str, after: State, trace: list[str]) -> N
         and action != "reconcile_absent"
     ):
         fail("T9", "executing returned to authorized without proof of absence")
+    if before.unknown and after.status == AUTHORIZED and action != "reconcile_absent":
+        fail("T9", "unknown outcome returned to authorized without proof")
+    if before.unknown and after.status == ABORTED:
+        fail("T9", "unknown outcome aborted as never-happened")
 
 
 def check(cap: int | None, *, inject_bug: bool = False) -> dict[str, int]:

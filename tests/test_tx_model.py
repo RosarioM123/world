@@ -97,7 +97,7 @@ SETUPS = {
     "aborted": State("aborted", False, 0, None, False),
     "needs_review_no_receipt": State("needs_review", False, 0, None, False),
     "needs_review_receipt": State("needs_review", True, 1, None, False),
-    "needs_review_executed_no_receipt": State("needs_review", False, 1, None, False),
+    "needs_review_executed_no_receipt": State("needs_review", False, 1, None, False, True),
 }
 
 
@@ -177,7 +177,8 @@ def test_model_conformance_at_cap(tmp_path):
     # cap=1, one attempt spent, reconcile_absent returns to
     # authorized at cap: begin_execution escalates to needs_review
     # (model begin_at_cap), authorize from that review is refused,
-    # abort stays open. Each step checked against the model.
+    # abort stays open because the outcome is known absent, not
+    # unknown. Each step checked against the model.
     world = World("conf-cap", dir=tmp_path)
     propose(world, "tx1", "pay", {"amount": 10, "max_attempts": 1}, actor="alice")
     authorize(world, "tx1", actor="bob")
