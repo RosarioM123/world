@@ -56,7 +56,7 @@ def _seed(world, key, value):
         actor="seed",
         note="seed",
         expected_version=version,
-        _allow_reserved={key} & {"actors", "signed_events"},
+        _allow_reserved={key} & {"actors", "signed_events", "transactions", "sagas"},
     )
 
 

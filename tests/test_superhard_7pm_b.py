@@ -122,7 +122,11 @@ def test_legacy_unbound_key_still_honored_on_reconcile(tmp_path):
     new_doc = dict(doc)
     new_doc[tx.TX_KEY] = records
     world.update(
-        new_doc, actor="agent-a", note="legacy record", expected_version=version
+        new_doc,
+        actor="agent-a",
+        note="legacy record",
+        expected_version=version,
+        _allow_reserved={"transactions"},
     )
     store = InMemoryReceiptStore()
     store.record({"idempotency_key": "txkey-t1", "status": "done"})
@@ -283,7 +287,11 @@ def _plant(world, record):
     new_doc = dict(doc)
     new_doc[tx.TX_KEY] = records
     world.update(
-        new_doc, actor="agent-a", note="plant record", expected_version=version
+        new_doc,
+        actor="agent-a",
+        note="plant record",
+        expected_version=version,
+        _allow_reserved={"transactions"},
     )
 
 

@@ -197,7 +197,14 @@ def _seed_records(world, records):
     doc, version = world.read()
     new_doc = dict(doc)
     new_doc["transactions"] = records
-    world.update(new_doc, actor="seed", note="seed", expected_version=version)
+    # Seed simulates stored state; plain path refuses reserved keys.
+    world.update(
+        new_doc,
+        actor="seed",
+        note="seed",
+        expected_version=version,
+        _allow_reserved={"transactions"},
+    )
 
 
 def test_reconcile_all_isolates_malformed_records(world):

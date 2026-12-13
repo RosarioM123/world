@@ -51,7 +51,10 @@ def _tamper_tx(world, tx_id, **changes):
     record = dict(doc["transactions"][tx_id])
     record.update(changes)
     doc["transactions"] = {**doc["transactions"], tx_id: record}
-    world.update(doc, actor="tamper", expected_version=version)
+    # Out-of-band tamper simulation; plain path refuses reserved keys.
+    world.update(
+        doc, actor="tamper", expected_version=version, _allow_reserved={"transactions"}
+    )
 
 
 def _saga(world, saga_id="s1", compensations=(True, True)):
@@ -584,7 +587,9 @@ def test_deep_receipt_round_trips_sqlite(tmp_path):
 def _tamper_saga(world, saga_id, record):
     doc, version = world.read()
     doc["sagas"] = {**doc.get("sagas", {}), saga_id: record}
-    world.update(doc, actor="tamper", expected_version=version)
+    world.update(
+        doc, actor="tamper", expected_version=version, _allow_reserved={"sagas"}
+    )
 
 
 @pytest.mark.parametrize(
@@ -617,7 +622,9 @@ def test_saga_with_missing_step_transaction_raises_saga_error(world):
     _saga(world)
     doc, version = world.read()
     doc["transactions"] = {k: v for k, v in doc["transactions"].items() if k != "step0"}
-    world.update(doc, actor="tamper", expected_version=version)
+    world.update(
+        doc, actor="tamper", expected_version=version, _allow_reserved={"transactions"}
+    )
     with pytest.raises(sagas.SagaError, match="step0"):
         sagas.saga_status(world, "s1")
 

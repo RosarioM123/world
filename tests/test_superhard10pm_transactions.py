@@ -69,7 +69,7 @@ def _forge(world, status, history_tos, receipt, attempts=1):
         receipt=receipt,
     )
     doc["transactions"]["tx1"] = record
-    world.update(doc, actor="mallory")
+    world.update(doc, actor="mallory", _allow_reserved={"transactions"})
     return record
 
 
@@ -108,7 +108,7 @@ def test_forged_authorized_with_receipt_is_refused(world):
         "idempotency_key": record["idempotency_key"],
         "outcome": "paid",
     }
-    world.update(doc, actor="mallory")
+    world.update(doc, actor="mallory", _allow_reserved={"transactions"})
     with pytest.raises(TransactionError):
         begin_execution(world, "tx1", actor="carol")
     assert get_transaction(world, "tx1")["status"] == "authorized"
