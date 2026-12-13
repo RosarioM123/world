@@ -500,3 +500,25 @@ def test_freshness_no_duplicate_decision_trigger_for_nonsupporting_direct(stance
     assert ("decision", "d1") in [
         (t["subject_kind"], t["subject_id"]) for t in triggers
     ]
+
+
+def test_freshness_empty_cited_id_missing_despite_anonymous_evidence():
+    from datetime import UTC, datetime, timedelta
+
+    from world.freshness import reverification_triggers
+    from world.handoff import AgentState, Claim, Evidence
+
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    fresh = (now - timedelta(hours=1)).isoformat()
+    with_anon = AgentState(
+        objective="o",
+        evidence=[Evidence("anon", observed_at=fresh)],
+        claims=[Claim("c", id="c1", evidence_ids=[""])],
+    )
+    without = AgentState(objective="o", claims=[Claim("c", id="c1", evidence_ids=[""])])
+    assert reverification_triggers(with_anon, now=now) == reverification_triggers(
+        without, now=now
+    )
+    trigger = reverification_triggers(with_anon, now=now)[0]
+    assert trigger["reason"] == "supporting evidence missing"
+    assert trigger["missing_evidence_ids"] == [""]

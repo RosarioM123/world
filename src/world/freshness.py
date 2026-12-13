@@ -125,6 +125,10 @@ def reverification_triggers(
     freshness = {
         r["evidence_id"]: r["status"]
         for r in evidence_freshness(state, now=now, max_age_seconds=max_age_seconds)
+        # Anonymous evidence has no id to cite: keeping its empty
+        # id here made a cited empty id read as present instead of
+        # missing.
+        if r["evidence_id"]
     }
     # Duplicate subject ids emitted duplicate triggers naming the
     # same id twice (and decision_ids lists repeated the id), the
