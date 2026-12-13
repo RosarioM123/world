@@ -10,9 +10,10 @@ import pytest
 
 from world import ed25519
 from world import transactions as tx
-from world.actors import Actor, ActorRegistry
+from world.actors import Actor, ActorRegistry, PermissionDenied, Role, save_registry
 from world.core import World
 from world.receipts import InMemoryReceiptStore
+from world.signed_events import append_event
 
 
 def _scalar_point(k: int) -> bytes:
@@ -182,3 +183,64 @@ def test_verify_callback_normal_message_preserved(tmp_path):
     out = tx.verify(world, "t1", check, actor="agent-a")
     assert out["status"] == tx.NEEDS_REVIEW
     assert "amount mismatch" in out["review_reason"]
+
+
+# --- 4. Signed attribution survives bootstrap registry saves -----------
+
+
+def _registry_with(actor_id, public_hex):
+    registry = ActorRegistry()
+    registry.register(
+        Actor(actor_id, roles={Role.ADMIN, Role.CONTRIBUTOR},
+              public_key_hex=public_hex)
+    )
+    return registry
+
+
+def test_bootstrap_save_cannot_drop_signed_actor(tmp_path):
+    world = World("bootstrap-drop", dir=tmp_path)
+    secret_a, public_a = ed25519.create_keypair(b"\x11" * 32)
+    _secret_b, public_b = ed25519.create_keypair(b"\x12" * 32)
+    # Legacy unchecked append: no registry exists yet.
+    append_event(world, actor_id="alice", secret_key=secret_a,
+                 event_type="e", payload={}, timestamp="t1")
+    with pytest.raises(PermissionDenied, match="signed"):
+        save_registry(world, _registry_with("bob", public_b.hex()), actor="bob")
+    with pytest.raises(PermissionDenied, match="signed"):
+        save_registry(world, ActorRegistry(), actor="bob")
+    # Bootstrap admin gate unchanged: any actor may save a registry
+    # that preserves the signed actor under the signing key.
+    save_registry(world, _registry_with("alice", public_a.hex()), actor="bob")
+
+
+def test_bootstrap_save_cannot_rebind_signed_actor(tmp_path):
+    world = World("bootstrap-rebind", dir=tmp_path)
+    secret_a, _public_a = ed25519.create_keypair(b"\x13" * 32)
+    _secret_b, public_b = ed25519.create_keypair(b"\x14" * 32)
+    append_event(world, actor_id="alice", secret_key=secret_a,
+                 event_type="e", payload={}, timestamp="t1")
+    with pytest.raises(PermissionDenied, match="signed"):
+        save_registry(world, _registry_with("alice", public_b.hex()), actor="alice")
+    # No key at all is also dropping the attribution.
+    keyless = ActorRegistry()
+    keyless.register(Actor("alice", roles={Role.ADMIN}))
+    with pytest.raises(PermissionDenied, match="signed"):
+        save_registry(world, keyless, actor="alice")
+
+
+def test_empty_registry_save_cannot_drop_signed_actor(tmp_path):
+    world = World("empty-drop", dir=tmp_path)
+    secret_a, public_a = ed25519.create_keypair(b"\x15" * 32)
+    _secret_b, public_b = ed25519.create_keypair(b"\x16" * 32)
+    save_registry(world, _registry_with("alice", public_a.hex()), actor="alice")
+    append_event(world, actor_id="alice", secret_key=secret_a,
+                 event_type="e", payload={}, timestamp="t1")
+    # Simulate a stored empty registry beside the signed log.
+    doc, version = world.read()
+    wiped = dict(doc)
+    wiped["actors"] = {"actors": []}
+    world.update(wiped, actor="alice", note="wipe registry",
+                 expected_version=version, _allow_reserved={"actors"})
+    with pytest.raises(PermissionDenied, match="signed"):
+        save_registry(world, _registry_with("bob", public_b.hex()), actor="bob")
+    save_registry(world, _registry_with("alice", public_a.hex()), actor="bob")

@@ -376,6 +376,13 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
     cannot be erased by overwriting the registry. A stored
     registry with no admin is therefore frozen until repaired
     out of band; that fail-closed state is deliberate.
+
+    Signed-event attribution is preserved on every save,
+    bootstrap included: an actor named in the signed-event log
+    must stay registered under keys that verify its events, so
+    a first registry save beside a legacy unchecked log cannot
+    drop or rebind the signer and freeze the log. The bootstrap
+    admin gate is unchanged: any actor may perform that save.
     """
     if not isinstance(registry, ActorRegistry):
         raise TypeError("registry must be an ActorRegistry")
@@ -387,56 +394,93 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
         raise ValueError("actor must not contain lone surrogates")
     doc, version = world.read()
     raw_existing = doc.get(REGISTRY_KEY)
-    if raw_existing is not None:
-        existing = ActorRegistry.from_dict(raw_existing)
-        if existing.actor_ids():
-            existing.require(actor, Permission.ADMIN)
-            for existing_id in existing.actor_ids():
-                existing_actor = existing.get(existing_id)
-                if existing_actor is not None and existing_actor.revoked:
-                    replacement = registry.get(existing_id)
-                    if replacement is None or not replacement.revoked:
-                        raise PermissionDenied(
-                            f"replacement registry would erase revocation "
-                            f"of actor {existing_id!r}; revocation is terminal"
-                        )
+    existing = (
+        ActorRegistry.from_dict(raw_existing) if raw_existing is not None else None
+    )
+    if existing is not None and existing.actor_ids():
+        existing.require(actor, Permission.ADMIN)
+        for existing_id in existing.actor_ids():
+            existing_actor = existing.get(existing_id)
+            if existing_actor is not None and existing_actor.revoked:
+                replacement = registry.get(existing_id)
+                if replacement is None or not replacement.revoked:
+                    raise PermissionDenied(
+                        f"replacement registry would erase revocation "
+                        f"of actor {existing_id!r}; revocation is terminal"
+                    )
+                if (
+                    replacement.public_key_hex != existing_actor.public_key_hex
+                    or replacement.previous_public_key_hexes
+                    != existing_actor.previous_public_key_hexes
+                    or replacement.roles != existing_actor.roles
+                ):
+                    # Keeping the id revoked while moving its key
+                    # to a fresh actor erases revocation of the
+                    # key itself, which is the compromised thing.
+                    raise PermissionDenied(
+                        f"replacement registry would rebind the keys "
+                        f"of revoked actor {existing_id!r}; "
+                        "revocation is terminal"
+                    )
+    # Actors named in the signed-event log: dropping one or
+    # rebinding its keys makes its historical events unverifiable
+    # and freezes append_event for everyone, because the log no
+    # longer verifies. Rotation is fine (old keys stay in
+    # previous_public_key_hexes); erasure is not. This applies on
+    # bootstrap and empty-registry saves too: a legacy unchecked
+    # log beside no registry is exactly where a first save could
+    # silently orphan the signer. The events key is read by name
+    # to avoid a circular import with signed_events.
+    raw_events = doc.get("signed_events")
+    if isinstance(raw_events, list) and raw_events:
+        signed_actor_ids = {
+            entry["actor_id"]
+            for entry in raw_events
+            if isinstance(entry, dict) and isinstance(entry.get("actor_id"), str)
+        }
+        for signed_id in signed_actor_ids:
+            replacement = registry.get(signed_id)
+            if replacement is None or not replacement.all_public_key_hexes:
+                raise PermissionDenied(
+                    f"replacement registry would erase signed "
+                    f"event attribution for actor {signed_id!r}; "
+                    "its keys must stay on record"
+                )
+            existing_actor = existing.get(signed_id) if existing is not None else None
+            if existing_actor is not None:
+                if not set(existing_actor.all_public_key_hexes) <= set(
+                    replacement.all_public_key_hexes
+                ):
+                    raise PermissionDenied(
+                        f"replacement registry would erase signed "
+                        f"event attribution for actor {signed_id!r}; "
+                        "its keys must stay on record"
+                    )
+            else:
+                # No stored record names the signing key, so prove
+                # attribution directly: every event by this actor
+                # must verify under a key the replacement keeps.
+                # A malformed event cannot establish attribution
+                # and fails closed.
+                from .signed_events import SignedEvent, verify_event
+
+                for entry in raw_events:
                     if (
-                        replacement.public_key_hex != existing_actor.public_key_hex
-                        or replacement.previous_public_key_hexes
-                        != existing_actor.previous_public_key_hexes
-                        or replacement.roles != existing_actor.roles
+                        not isinstance(entry, dict)
+                        or entry.get("actor_id") != signed_id
                     ):
-                        # Keeping the id revoked while moving its key
-                        # to a fresh actor erases revocation of the
-                        # key itself, which is the compromised thing.
-                        raise PermissionDenied(
-                            f"replacement registry would rebind the keys "
-                            f"of revoked actor {existing_id!r}; "
-                            "revocation is terminal"
-                        )
-            # Actors named in the signed-event log: dropping one
-            # or rebinding its keys makes its historical events
-            # unverifiable and freezes append_event for everyone,
-            # because the log no longer verifies. Rotation is
-            # fine (old keys stay in previous_public_key_hexes);
-            # erasure is not. The events key is read by name to
-            # avoid a circular import with signed_events.
-            raw_events = doc.get("signed_events")
-            if isinstance(raw_events, list):
-                signed_actor_ids = {
-                    entry["actor_id"]
-                    for entry in raw_events
-                    if isinstance(entry, dict)
-                    and isinstance(entry.get("actor_id"), str)
-                }
-                for signed_id in signed_actor_ids:
-                    existing_actor = existing.get(signed_id)
-                    if existing_actor is None:
                         continue
-                    replacement = registry.get(signed_id)
-                    if replacement is None or not set(
-                        existing_actor.all_public_key_hexes
-                    ) <= set(replacement.all_public_key_hexes):
+                    try:
+                        event = SignedEvent.from_dict(entry)
+                    except (TypeError, ValueError) as exc:
+                        raise PermissionDenied(
+                            f"signed event attribution for actor "
+                            f"{signed_id!r} cannot be established: {exc}"
+                        ) from exc
+                    if not any(
+                        verify_event(event, bytes.fromhex(key))
+                        for key in replacement.all_public_key_hexes
+                    ):
                         raise PermissionDenied(
                             f"replacement registry would erase signed "
                             f"event attribution for actor {signed_id!r}; "
