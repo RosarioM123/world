@@ -95,7 +95,7 @@ VERIFICATION_SUBJECT_KINDS = ("claim", "evidence", "source", "artifact", "decisi
 #: Outcomes of a verification check.
 VERIFICATION_OUTCOMES = ("passed", "failed")
 
-_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 
 
 def content_hash_for(content: str | bytes) -> str:
@@ -121,7 +121,7 @@ def content_hash_for(content: str | bytes) -> str:
 
 def _require_content_hash(value: Any, field_name: str) -> str:
     _require_str_field(value, field_name)
-    if value and not _SHA256_HEX_RE.match(value):
+    if value and not _SHA256_HEX_RE.fullmatch(value):
         raise ValueError(
             f"{field_name} must be empty or a lowercase SHA-256 hex digest "
             f"(64 hex characters), got {value!r}"
