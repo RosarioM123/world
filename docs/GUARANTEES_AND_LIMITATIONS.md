@@ -130,11 +130,28 @@ reliability in general. That claim is unproven (see Limitations).
   exactly-once execution across systems that do not cooperate,
   and a receipt is evidence an outcome was reported, not proof
   the outcome is true.
-- **Compensation is planned, never silently executed.** Saga
-  compensation lists undo actions for completed steps in reverse
-  order and names uncompensatable steps; the module proposes
-  compensation transactions idempotently and does not run them.
-  Evidence: `tests/test_sagas.py`, `docs/TRANSACTIONS.md`.
+- **Compensation is planned, never silently executed, and the
+  compensated claim is strict.** Saga compensation lists undo
+  actions for executed steps in reverse order, names
+  uncompensatable steps, and proposes compensation transactions
+  idempotently without running them. The status and plan logic
+  is exhaustively model-checked: 108,241 abstract two-step
+  configurations (397,008 reduced three-step) and 304,704
+  reachable states satisfy S1 to S10 (compensated implies every
+  executed step undone exactly once with nothing live, in
+  review, anomalous, or unknown; completed, active, and failed
+  hide no compensation activity; the plan never duplicates a
+  refund or undoes around an unknown outcome; begin is
+  idempotent), with five inject-bug counterexamples, model-to-
+  code conformance over constructed sagas, and a Hypothesis
+  stateful differential machine. Evidence:
+  `spec/saga_model_check.py`, `tests/test_saga_model.py`,
+  `tests/test_saga_stateful.py`,
+  `docs/spec/saga-compensation.md`, `tests/test_sagas.py`,
+  `docs/TRANSACTIONS.md`. Limit: bounded exploration (two steps
+  exhaustive, three reduced), and whether a compensation
+  actually undid the external action depends on that system
+  honoring its idempotency key and receipt.
 
 ### Actors, signed events, evidence freshness
 

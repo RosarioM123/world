@@ -1,6 +1,6 @@
 # Lifecycle verification: the transaction state machine
 
-**Status:** mechanized and green (2026-12-12).
+**Status:** mechanized and green (2026-12-12; unknown-outcome gates added 2026-12-13).
 **Artifacts:** `spec/tx_model_check.py` (executable, CI-checked),
 `tests/test_tx_model.py` (exploration, inject-bug teeth, and
 model-to-code conformance).
@@ -27,7 +27,9 @@ property T9 below now pins the rule in the model.
 ## The transition system
 
 Abstract state: `(status, has_receipt, attempts, cap,
-ever_verified)`, where `cap` is the payload `max_attempts` (None
+ever_verified, unknown)`, where `unknown` marks needs_review
+entered from executing with no receipt, `cap` is the payload
+`max_attempts` (None
 for uncapped) and attempts saturates above every cap in the
 configuration. Each action mirrors one public function and its
 guards: authorize, abort, begin_execution (including the
@@ -39,9 +41,9 @@ state; there is no sampling and no depth bound inside a
 configuration.
 
 Exploration sizes, reproducible with
-`.venv/bin/python spec/tx_model_check.py`: cap None 40 states and
-100 edges, cap 1 13 states and 30 edges, cap 2 22 states and 53
-edges, cap 3 31 states and 76 edges. Record_observation also
+`.venv/bin/python spec/tx_model_check.py`: cap None 44 states and
+120 edges, cap 1 14 states and 35 edges, cap 2 24 states and 63
+edges, cap 3 34 states and 91 edges. Record_observation also
 lands from needs_review with no receipt and a begun attempt, so
 a receipt found after a flag is recordable instead of leaving
 re-authorization open to a duplicate execution.
@@ -63,7 +65,14 @@ re-authorization open to a duplicate execution.
   given a cooperative verify callback and reconcile lookup.
 - T9. Executing returns to authorized only via reconcile_absent,
   the action that requires proof the external action did not
-  happen.
+  happen. The same holds for unknown-outcome needs_review
+  (flagged after beginning execution, or by a failed reconcile
+  lookup): flagging must not launder the reconcile requirement,
+  so authorize and abort both refuse until reconcile or a
+  recorded receipt resolves the outcome. A needs_review entered
+  from authorized, including the at-cap escalation after proof of
+  absence, is known-outcome and keeps its authorize and abort
+  exits; history, not the attempt count, decides which.
 
 `--inject-bug` re-allows authorize from executing and must produce
 the T9 counterexample trace
@@ -103,5 +112,5 @@ If code and model drift, CI fails.
   transitions cannot violate T1 to T7 or T9, and T8 is stated for
   the cooperative case. They are covered by
   `tests/test_transaction_policy.py`.
-- Saga compensation ordering is not yet model-checked; it is the
-  next T1 slice.
+- Saga compensation claims and planning are model-checked
+  separately in `docs/spec/saga-compensation.md`.
