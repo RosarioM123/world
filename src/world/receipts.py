@@ -526,7 +526,18 @@ class SqliteReceiptStore:
         ).fetchall()
         if foreign_keys:
             problems.append("receipts table declares foreign keys")
-        columns = self._conn.execute("PRAGMA table_info(receipts)").fetchall()
+        # table_xinfo, not table_info: the latter hides generated
+        # and hidden columns entirely, so an extra generated column
+        # passed validation while its expression could reject
+        # legitimate receipts at insert (bad JSON path, ESCAPE
+        # length) or amplify every stored row, exactly like the
+        # CHECK constraints rejected above. xinfo row[6] is the
+        # hidden flag: 0 normal, 1 hidden, 2 generated virtual,
+        # 3 generated stored.
+        columns = self._conn.execute("PRAGMA table_xinfo(receipts)").fetchall()
+        for row in columns:
+            if len(row) > 6 and row[6] != 0:
+                problems.append(f"column {row[1]} is hidden or generated")
         shape = [(row[1], row[2].upper(), row[5]) for row in columns]
         expected = [
             ("idempotency_key", "TEXT", 1),

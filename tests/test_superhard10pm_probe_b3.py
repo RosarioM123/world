@@ -191,3 +191,45 @@ def test_scalar_subclasses_stored_as_plain_values(tmp_path):
                 store.record({"idempotency_key": "k1", "amt": 6})
         finally:
             _close(store)
+
+
+# --- Bug 10: generated/hidden columns hide from table_info ---------
+
+
+def _plant_schema(tmp_path, ddl):
+    import sqlite3
+
+    path = tmp_path / "r.db"
+    conn = sqlite3.connect(str(path))
+    conn.execute(ddl)
+    conn.commit()
+    conn.close()
+    return path
+
+
+@pytest.mark.parametrize(
+    "ddl",
+    [
+        # Generated virtual column whose expression errors on
+        # legitimate keys (bad JSON path, ESCAPE length), exactly
+        # like a CHECK constraint rejecting valid receipts.
+        "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY, "
+        "receipt_json TEXT NOT NULL, recorded_at REAL NOT NULL, "
+        "x TEXT GENERATED ALWAYS AS "
+        "(json_extract(receipt_json, idempotency_key)) VIRTUAL)",
+        # Generated stored column amplifying every row.
+        "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY, "
+        "receipt_json TEXT NOT NULL, recorded_at REAL NOT NULL, "
+        "x TEXT GENERATED ALWAYS AS "
+        "(printf('%.*c', 1000000, 'x')) STORED)",
+        # A generated column standing in for a real one: the
+        # visible shape matches, but writes cannot set it.
+        "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY, "
+        "receipt_json TEXT GENERATED ALWAYS AS ('{}') VIRTUAL, "
+        "recorded_at REAL NOT NULL)",
+    ],
+)
+def test_generated_columns_rejected_at_open(tmp_path, ddl):
+    path = _plant_schema(tmp_path, ddl)
+    with pytest.raises(ValueError, match="generated|hidden"):
+        SqliteReceiptStore(path)
