@@ -2954,6 +2954,16 @@ class World:
         committed ones: a rejected attempt's envelope is still
         decryptable evidence, so stopping at the latest committed
         version would leave it shreddable in name only.
+
+        A malformed envelope in some row no longer blocks the sweep
+        (it used to raise before any key was shredded, leaving every
+        well-formed envelope decryptable). Well-formed envelopes are
+        shredded as before; each malformed row is reported in the
+        result as ``{"seq", "field", "malformed_envelope": True}``
+        (no ``key_id``: a malformed envelope's claimed key_id is not
+        trusted, and shredding it could destroy another field's
+        key). Receipts keep their previous shape, so existing
+        callers filtering on ``key_id`` see no change.
         """
         _require_str(field, "field")
         master = _require_master_key(master_key)
@@ -2966,37 +2976,50 @@ class World:
         # the path; the per-seq authorized redact() path (master-key
         # unwrap before any delete) runs only for those hits.
         hits: list[tuple[int, str]] = []
+        malformed: list[dict[str, Any]] = []
         seen_keys: set[str] = set()
         with closing(self._connect()) as cx:
             rows = cx.execute("SELECT seq, state FROM versions ORDER BY seq ASC")
             for r in rows:
+                seq = int(r["seq"])
+                row_malformed = False
                 for envelope in _envelopes_at_field(_loads_state(r["state"]), field):
                     shape_error = _envelope_shape_error(envelope)
                     if shape_error is not None or not _fieldcrypto.is_full_envelope(
                         envelope
                     ):
-                        raise ValueError(
-                            f"field {field!r}: malformed envelope at "
-                            f"version {int(r['seq'])}"
-                        )
+                        row_malformed = True
+                        continue
                     key_id = str(envelope["key_id"])
                     if key_id not in seen_keys:
                         seen_keys.add(key_id)
-                        hits.append((int(r["seq"]), key_id))
-        if not hits:
-            return []
-        return self._redact_keys(
-            [(seq, field, key_id) for seq, key_id in hits],
-            master,
-            skip_missing=True,
+                        hits.append((seq, key_id))
+                if row_malformed:
+                    malformed.append(
+                        {"seq": seq, "field": field, "malformed_envelope": True}
+                    )
+        receipts = (
+            self._redact_keys(
+                [(seq, field, key_id) for seq, key_id in hits],
+                master,
+                skip_missing=True,
+            )
+            if hits
+            else []
         )
+        return receipts + malformed
 
     def redaction_status(self, seq: int, field: str) -> str:
-        """``"active"`` | ``"redacted"`` | ``"not-encrypted"``.
+        """``"active"`` | ``"redacted"`` | ``"malformed"`` | ``"not-encrypted"``.
 
         Active while any envelope at the field still has escrowed
         key material; a second envelope under a dotted key must not
-        hide behind the first envelope's redaction.
+        hide behind the first envelope's redaction. A malformed
+        envelope beside a well-formed one used to report
+        ``"not-encrypted"``, hiding the active envelope entirely;
+        now active wins, then ``"malformed"`` (the field cannot be
+        claimed fully redacted while a malformed envelope sits
+        there), then redacted.
         """
         _require_str(field, "field")
         try:
@@ -3005,21 +3028,26 @@ class World:
             return "not-encrypted"
         envelopes = _envelopes_at_field(state, field)
         key_ids = []
+        malformed = False
         for value in envelopes:
             if _envelope_shape_error(value) is not None or not (
                 _fieldcrypto.is_full_envelope(value)
             ):
-                return "not-encrypted"
+                malformed = True
+                continue
             key_ids.append(str(value["key_id"]))
+        if key_ids:
+            with closing(self._connect()) as cx:
+                for key_id in key_ids:
+                    row = cx.execute(
+                        "SELECT 1 FROM field_keys WHERE key_id = ?", (key_id,)
+                    ).fetchone()
+                    if row:
+                        return "active"
+        if malformed:
+            return "malformed"
         if not key_ids:
             return "not-encrypted"
-        with closing(self._connect()) as cx:
-            for key_id in key_ids:
-                row = cx.execute(
-                    "SELECT 1 FROM field_keys WHERE key_id = ?", (key_id,)
-                ).fetchone()
-                if row:
-                    return "active"
         return "redacted"
 
     @staticmethod

@@ -73,3 +73,42 @@ def test_write_routes_require_json_content_type(tmp_path):
     assert r.status_code == 200
     assert c.get("/v1/state", headers={"Content-Type": "text/plain"}).status_code == 200
     assert c.get("/health").status_code == 200
+
+
+MASTER = b"m" * 32
+
+
+def test_redact_field_shreds_well_formed_despite_malformed_later_row(tmp_path):
+    import copy
+
+    from world.core import World
+
+    w = World("w", dir=str(tmp_path))
+    w.update_encrypted(MASTER, {"s": "one"}, ["s"])
+    bad = dict(copy.deepcopy(w.state()["s"]), extra=1)
+    w.update({"s": bad})  # malformed envelope in a later row
+    receipts = w.redact_field("s", MASTER)
+    # The well-formed key is shredded; the malformed row is
+    # reported in the result instead of blocking the sweep.
+    assert w.field_keys() == []
+    shredded = [r for r in receipts if "key_id" in r]
+    malformed = [r for r in receipts if r.get("malformed_envelope")]
+    assert len(shredded) == 1 and shredded[0]["seq"] == 1
+    assert malformed == [{"seq": 2, "field": "s", "malformed_envelope": True}]
+    assert w.redaction_status(1, "s") == "redacted"
+    assert w.redaction_status(2, "s") == "malformed"
+
+
+def test_redaction_status_active_not_hidden_by_malformed_sibling(tmp_path):
+    import copy
+
+    from world.core import World
+
+    w = World("w", dir=str(tmp_path))
+    w.update_encrypted(MASTER, {"s": "x"}, ["s"])
+    good = copy.deepcopy(w.state()["s"])
+    bad = dict(good, extra=1)
+    # Two envelopes answer to field "a.b": a malformed dotted-key
+    # one and a well-formed nested one with escrowed key material.
+    w.update({"a.b": bad, "a": {"b": good}})
+    assert w.redaction_status(2, "a.b") == "active"
