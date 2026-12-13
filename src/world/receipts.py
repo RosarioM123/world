@@ -263,6 +263,103 @@ def _parse_receipt_json(raw: str) -> Any:
     return root
 
 
+def _plain_scalar(node: Any) -> Any:
+    """Plain copy of a JSON scalar, bypassing subclass overrides.
+
+    A str/int/float subclass can lie through __str__/__int__/
+    __float__ (and through equality and hashing), so validation
+    reading one value and canonicalization reading another could
+    file a receipt under a key its body does not carry. The
+    unbound base-class slots read the underlying value directly.
+    Non-JSON values pass through untouched; strict validation on
+    the snapshot rejects them before anything is stored.
+    """
+    if node is None or isinstance(node, bool):
+        return node
+    if isinstance(node, str):
+        return node if type(node) is str else str.__str__(node)
+    if isinstance(node, int):
+        return node if type(node) is int else int.__int__(node)
+    if isinstance(node, float):
+        return node if type(node) is float else float.__float__(node)
+    return node
+
+
+def _snapshot_receipt(receipt: Any) -> dict[str, Any]:
+    """One plain-copy snapshot of the caller's receipt, iteratively.
+
+    Validation and canonicalization used to traverse the caller's
+    object separately, so a dict subclass whose items() changes
+    its story between calls, or str-subclass keys with identity
+    hashing that let duplicate canonical keys coexist, produced a
+    body that disagreed with the validated receipt. In SQLite the
+    duplicate-key body was inserted and committed before the
+    return path rejected it, leaving a permanently corrupt row
+    that poisoned the key. Everything downstream now reads only
+    this snapshot: containers are read through unbound dict/list
+    operations (subclass items()/__iter__ overrides never run),
+    scalars are plain copies, and duplicate canonical keys are
+    detected during the copy, before any store write.
+    """
+    if not isinstance(receipt, dict):
+        raise TypeError(f"receipt must be a dict, got {type(receipt).__name__}")
+    root: dict[str, Any] = {}
+    seen: set[int] = set()
+    stack: list[tuple[Any, Any]] = [(receipt, root)]
+    while stack:
+        src, dst = stack.pop()
+        if id(src) in seen:
+            raise ValueError("receipt must not contain cycles or shared nodes")
+        seen.add(id(src))
+        if isinstance(src, dict):
+            for key, value in dict.items(src):
+                if not isinstance(key, str):
+                    raise TypeError(
+                        f"receipt keys must be strings, got {type(key).__name__}"
+                    )
+                plain_key = _plain_scalar(key)
+                if plain_key in dst:
+                    raise ValueError(f"duplicate key {plain_key!r} in receipt")
+                if isinstance(value, (dict, list)):
+                    child: Any = {} if isinstance(value, dict) else []
+                    dst[plain_key] = child
+                    stack.append((value, child))
+                else:
+                    dst[plain_key] = _plain_scalar(value)
+        else:
+            for index in range(list.__len__(src)):
+                value = list.__getitem__(src, index)
+                if isinstance(value, (dict, list)):
+                    child = {} if isinstance(value, dict) else []
+                    dst.append(child)
+                    stack.append((value, child))
+                else:
+                    dst.append(_plain_scalar(value))
+    return root
+
+
+def _prepare_receipt(receipt: Any) -> tuple[str, str, dict[str, Any]]:
+    """Snapshot, validate, canonicalize, and prove returnable.
+
+    Returns (idempotency key, canonical body, parsed body). The
+    body is parsed back and re-canonicalized before either store
+    writes anything, so a receipt that cannot be read back is
+    rejected up front instead of committed and then discovered
+    corrupt on every later read.
+    """
+    snapshot = _snapshot_receipt(receipt)
+    key = _validate_receipt(snapshot)
+    body = _canonical(snapshot)
+    parsed = _parse_receipt_json(body)
+    if (
+        not isinstance(parsed, dict)
+        or _canonical(parsed) != body
+        or _validate_receipt(parsed) != key
+    ):
+        raise ValueError("receipt body does not round-trip through canonical JSON")
+    return key, body, parsed
+
+
 def _validate_prune_timestamp(timestamp: Any) -> float:
     if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
         raise TypeError("prune timestamp must be a number")
@@ -284,11 +381,15 @@ def _validate_prune_timestamp(timestamp: Any) -> float:
 def _validate_lookup_key(idempotency_key: Any) -> str:
     if not isinstance(idempotency_key, str):
         raise TypeError("idempotency_key must be a string")
-    if not idempotency_key.strip() or idempotency_key != idempotency_key.strip():
+    # Normalize to a plain string: a str subclass can lie through
+    # __hash__/__eq__/__str__, which would make the in-memory and
+    # SQLite lookups disagree about which receipt a key names.
+    plain = _plain_scalar(idempotency_key)
+    if not plain.strip() or plain != plain.strip():
         raise ValueError("idempotency_key must not be empty or padded with whitespace")
-    if any(0xD800 <= ord(char) <= 0xDFFF for char in idempotency_key):
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in plain):
         raise ValueError("idempotency_key must not contain lone surrogates")
-    return idempotency_key
+    return plain
 
 
 class ReceiptStore(Protocol):
@@ -315,25 +416,23 @@ class InMemoryReceiptStore:
         self._lock = threading.Lock()
 
     def record(self, receipt: dict[str, Any]) -> dict[str, Any]:
-        key = _validate_receipt(receipt)
+        # One plain-copy snapshot, proven returnable before the
+        # store is touched; see _prepare_receipt.
+        key, body, stored = _prepare_receipt(receipt)
         with self._lock:
             existing = self._receipts.get(key)
             if existing is not None:
-                if _canonical(existing[0]) != _canonical(receipt):
+                if _canonical(existing[0]) != body:
                     raise ReceiptConflictError(
                         f"conflicting receipt for idempotency key {key!r}; "
                         "original preserved"
                     )
                 return _deepcopy_state(existing[0])
-            # Normalize through canonical JSON so scalar
-            # subclasses come back as the plain scalars SQLite
-            # would return; both stores hand back identical types.
-            stored = _parse_receipt_json(_canonical(receipt))
             self._receipts[key] = (stored, time.time())
             return _deepcopy_state(stored)
 
     def get(self, idempotency_key: str) -> dict[str, Any] | None:
-        _validate_lookup_key(idempotency_key)
+        idempotency_key = _validate_lookup_key(idempotency_key)
         with self._lock:
             existing = self._receipts.get(idempotency_key)
             return _deepcopy_state(existing[0]) if existing else None
@@ -472,8 +571,10 @@ class SqliteReceiptStore:
     def record(self, receipt: dict[str, Any]) -> dict[str, Any]:
         import sqlite3
 
-        key = _validate_receipt(receipt)
-        body = _canonical(receipt)
+        # Snapshot, validate, and prove the body returnable before
+        # INSERT: a body discovered corrupt only on the return path
+        # would already be committed and poison the key.
+        key, body, parsed = _prepare_receipt(receipt)
         with self._lock:
             # Checked inside the lock: close() takes the same lock,
             # so an operation queued behind a close sees the closed
@@ -501,10 +602,10 @@ class SqliteReceiptStore:
                         "original preserved"
                     ) from None
                 return existing
-            return _parse_receipt_json(body)
+            return parsed
 
     def get(self, idempotency_key: str) -> dict[str, Any] | None:
-        _validate_lookup_key(idempotency_key)
+        idempotency_key = _validate_lookup_key(idempotency_key)
         with self._lock:
             self._require_open()
             row = self._conn.execute(
