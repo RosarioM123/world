@@ -32,7 +32,7 @@ Repository = "https://github.com/RosarioM123/world-workstate-infrastructure.git"
 [project.optional-dependencies]
 server = [
     "fastapi==0.141.1",
-    "uvicorn==0.53.0",
+    "uvicorn==0.54.0",
 ]
 # Real-framework conformance (T6, 2026-12-13): pinned to the
 # versions the conformance suite was verified against. Optional:
