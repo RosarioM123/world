@@ -362,6 +362,8 @@ def challenge_evidence(
     becomes ``"disputed"`` (a ``"refuted"`` verification is a
     stronger recorded outcome and is kept). Historical claims
     (``"superseded"``, ``"retracted"``) are left as recorded.
+    A ``"validated"`` assumption resting on the challenged item
+    is demoted to ``"stale"``.
 
     Decisions are deliberately NOT status-changed here: a decision
     status change is a deliberate recorded act (see
@@ -425,5 +427,13 @@ def challenge_evidence(
             claim.status = "contested"
             if claim.verification != "refuted":
                 claim.verification = "disputed"
+    for assumption in out.assumptions:
+        # A validated assumption resting on the challenged item
+        # no longer reads as validated: demote to stale, the
+        # same flagging claims get, so the challenge stays
+        # recordable instead of making the state unsavable
+        # under validate_state's challenged-basis rule.
+        if assumption.status == "validated" and assumption.validated_by == evidence_id:
+            assumption.status = "stale"
     validate_state(out)
     return out, impact_of_evidence(out, evidence_id)

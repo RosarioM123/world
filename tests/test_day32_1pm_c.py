@@ -487,3 +487,19 @@ def test_packet_next_action_skips_blank_task_titles():
     assert packet_from_state(state, state_version=1)["next_action"] == "real work"
     only_blank = AgentState(objective="o", tasks=[Task(title=" ", id="t1")])
     assert packet_from_state(only_blank, state_version=1)["next_action"] is None
+
+
+def test_challenge_demotes_validated_assumption_to_stale():
+    from world.handoff import Assumption, Evidence
+    from world.impact import challenge_evidence
+
+    state = AgentState(
+        objective="o",
+        evidence=[Evidence("x", id="E1")],
+        assumptions=[Assumption("a", id="A1", status="validated", validated_by="E1")],
+    )
+    out, _impact = challenge_evidence(
+        state, "E1", challenge=Evidence("not x", id="E2", stance="contradicts")
+    )
+    assert out.assumptions[0].status == "stale"
+    assert state.assumptions[0].status == "validated"
