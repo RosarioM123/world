@@ -339,3 +339,18 @@ def test_server_checkpoint_version_matches_state_atomically(tmp_path, monkeypatc
     response = client.get("/v1/state?checkpoint=cp")
     assert response.status_code == 200
     assert response.json() == {"version": 1, "state": {"a": 1}}
+
+
+def test_load_invariants_rejects_non_list(tmp_path, monkeypatch):
+    (tmp_path / "invs_mod.py").write_text(
+        "INVS = 'abc'\nDICT = {'a': 1}\nGOOD = []\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    # A string attribute used to become a list of characters and
+    # a dict a list of keys, failing later with a confusing
+    # per-character callable error instead of naming the spec.
+    with pytest.raises(ValueError, match="must be a list or tuple"):
+        cli._load_invariants("invs_mod:INVS")
+    with pytest.raises(ValueError, match="must be a list or tuple"):
+        cli._load_invariants("invs_mod:DICT")
+    assert cli._load_invariants("invs_mod:GOOD") == []

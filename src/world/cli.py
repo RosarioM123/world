@@ -1268,6 +1268,14 @@ def _load_invariants(spec: str) -> list[Invariant]:
         raise ValueError(
             f"invariants module {mod_name!r} has no attribute {attr!r}"
         ) from None
+    if not isinstance(invs, (list, tuple)):
+        # list("abc") is characters and list({...}) is keys: both
+        # used to fail later as a confusing per-item callable
+        # error instead of naming the spec.
+        raise ValueError(
+            f"invariants {spec!r} must be a list or tuple of callables, "
+            f"got {type(invs).__name__}"
+        )
     return list(invs)
 
 
