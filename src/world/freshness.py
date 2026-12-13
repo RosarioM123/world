@@ -151,10 +151,16 @@ def reverification_triggers(
                     )
                 seen_subject_ids.add(item.id)
     stance = {e.id: e.stance for e in state.evidence if e.id}
-    from .provenance import _challenged_evidence, _failed_verification_evidence
+    source_of = {e.id: e.source_id for e in state.evidence if e.id}
+    from .provenance import _challenged_evidence, _failed_verification_subjects
 
     challenged_map = _challenged_evidence(state)
-    failed_map = _failed_verification_evidence(state)
+    failed_subjects = _failed_verification_subjects(state)
+    failed_map = {
+        subject_id: ids
+        for (kind, subject_id), ids in failed_subjects.items()
+        if kind == "evidence"
+    }
     triggers: list[dict[str, Any]] = []
 
     def assess(cited: list[str]) -> tuple[str, list[str], list[str]] | None:
@@ -179,9 +185,14 @@ def reverification_triggers(
             return "all supporting evidence stale", supporting, missing
         if "fresh" not in statuses and "unknown" in statuses:
             return "supporting evidence age unknown", supporting, missing
-        if any(eid in failed_map for eid in supporting):
-            # The record's own check failed on this support: it
-            # needs re-verification however fresh it is.
+        if any(
+            eid in failed_map
+            or (source_of.get(eid) and ("source", source_of[eid]) in failed_subjects)
+            for eid in supporting
+        ):
+            # The record's own check failed on this support, or on
+            # the source it was drawn from: it needs re-verification
+            # however fresh it is.
             return "supporting evidence failed verification", supporting, missing
         if any(eid in challenged_map for eid in supporting):
             # Fresh but contradicted support is not settled support.
@@ -207,6 +218,18 @@ def reverification_triggers(
         ):
             continue
         verdict = assess(list(claim.evidence_ids))
+        if verdict is None and ("claim", claim.id) in failed_subjects:
+            # A failed check on the claim itself unsettles it
+            # however fresh its support is.
+            verdict = (
+                "claim failed verification",
+                [
+                    eid
+                    for eid in dict.fromkeys(claim.evidence_ids)
+                    if eid in freshness and stance.get(eid) == "supports"
+                ],
+                [],
+            )
         if verdict is None and (
             claim.status == "contested" or claim.verification == "disputed"
         ):
@@ -255,7 +278,8 @@ def reverification_triggers(
         ]
         claim_cited = [eid for claim in live_claims for eid in claim.evidence_ids]
         cited = list(decision.evidence_ids) + claim_cited
-        if not cited and not decision.claim_ids:
+        decision_failed = ("decision", decision.id) in failed_subjects
+        if not cited and not decision.claim_ids and not decision_failed:
             continue  # no recorded basis at all; support checks own that
         missing_claim_ids = list(
             dict.fromkeys(cid for cid in decision.claim_ids if cid not in claims_by_id)
@@ -296,6 +320,18 @@ def reverification_triggers(
                 if eid in freshness and stance.get(eid) == "supports"
             ]
             verdict = ("cited claim missing", supporting, [])
+        if verdict is None and (
+            decision_failed
+            or any(("claim", claim.id) in failed_subjects for claim in live_claims)
+        ):
+            # A failed check on the decision or a live claim it
+            # rests on unsettles it however fresh the support is.
+            supporting = [
+                eid
+                for eid in dict.fromkeys(cited)
+                if eid in freshness and stance.get(eid) == "supports"
+            ]
+            verdict = ("decision basis failed verification", supporting, [])
         if verdict is None:
             continue
         direct_adds_support = any(
@@ -304,7 +340,8 @@ def reverification_triggers(
         )
         direct_missing = any(eid not in freshness for eid in decision.evidence_ids)
         if (
-            not missing_claim_ids
+            not decision_failed
+            and not missing_claim_ids
             and not dead_claim_ids
             and not direct_adds_support
             and not direct_missing

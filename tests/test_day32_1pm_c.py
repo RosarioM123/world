@@ -80,3 +80,32 @@ def test_passed_reverification_clears_failed_claim_check(world):
     )
     save_state(world, state)
     assert unsupported_conclusions(world) == []
+
+
+# Bug 2: freshness triggers ignored failed checks on claim, decision,
+# and source subjects, so fresh support read as settled.
+def test_freshness_flags_failed_claim_decision_and_source_checks():
+    from world.freshness import reverification_triggers
+    from world.handoff import Assumption
+
+    base = {
+        "objective": "o",
+        "sources": [Source(reference="r", id="s1")],
+        "evidence": [Evidence(claim="sup", id="e1", source_id="s1", observed_at=FRESH)],
+        "claims": [Claim(text="c", id="c1", evidence_ids=["e1"])],
+        "decisions": [Decision(text="d", id="d1", claim_ids=["c1"])],
+        "assumptions": [Assumption(text="a", id="a1", validated_by="e1")],
+    }
+    for subject_id, kind in [("c1", "claim"), ("d1", "decision"), ("s1", "source")]:
+        state = AgentState(**base, verifications=[_failed(subject_id, kind)])
+        triggers = reverification_triggers(state, now=NOW)
+        subjects = {(t["subject_kind"], t["subject_id"]) for t in triggers}
+        assert subjects, (subject_id, kind)
+        assert any("failed verification" in t["reason"] for t in triggers)
+    # The assumption resting on source-failed evidence triggers too.
+    state = AgentState(**base, verifications=[_failed("s1", "source")])
+    subjects = {
+        (t["subject_kind"], t["subject_id"])
+        for t in reverification_triggers(state, now=NOW)
+    }
+    assert ("assumption", "a1") in subjects
