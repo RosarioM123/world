@@ -751,7 +751,11 @@ def decisions_for_source(
     A decision depends on a source when any evidence item it cites
     has exactly that ``source`` string. Matching is exact, not
     substring: two sources that merely mention each other are
-    different sources.
+    different sources. Raises KeyError when no evidence item
+    carries that source string, for parity with
+    :func:`decisions_for_evidence`: reporting no decisions for a
+    source that does not exist reads exactly like a source
+    nothing rests on.
     """
     _require_str_arg(source, "source")
     _require_version_arg(version)
@@ -762,6 +766,8 @@ def decisions_for_source(
         raise KeyError("no decision rests on an empty source")
     w = _coerce_world(world)
     state = load_state(w, version=version)
+    if not any(e.source == source for e in state.evidence):
+        raise KeyError(f"no evidence from source {source!r} in world {w.name!r}")
     linked = {e.id for e in state.evidence if e.id and e.source == source}
     claim_ids = {
         c.id

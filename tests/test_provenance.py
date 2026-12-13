@@ -231,7 +231,11 @@ def test_decisions_for_evidence_and_source(tmp_path, monkeypatch):
         decisions_for_evidence(w, "E9")
     by_source = decisions_for_source(w, "teardown.pdf")
     assert [d["id"] for d in by_source] == ["D1", "D4"]
-    assert decisions_for_source(w, "no such source") == []
+    # Pin updated Day 31 7pm area C: an unknown source used to
+    # read as a source nothing rests on; it now raises KeyError,
+    # for parity with decisions_for_evidence above.
+    with pytest.raises(KeyError):
+        decisions_for_source(w, "no such source")
 
 
 def test_state_diff_between_versions(tmp_path, monkeypatch):

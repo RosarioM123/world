@@ -218,3 +218,22 @@ def test_per_bench_ci_carries_degenerate_flag():
     # overall arm CI, and must be flagged the same way.
     assert per_bench["mean_score_ci95"][0] == per_bench["mean_score_ci95"][1]
     assert per_bench["ci_degenerate"] is True
+
+
+def test_decisions_for_source_unknown_source_raises(world):
+    from world.provenance import decisions_for_source
+
+    save_state(
+        world,
+        AgentState(
+            objective="o",
+            evidence=[Evidence("x", id="e1", source="filing")],
+            decisions=[Decision("d", id="d1")],
+        ),
+    )
+    # Source exists but nothing rests on it: a real empty answer.
+    assert decisions_for_source(world, "filing") == []
+    # No evidence carries this source at all: parity with
+    # decisions_for_evidence, not an empty answer.
+    with pytest.raises(KeyError):
+        decisions_for_source(world, "no such source")
