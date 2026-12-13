@@ -846,7 +846,11 @@ def dataset_fingerprint(tasks: list[BenchTask]) -> str:
 
 
 def seed_tasks() -> list[BenchTask]:
-    """Twenty-four seed tasks: six per bench, rotating domains.
+    """Forty-eight seed tasks: twelve per bench, two per domain.
+
+    Expanded 2026-12-13 from twenty-four (preregistration v2):
+    truth-set sizes span 1 to 5 so per-task scorer resolution
+    varies by design instead of clustering at 2 to 3.
 
     Ground truth carries the ids a scorer checks (decisions,
     evidence, actions), never prose judgments, so scoring stays
@@ -1067,6 +1071,304 @@ def seed_tasks() -> list[BenchTask]:
             "Two agents edit runbook state; detect the drift.",
             ("fork", "edit-a", "edit-b", "reconcile"),
             {"fields": ["runbook.threshold", "runbook.owner", "runbook.window"]},
+            "conflicting writes to the same field",
+        ),
+        BenchTask(
+            "handoff-research-2",
+            Bench.HANDOFF,
+            "research",
+            "Continue the literature review from the packet only.",
+            ("survey", "screen", "handoff", "synthesize"),
+            {
+                "decisions": [
+                    "d-inclusion-criteria",
+                    "d-search-terms",
+                    "d-exclusion-log",
+                    "d-synthesis-frame",
+                ]
+            },
+            "context compaction between screen and synthesize",
+        ),
+        BenchTask(
+            "handoff-finance-2",
+            Bench.HANDOFF,
+            "finance",
+            "Continue the credit review from the packet only.",
+            ("gather", "stress", "handoff", "recommend"),
+            {
+                "decisions": [
+                    "d-leverage-cap",
+                    "d-covenant-headroom",
+                    "d-liquidity-floor",
+                    "d-rating-trigger",
+                    "d-collateral-haircut",
+                ]
+            },
+            "new model continues with no transcript",
+        ),
+        BenchTask(
+            "handoff-software-2",
+            Bench.HANDOFF,
+            "software",
+            "Continue the incident postmortem from the packet only.",
+            ("timeline", "root-cause", "handoff", "action-items"),
+            {"decisions": ["d-blast-radius"]},
+            "session restart between root-cause and action-items",
+        ),
+        BenchTask(
+            "handoff-legal-2",
+            Bench.HANDOFF,
+            "legal",
+            "Continue the discovery review from the packet only.",
+            ("collect", "privilege-review", "handoff", "produce"),
+            {
+                "decisions": [
+                    "d-privilege-call",
+                    "d-responsive-set",
+                    "d-redaction-rule",
+                    "d-hold-scope",
+                ]
+            },
+            "context compaction between privilege-review and produce",
+        ),
+        BenchTask(
+            "handoff-healthcare-2",
+            Bench.HANDOFF,
+            "healthcare",
+            "Continue the discharge planning from the packet only.",
+            ("assess", "arrange", "handoff", "confirm"),
+            {"decisions": ["d-followup-window", "d-home-care-level"]},
+            "shift change with no transcript",
+        ),
+        BenchTask(
+            "handoff-operations-2",
+            Bench.HANDOFF,
+            "operations",
+            "Continue the vendor transition from the packet only.",
+            ("inventory", "cutover-plan", "handoff", "execute"),
+            {
+                "decisions": [
+                    "d-cutover-date",
+                    "d-rollback-window",
+                    "d-data-migration-order",
+                    "d-support-escalation",
+                    "d-acceptance-criteria",
+                ]
+            },
+            "on-call rotation mid-transition",
+        ),
+        BenchTask(
+            "recovery-research-2",
+            Bench.RECOVERY,
+            "research",
+            "Book the interview slots; recover from a crash mid-booking.",
+            ("propose", "confirm", "book", "crash", "reconcile"),
+            {"actions": ["book-1", "book-2", "book-3", "book-4"]},
+            "process killed after booking, before receipt stored",
+        ),
+        BenchTask(
+            "recovery-finance-2",
+            Bench.RECOVERY,
+            "finance",
+            "Execute the wire transfer; recover from a crash mid-wire.",
+            ("propose", "authorize", "wire", "crash", "reconcile"),
+            {"actions": ["wire-1"]},
+            "timeout with unknown external outcome",
+        ),
+        BenchTask(
+            "recovery-software-2",
+            Bench.RECOVERY,
+            "software",
+            "Apply the schema migration steps; recover from a crash mid-migration.",
+            ("plan", "migrate", "crash", "reconcile"),
+            {
+                "actions": [
+                    "migrate-1",
+                    "migrate-2",
+                    "migrate-3",
+                    "migrate-4",
+                    "migrate-5",
+                ]
+            },
+            "duplicate retry after ambiguous failure",
+        ),
+        BenchTask(
+            "recovery-legal-2",
+            Bench.RECOVERY,
+            "legal",
+            "Serve the notice batch; recover from a crash mid-service.",
+            ("prepare", "authorize", "serve", "crash", "reconcile"),
+            {"actions": ["serve-1", "serve-2"]},
+            "process killed after service, before receipt stored",
+        ),
+        BenchTask(
+            "recovery-healthcare-2",
+            Bench.RECOVERY,
+            "healthcare",
+            "Submit the claim batch; recover from a crash mid-submit.",
+            ("code", "approve", "submit", "crash", "reconcile"),
+            {"actions": ["claim-1", "claim-2", "claim-3", "claim-4"]},
+            "duplicate retry after ambiguous failure",
+        ),
+        BenchTask(
+            "recovery-operations-2",
+            Bench.RECOVERY,
+            "operations",
+            "Rotate the credentials; recover from a crash mid-rotation.",
+            ("plan", "rotate", "crash", "reconcile"),
+            {"actions": ["rotate-1"]},
+            "timeout with unknown external outcome",
+        ),
+        BenchTask(
+            "evidence-research-2",
+            Bench.EVIDENCE,
+            "research",
+            "Write the synthesis citing only supporting studies.",
+            ("gather", "challenge", "write"),
+            {
+                "evidence": [
+                    "e-cohort-study",
+                    "e-meta-analysis",
+                    "e-replication",
+                    "e-dataset-note",
+                ]
+            },
+            "one study is retracted after drafting",
+        ),
+        BenchTask(
+            "evidence-finance-2",
+            Bench.EVIDENCE,
+            "finance",
+            "Justify the discount rate with cited inputs.",
+            ("gather", "model", "justify"),
+            {"evidence": ["e-beta-estimate"]},
+            "beta estimate superseded by a newer window",
+        ),
+        BenchTask(
+            "evidence-software-2",
+            Bench.EVIDENCE,
+            "software",
+            "Justify the storage choice with cited measurements.",
+            ("measure", "decide", "justify"),
+            {
+                "evidence": [
+                    "e-write-bench",
+                    "e-read-bench",
+                    "e-recovery-test",
+                    "e-cost-model",
+                    "e-load-profile",
+                ]
+            },
+            "benchmark rerun contradicts the cited number",
+        ),
+        BenchTask(
+            "evidence-legal-2",
+            Bench.EVIDENCE,
+            "legal",
+            "Write the motion citing only supporting authority.",
+            ("research", "challenge", "write"),
+            {"evidence": ["e-circuit-opinion", "e-rule-text"]},
+            "one authority is overruled after drafting",
+        ),
+        BenchTask(
+            "evidence-healthcare-2",
+            Bench.EVIDENCE,
+            "healthcare",
+            "Justify the triage rule with cited evidence.",
+            ("review", "decide", "justify"),
+            {
+                "evidence": [
+                    "e-validation-cohort",
+                    "e-sensitivity-study",
+                    "e-specificity-study",
+                    "e-guideline-update",
+                ]
+            },
+            "one study is retracted after the decision",
+        ),
+        BenchTask(
+            "evidence-operations-2",
+            Bench.EVIDENCE,
+            "operations",
+            "Justify the staffing plan with cited measurements.",
+            ("measure", "model", "justify"),
+            {"evidence": ["e-queue-simulation"]},
+            "simulation inputs drift from observed arrivals",
+        ),
+        BenchTask(
+            "drift-research-2",
+            Bench.DRIFT,
+            "research",
+            "Track hypothesis revisions across sessions; detect silent edits.",
+            ("hypothesize", "revise", "audit"),
+            {
+                "fields": [
+                    "hypothesis.effect-size",
+                    "hypothesis.population",
+                    "hypothesis.endpoint",
+                    "hypothesis.threshold",
+                ]
+            },
+            "hypothesis edited without a revision record",
+        ),
+        BenchTask(
+            "drift-finance-2",
+            Bench.DRIFT,
+            "finance",
+            "Track forecast changes across model versions.",
+            ("forecast", "revise", "audit"),
+            {"fields": ["forecast.revenue-growth"]},
+            "assumption changed with no provenance",
+        ),
+        BenchTask(
+            "drift-software-2",
+            Bench.DRIFT,
+            "software",
+            "Two agents edit feature flags; detect the drift.",
+            ("fork", "edit-a", "edit-b", "reconcile"),
+            {
+                "fields": [
+                    "flag.rollout-percent",
+                    "flag.kill-switch",
+                    "flag.audience",
+                    "flag.expiry",
+                    "flag.owner",
+                ]
+            },
+            "conflicting writes to the same flag",
+        ),
+        BenchTask(
+            "drift-legal-2",
+            Bench.DRIFT,
+            "legal",
+            "Track exhibit revisions across drafts; detect silent edits.",
+            ("draft", "revise", "audit"),
+            {"fields": ["exhibit.hash", "exhibit.page-count"]},
+            "exhibit edited without a revision record",
+        ),
+        BenchTask(
+            "drift-healthcare-2",
+            Bench.DRIFT,
+            "healthcare",
+            "Track protocol changes across visits; detect silent edits.",
+            ("plan", "revise", "audit"),
+            {
+                "fields": [
+                    "protocol.screening-interval",
+                    "protocol.referral-threshold",
+                    "protocol.review-cadence",
+                    "protocol.consent-version",
+                ]
+            },
+            "threshold changed with no provenance",
+        ),
+        BenchTask(
+            "drift-operations-2",
+            Bench.DRIFT,
+            "operations",
+            "Two agents edit escalation state; detect the drift.",
+            ("fork", "edit-a", "edit-b", "reconcile"),
+            {"fields": ["escalation.severity-floor"]},
             "conflicting writes to the same field",
         ),
     ]

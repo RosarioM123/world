@@ -130,7 +130,7 @@ def test_run_simulated_reports_per_bench_breakdown():
     per_bench = report["arms"]["world"]["per_bench"]
     assert set(per_bench) == {b.value for b in Bench}
     for bench in per_bench.values():
-        assert bench["tasks"] == 6
+        assert bench["tasks"] == 12  # 48 seed tasks, preregistration v2
         lo, hi = bench["mean_score_ci95"]
         assert 0.0 <= lo <= bench["mean_score"] <= hi <= 1.0
 

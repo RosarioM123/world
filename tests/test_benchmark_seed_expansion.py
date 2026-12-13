@@ -35,10 +35,7 @@ def test_seed_tasks_two_per_bench_domain_cell():
 
 
 def test_seed_truth_sizes_span_one_to_five():
-    sizes = {
-        len(task.ground_truth[_TRUTH_KEYS[task.bench]])
-        for task in seed_tasks()
-    }
+    sizes = {len(task.ground_truth[_TRUTH_KEYS[task.bench]]) for task in seed_tasks()}
     assert sizes == {1, 2, 3, 4, 5}
 
 
