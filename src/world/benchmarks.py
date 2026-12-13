@@ -755,7 +755,14 @@ def _simulated_answer(task: BenchTask, arm: str) -> set[str]:
         if int.from_bytes(digest[:2]) % 100 >= drop_percent:
             kept.add(item)
     if hallucinate:
-        kept.add(f"hallucinated-{task.task_id}")
+        # The marker must not be a truth id: a task whose ground
+        # truth contained the marker scored hallucinating arms a
+        # perfect 1.0. Extend until outside the truth set; truth
+        # is finite, so this terminates.
+        marker = f"hallucinated-{task.task_id}"
+        while marker in truth:
+            marker += "-hallucinated"
+        kept.add(marker)
     return kept
 
 

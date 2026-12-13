@@ -86,3 +86,21 @@ def test_run_simulated_coverage_prefix_task_id_cannot_bypass_validation():
         run_simulated([first, spoof], arms=("world",))
     # A partial dataset is still a legitimate instrument check.
     assert run_simulated([first], arms=("world",))["arms"]["world"]["tasks"] == 1
+
+
+def test_hallucinated_marker_cannot_collide_with_truth_id():
+    from world.benchmarks import Bench, BenchTask, run_simulated
+
+    task = BenchTask(
+        "t1",
+        Bench.HANDOFF,
+        "research",
+        "Continue.",
+        ("a",),
+        {"decisions": ["hallucinated-t1", "hallucinated-t1-hallucinated"]},
+    )
+    report = run_simulated([task], arms=("summary", "full_history"))
+    for arm in report["arms"].values():
+        # Both arms hallucinate, so neither may score a perfect 1.0
+        # by having its marker already present in ground truth.
+        assert arm["per_task"]["t1"] < 1.0
