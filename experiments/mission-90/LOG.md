@@ -2784,3 +2784,26 @@ before this session plus this session, over the 200 target.
 Track state: T1, T2, T5, T7, T8, T9 touched; T3, T4, T6 at
 zero. Next: T6 real framework conformance or T3 fuzzing, saga
 compensation model check.
+
+## Day 32 07:00 super hard session, 2026-12-13
+
+T1 saga compensation model check plus T2 stateful differential
+and adversarial probe. spec/saga_model_check.py: 108,241
+two-step configurations, 397,008 reduced three-step, 304,704
+reachable states, S1-S10, five inject-bug teeth, conformance
+and Hypothesis machine. Modeling found compensation hidden
+behind active, failed, and compensated claims, double refunds
+reading compensated, unknown-outcome steps not blocking
+compensation, all-recovered sagas stuck at needs_compensation;
+unknown-outcome transactions now require reconcile proof of
+absence before retry or abort (tx T9 extended). Three probes
+confirmed 40 bugs, fixed test-first (tip and checkpoint row
+content verification, import chain verification, reserved
+transactions and sagas keys, scoped invariant restructuring,
+structural envelope AAD, failed verification support flagging,
+projected packet manifest, and more); idempotency actor/note
+identity reverted to preserve successor retry. Suite 2182 to
+2271, 110 commits, remote tip 9cb0d76, tree 8c936be verified.
+Daily total so far 110 of 200, five sessions remain. Track
+state: T1, T2, T5, T7, T8, T9 touched; T3, T4, T6 at zero.
+Next: T6 real framework conformance or T3 fuzzing.
