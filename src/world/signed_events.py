@@ -240,6 +240,13 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
     return copies[id(payload)]
 
 
+def _plain_container_copy(value: Any) -> Any:
+    """Plain deep copy of a frozen container, for copy/pickle."""
+    if isinstance(value, dict):
+        return _validate_payload(value)
+    return _validate_payload({"value": value})["value"]
+
+
 class _FrozenDict(dict):
     """Dict that refuses mutation; equality and JSON behave as dict."""
 
@@ -260,6 +267,21 @@ class _FrozenDict(dict):
     popitem = _refuse
     setdefault = _refuse
     update = _refuse
+
+    # Immutable, so hashable by canonical content; copy and
+    # pickle rebuild through _freeze instead of mutating a
+    # sealed container, which deepcopy/pickle otherwise try.
+    def __hash__(self) -> int:
+        return hash(_json_bytes(self))
+
+    def __copy__(self) -> _FrozenDict:
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> _FrozenDict:
+        return _freeze(_plain_container_copy(self))
+
+    def __reduce_ex__(self, protocol: int) -> tuple[Any, tuple[Any]]:
+        return (_freeze, (_plain_container_copy(self),))
 
 
 class _FrozenList(list):
@@ -286,6 +308,18 @@ class _FrozenList(list):
     remove = _refuse
     reverse = _refuse
     sort = _refuse
+
+    def __hash__(self) -> int:
+        return hash(_json_bytes(self))
+
+    def __copy__(self) -> _FrozenList:
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> _FrozenList:
+        return _freeze(_plain_container_copy(self))
+
+    def __reduce_ex__(self, protocol: int) -> tuple[Any, tuple[Any]]:
+        return (_freeze, (_plain_container_copy(self),))
 
 
 def _freeze(value: Any) -> Any:
