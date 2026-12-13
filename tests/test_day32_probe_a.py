@@ -207,3 +207,44 @@ def test_idempotency_payload_includes_actor_and_note(tmp_path):
     with pytest.raises(IdempotencyConflictError):
         w.update({"x": 1}, actor=None, note="first", idempotency_key="K")
     assert len(w.history()) == 1
+
+
+def test_scoped_invariants_not_bypassed_by_parent_restructure(tmp_path):
+    from world.core import InvariantViolation
+    from world.invariants import monotonic, no_negative, type_stable
+
+    # monotonic(a.b): 10 -> {"a": [0]} -> 0 bridged a decrease because
+    # the list parent made a.b unresolvable for one step.
+    w = World("wm", dir=str(tmp_path), invariants=[monotonic("a.b")])
+    assert w.update({"a": {"b": 10}}) == 1
+    with pytest.raises(InvariantViolation):
+        w.update({"a": [0]})
+    with pytest.raises(InvariantViolation):
+        w.update({"a": 0})
+    with pytest.raises(InvariantViolation):
+        w.update({"a": [{"b": 99}]})
+    # Plain removal of the field stays ignored (documented), and a
+    # genuine increase still passes.
+    assert w.update({"a": {"b": 10}}) > 1
+    assert w.update({"other": 1}) > 1
+
+    # no_negative(a.b): a negative hidden one list level down.
+    w2 = World("wn", dir=str(tmp_path), invariants=[no_negative("a.b")])
+    w2.update({"a": {"b": 1}})
+    with pytest.raises(InvariantViolation):
+        w2.update({"a": [{"b": -100}]})
+    with pytest.raises(InvariantViolation):
+        w2.update({"a": [[{"b": -1}]]})
+    # A different key under the list is not a.b and stays allowed.
+    w2.update({"a": [{"c": -100}]})
+
+    # type_stable(a.b): restructuring the parent hid a kind change.
+    w3 = World("wt", dir=str(tmp_path), invariants=[type_stable("a.b")])
+    w3.update({"a": {"b": 10}})
+    with pytest.raises(InvariantViolation):
+        w3.update({"a": [0]})
+    with pytest.raises(InvariantViolation):
+        w3.update({"a": [{"b": "x"}]})
+    with pytest.raises(InvariantViolation):
+        w3.update({"a": "x"})
+    assert w3.update({"a": {"b": 11}}) > 1
