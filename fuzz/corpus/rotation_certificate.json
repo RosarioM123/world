@@ -1,0 +1,7 @@
+{
+  "actor_id": "alice",
+  "new_public_key_hex": "29acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7",
+  "old_public_key_hex": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+  "signature_hex": "e770b8e6104476e0a94d43dd53f293227e886098f5da0e46aea925050343d4a0309b91b85ef3463d7cef87a74a8000aea21f1b5ebc86a121fe004415b230ef0a",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

@@ -1,0 +1,20 @@
+{
+  "hash": "d5613a599a01a447b2da2e93a825c1034ceb07c9e466c60f0c92968f7a198c82",
+  "leaf": "d12ddf8dde3da94676e2845890c1f7e3a99b7a549897dbab7156f82caa043edd",
+  "root": "9b0b45927fc1ebf31212b415d8e82b2cdf7cc4dfb4df9c3207ae88744018ebe5",
+  "seq": 3,
+  "siblings": [
+    {
+      "hash": "82d09895c65b61cfb60f3c2315e28bf0f8df6e477c256877b3a6a77264c919c8",
+      "left": false
+    },
+    {
+      "hash": "8f7796e479812572e7b604c949111bd96502fe0344269ad561a0f98d4cb51e02",
+      "left": true
+    },
+    {
+      "hash": "a3b068f9b2af8cae4a6aef39c0f1a3416a9948cace489f5b54efc5fcae2106e8",
+      "left": false
+    }
+  ]
+}

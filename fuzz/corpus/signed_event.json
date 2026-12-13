@@ -1,0 +1,19 @@
+{
+  "actor_id": "alice",
+  "event_hash": "a4fa3b57ccb21ed789409209645fc9f8c4380bb9762a1a3c2f8de1302f9dea57",
+  "event_type": "note",
+  "payload": {
+    "k": 1,
+    "nested": {
+      "a": [
+        1,
+        2
+      ]
+    },
+    "s": "v"
+  },
+  "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "signature_hex": "403e5159254c5ba569ace2b7b45686b3c2c17a6f27cd54cb023b010bb9cba1111df26e51f333c2dfdce93b626cd3bbcd5da4b265e04b06e338a453936d9e4b08",
+  "timestamp": "2026-01-01T00:00:00Z",
+  "world_id": "fuzz-world"
+}

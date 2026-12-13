@@ -1,0 +1,37 @@
+{
+  "artifacts": [],
+  "assumptions": [],
+  "claims": [],
+  "decisions": [
+    {
+      "claim_ids": [],
+      "evidence_ids": [],
+      "id": "",
+      "rationale": "Primary source",
+      "status": "accepted",
+      "supersedes": null,
+      "text": "Use SEC filings"
+    }
+  ],
+  "evidence": [
+    {
+      "challenges": null,
+      "claim": "Margin improved",
+      "id": "",
+      "kind": "",
+      "observed_at": "",
+      "source": "10-Q Q2 2026",
+      "source_id": null,
+      "stance": "supports",
+      "valid_until": ""
+    }
+  ],
+  "next_actions": [],
+  "objective": "Draft the Q3 memo",
+  "open_questions": [
+    "What is the breakeven date?"
+  ],
+  "sources": [],
+  "tasks": [],
+  "verifications": []
+}
