@@ -684,6 +684,31 @@ def cmd_import(args: argparse.Namespace) -> int:
         if not isinstance(row, dict):
             raise TypeError("export line must be a JSON object")
         line_type = row.get("type")
+        # Unknown keys are refused per line type: a typo'd
+        # pinned_hash or world_id used to import cleanly with the
+        # pin or the source identity silently dropped, and extra
+        # row keys rode along as unauthenticated claims.
+        allowed_keys = {
+            "world": {"type", "name", "world_id"},
+            "field_key": {
+                "type",
+                "key_id",
+                "seq",
+                "field",
+                "wrapped_key",
+                "key_fp",
+                "created_at",
+            },
+            "checkpoint": {"type", "name", "seq", "timestamp", "pinned_hash"},
+            None: {"seq", "timestamp", "actor", "note", "status", "state", "hash"},
+        }.get(line_type)
+        if allowed_keys is not None:
+            unknown = sorted(set(row) - allowed_keys)
+            if unknown:
+                raise ValueError(
+                    f"malformed export: unknown key {unknown[0]!r} "
+                    f"on {line_type or 'version'} line"
+                )
         if line_type == "world":
             # Export writes exactly one header, first. A second
             # header silently replaced the source name the

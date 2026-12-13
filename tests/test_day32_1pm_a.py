@@ -128,3 +128,36 @@ def test_idempotency_key_pointing_at_rejected_row(tmp_path):
         plain.update({"bad": 1}, idempotency_key="k")
     assert plain.version == 0
     assert plain.state() == {}
+
+
+def _export_lines(tmp_path, capsys):
+    src = World("src", dir=str(tmp_path))
+    src.update({"a": 1})
+    src.checkpoint("cp")
+    assert cli.main(["--dir", str(tmp_path), "export", "src"]) == 0
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+
+def _write_import(tmp_path, lines):
+    path = tmp_path / "import.jsonl"
+    path.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+    return str(path)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda lines: lines[0].update(world_idd=lines[0].pop("world_id")),
+        lambda lines: lines[1].update(extra_claim="verified"),
+        lambda lines: lines[2].update(pinned_hahs=lines[2].pop("pinned_hash")),
+        lambda lines: lines[2].update(timestamp_typo="x"),
+    ],
+)
+def test_import_unknown_keys_refused(tmp_path, capsys, mutate):
+    lines = _export_lines(tmp_path, capsys)
+    mutate(lines)
+    path = _write_import(tmp_path, lines)
+    # A typo'd pinned_hash or world_id used to import cleanly with
+    # the pin or identity silently dropped.
+    assert cli.main(["--dir", str(tmp_path), "import", "dst", "--file", path]) == 1
+    assert World("dst", dir=str(tmp_path)).version == 0
