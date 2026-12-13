@@ -3111,6 +3111,7 @@ class World:
         with closing(self._connect()) as cx:
             cx.execute("BEGIN IMMEDIATE")
             try:
+                self._validate_escrow_linkage(cx, rows, explicit_seq=seq)
                 for row in rows:
                     existing = cx.execute(
                         "SELECT key_id, seq, field, wrapped_key, key_fp,"
@@ -3136,6 +3137,60 @@ class World:
                 raise
             else:
                 cx.commit()
+
+    @staticmethod
+    def _validate_escrow_linkage(
+        cx: sqlite3.Connection,
+        rows: list[tuple[Any, ...]],
+        *,
+        explicit_seq: int | None,
+    ) -> None:
+        """Refuse escrow records claiming a false seq/field linkage.
+
+        A record tagged with a seq asserts that version's state
+        holds this key's envelope at the record's field; storing
+        seq=999999 or a field the envelope never sat at made
+        field_keys() attest a relationship that does not exist,
+        and redaction receipts keyed to it would mislead. An
+        explicit ``seq`` argument must name a version in this
+        world. A record-carried seq naming no version here is a
+        foreign provenance tag (escrow copied from another world)
+        and is kept verbatim, but when the seq does exist here
+        the linkage must be real.
+        """
+        states: dict[int, dict[str, Any] | None] = {}
+        for key_id, rec_seq, field, *_rest in rows:
+            if rec_seq is None:
+                continue
+            if rec_seq not in states:
+                hit = cx.execute(
+                    "SELECT state FROM versions WHERE seq = ?", (rec_seq,)
+                ).fetchone()
+                if hit is None:
+                    states[rec_seq] = None
+                else:
+                    try:
+                        states[rec_seq] = _loads_state(hit["state"])
+                    except ValueError:
+                        raise ValueError(
+                            f"field key {key_id!r}: cannot verify escrow "
+                            f"linkage, state at seq {rec_seq} is corrupt"
+                        ) from None
+            state = states[rec_seq]
+            if state is None:
+                if explicit_seq is not None:
+                    raise ValueError(
+                        f"field key {key_id!r}: seq {rec_seq} does not "
+                        "exist in this world; refusing bogus escrow linkage"
+                    )
+                continue
+            envelopes = _envelopes_at_field(state, field)
+            if not any(str(env.get("key_id")) == key_id for env in envelopes):
+                raise ValueError(
+                    f"field key {key_id!r}: no envelope for this key at "
+                    f"field {field!r} in seq {rec_seq}; refusing bogus "
+                    "escrow linkage"
+                )
 
     def field_keys(self) -> list[dict[str, Any]]:
         """All escrowed wrapped field keys, in creation order.
