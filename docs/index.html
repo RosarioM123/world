@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WORLD: checkpoint and resume for AI agents</title>
-<meta name="description" content="WORLD is a hash-chained ledger that lets one AI agent hand unfinished work to another. This page is a working demo that runs in your browser.">
+<title>World: checkpoint and resume for AI agents</title>
+<meta name="description" content="World is a hash-chained ledger that lets one AI agent hand unfinished work to another. This page is a working demo that runs in your browser.">
 <style>
   :root {
     --paper:#f6f4ee; --ink:#16150f; --muted:#6b675a; --line:#d9d4c5; --line-dark:#16150f;
@@ -92,14 +92,9 @@
 <body>
 <div class="wrap">
 
-  <div class="topbar">
-    <div>WORLD</div>
-    <div class="right">New York, since Sep 2026 · <a href="https://github.com/RosarioM123/world-workstate-infrastructure">github</a></div>
-  </div>
-
   <header>
-    <h1>When an agent stops mid-job, the next one starts over. WORLD is the record it leaves behind.</h1>
-    <p class="lede">An agent's work lives in its context window. The window closes, the work goes with it, and whoever picks the job up next gets a short summary and a confident tone. WORLD moves the work into a ledger instead. Entries are committed as the agent goes, each one hashed against the entry before it. A fresh agent reads the ledger and continues from there.</p>
+    <h1>When an agent stops mid-job, the next one starts over. World is the record it leaves behind.</h1>
+    <p class="lede">An agent's work lives in its context window. The window closes, the work goes with it, and whoever picks the job up next gets a short summary and a confident tone. World moves the work into a ledger instead. Entries are committed as the agent goes, each one hashed against the entry before it. A fresh agent reads the ledger and continues from there.</p>
     <p class="lede">That is the whole idea. The rest of this page is a demo of it, running in your tab.</p>
   </header>
 
@@ -110,7 +105,7 @@
     <table>
       <tr><th>Handoff method</th><th>Critical evidence kept</th><th>Score</th></tr>
       <tr><td>Summary written by Agent A</td><td class="num">30%</td><td class="num">0.30</td></tr>
-      <tr><td>WORLD packet, from the ledger</td><td class="num">100%</td><td class="num">1.00</td></tr>
+      <tr><td>World packet, from the ledger</td><td class="num">100%</td><td class="num">1.00</td></tr>
     </table>
     <p class="note">Small numbers, and the operator was me, so read the 1.00 the way you would read any founder-run test. What survives the caveats is narrower and, I think, more useful: the summary dropped evidence the packet kept, and it dropped the pieces that turned out to matter two steps later. The rubric and the trial notes, including the thrown-out one, are in the research folder of the repo.</p>
   </section>
@@ -136,7 +131,7 @@
           <label>Work still open</label>
           <input type="text" id="task" value="Get Site A's executed interconnect agreement and confirm the 200 MW figure">
           <div>
-            <button id="saveBtn">Commit to WORLD</button>
+            <button id="saveBtn">Commit to World</button>
             <button id="addExtra" class="ghost">Add a decision</button>
           </div>
           <ul id="extraList" style="margin:8px 0; padding-left:18px; font-size:14.5px;"></ul>
@@ -204,7 +199,7 @@
       </div>
       <div>
         <h4>the code</h4>
-        <p><a href="https://github.com/RosarioM123/world-workstate-infrastructure">WORLD on GitHub</a></p>
+        <p><a href="https://github.com/RosarioM123/world-workstate-infrastructure">World on GitHub</a></p>
         <p>If you find a case where the chain verifies and the record is still wrong, open an issue. That is the bug I care about.</p>
         <h4>changelog</h4>
         <p>Dec 3, 2026: this rewrite. The Nov 30 version read like a template, so the example job was replaced, the ledger put on screen, and the test results moved onto the page where they belong.<br>
