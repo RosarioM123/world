@@ -45,3 +45,15 @@ def test_handoff_quickstart_runs_unaided(tmp_path):
     assert "Source yield data from SEC filings only" in run.stdout
     assert "Next action: Draft the memo" in run.stdout
     assert "chain valid: True" in run.stdout
+
+
+def test_duplicate_and_tamper_demo_runs_unaided(tmp_path):
+    run = _run_example("demo_duplicate_and_tamper.py", tmp_path)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "payment committed as version 1" in run.stdout
+    assert "retry returned version 1, no duplicate applied" in run.stdout
+    assert "payments on record: 1" in run.stdout
+    assert "same key, different payment: refused" in run.stdout
+    assert "chain valid before tampering: True" in run.stdout
+    assert "chain valid after tampering: False" in run.stdout
+    assert "first broken row: seq 1 (hash mismatch)" in run.stdout
