@@ -51,6 +51,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .core import ConflictError, Invariant, InvariantViolation, World
 
@@ -305,6 +306,10 @@ def create_app(
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        # No trailing-slash redirect: the 307 Location is built
+        # from the Host header and sends write clients (with
+        # their API key and body) to a second request.
+        redirect_slashes=False,
     )
 
     @app.exception_handler(sqlite3.Error)
@@ -321,6 +326,23 @@ def create_app(
         return JSONResponse(
             status_code=500,
             content={"error": "storage_error", "detail": str(exc)},
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error_handler(
+        request: Request, exc: StarletteHTTPException
+    ) -> JSONResponse:
+        # Unknown routes and wrong methods used FastAPI's default
+        # {"detail": ...} shape, unlike every other error this
+        # API returns; unify them, keeping the Allow header.
+        error = {
+            404: "not_found",
+            405: "method_not_allowed",
+        }.get(exc.status_code, "http_error")
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": error, "detail": str(exc.detail)},
+            headers=getattr(exc, "headers", None) or {},
         )
 
     @app.exception_handler(RequestValidationError)

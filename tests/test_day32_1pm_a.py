@@ -182,3 +182,27 @@ def test_export_file_is_private(tmp_path):
         assert stat.S_IMODE(out.stat().st_mode) == 0o600
     finally:
         os.umask(old_umask)
+
+
+def test_server_unknown_route_and_method_error_shape(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+
+    app = create_app("w", dir=str(tmp_path), allow_unauthenticated_writes=True)
+    client = TestClient(app, raise_server_exceptions=False)
+    missing = client.get("/nonexistent")
+    assert missing.status_code == 404
+    assert missing.json()["error"] == "not_found"
+    wrong_method = client.get("/v1/update")
+    assert wrong_method.status_code == 405
+    assert wrong_method.json()["error"] == "method_not_allowed"
+    assert wrong_method.headers.get("allow") == "POST"
+    # No trailing-slash redirect: a 307 built from the Host header
+    # sent write clients (and their API key) to a second request.
+    slash = client.post(
+        "/v1/update/", json={"state": {}}, follow_redirects=False
+    )
+    assert slash.status_code == 404
+    assert slash.json()["error"] == "not_found"
