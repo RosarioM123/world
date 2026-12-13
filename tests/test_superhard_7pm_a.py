@@ -112,3 +112,20 @@ def test_redaction_status_active_not_hidden_by_malformed_sibling(tmp_path):
     # one and a well-formed nested one with escrowed key material.
     w.update({"a.b": bad, "a": {"b": good}})
     assert w.redaction_status(2, "a.b") == "active"
+
+
+def test_update_encrypted_reserved_key_leaves_no_escrow(tmp_path):
+    from world.core import ReservedKeyError, World
+
+    w = World("w", dir=str(tmp_path))
+    w.update({"n": 1})
+    with pytest.raises(ReservedKeyError):
+        w.update_encrypted(MASTER, {"n": 2, "s": "x", "actors": {}}, ["s"])
+    # Deterministic refusal happens before escrowing: no orphan
+    # field_keys rows for an update that never appended.
+    assert w.field_keys() == []
+    assert w.version == 1
+    # Encrypting a reserved field itself is the same refusal.
+    with pytest.raises(ReservedKeyError):
+        w.update_encrypted(MASTER, {"actors": {"a": 1}}, ["actors"])
+    assert w.field_keys() == []

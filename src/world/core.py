@@ -2685,6 +2685,15 @@ class World:
                 f"expected version {expected}, current is {self.version}"
             )
         new_state, records = self.encrypt_fields(master_key, state, fields)
+        # Reserved-key check before escrowing: update() raises
+        # ReservedKeyError deterministically for a proposal that
+        # introduces or changes a reserved trust-root key, and
+        # escrowing first left orphan field_keys rows for a write
+        # that never appended. Checked against the post-encryption
+        # state, so encrypting a reserved field itself is caught
+        # too. update() re-checks inside its transaction, so a
+        # gated change racing this pre-check still cannot land.
+        _check_reserved_unchanged(self.state(), new_state, frozenset())
         self.store_field_keys(records)
         seq = self.update(new_state, **kw)
         with closing(self._connect()) as cx:
