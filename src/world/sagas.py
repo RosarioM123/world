@@ -288,6 +288,7 @@ def create_saga(
                     note=f"create saga {saga_id}",
                     expected_version=version,
                     idempotency_key=key_override or f"saga:{saga_id}:created",
+                    _allow_reserved={SAGA_KEY},
                 )
             except IdempotencyConflictError:
                 key_override = f"saga:{saga_id}:created:retry:{uuid.uuid4().hex}"
@@ -1251,6 +1252,7 @@ def begin_compensation(
                     note=f"begin compensation for saga {saga_id}",
                     expected_version=version,
                     idempotency_key=key_override or f"saga:{saga_id}:compensating",
+                    _allow_reserved={SAGA_KEY},
                 )
             except IdempotencyConflictError:
                 key_override = f"saga:{saga_id}:compensating:retry:{uuid.uuid4().hex}"
