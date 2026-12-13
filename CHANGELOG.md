@@ -8,7 +8,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 - Day 32 13:00 super hard session (2026-12-13, T6 real
-  framework conformance plus T5 scale, suite 2429 to 2525):
+  framework conformance plus T5 scale, suite 2429 to 2526):
   `world.langgraph_saver.WorldCheckpointSaver`, a real
   `BaseCheckpointSaver` subclass verified against langgraph
   1.3.3 (graph invoke, interrupt/resume, async, serde
