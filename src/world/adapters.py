@@ -230,6 +230,28 @@ def _config_dict(
     return {"configurable": configurable}
 
 
+def _effective_parents(records: list[dict[str, Any]]) -> dict[str, str | None]:
+    """Recorded parent per checkpoint id, legacy records included.
+
+    A legacy record without ``parent_checkpoint_id`` takes the
+    previous record as its parent, the same rule get_tuple
+    serves. Every lineage reader must use this map: the put
+    path once read the raw field, so a legacy parent read as
+    None, an identical re-put erased it, and re-putting an
+    ancestor under its legacy descendant wrote a cycle that
+    only the next read rejected.
+    """
+    parents: dict[str, str | None] = {}
+    for index, record in enumerate(records):
+        if "parent_checkpoint_id" in record:
+            parents[record["checkpoint"]["id"]] = record["parent_checkpoint_id"]
+        elif index > 0:
+            parents[record["checkpoint"]["id"]] = records[index - 1]["checkpoint"]["id"]
+        else:
+            parents[record["checkpoint"]["id"]] = None
+    return parents
+
+
 def _validate_records(records: Any, thread_id: str) -> list[dict[str, Any]]:
     if not isinstance(records, list):
         raise TypeError(f"checkpoints for thread {thread_id!r} are not a list")
@@ -275,14 +297,7 @@ def _validate_records(records: Any, thread_id: str) -> list[dict[str, Any]]:
     # ghost parents, and cycles, so a stored record carrying one
     # is corrupt state, not a lineage to serve. Legacy records
     # without the field take the previous record as parent.
-    parents: dict[str, str | None] = {}
-    for index, record in enumerate(records):
-        if "parent_checkpoint_id" in record:
-            parents[record["checkpoint"]["id"]] = record["parent_checkpoint_id"]
-        elif index > 0:
-            parents[record["checkpoint"]["id"]] = records[index - 1]["checkpoint"]["id"]
-        else:
-            parents[record["checkpoint"]["id"]] = None
+    parents = _effective_parents(records)
     for checkpoint_id, parent in parents.items():
         if parent is not None and parent not in seen_ids:
             raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
@@ -362,16 +377,13 @@ class LangGraphCheckpointer:
                     f"parent checkpoint {config_parent!r} does not exist "
                     f"in thread {thread_id!r}"
                 )
+            # Effective parents, legacy records included: reading
+            # the raw field made a legacy parent None here.
+            parents = _effective_parents(records)
             if config_parent is not None:
                 # Re-putting an ancestor with a descendant as its
                 # parent creates a lineage cycle (a -> b -> a);
                 # only the direct self-parent case was refused.
-                parents = {
-                    existing["checkpoint"].get("id"): existing.get(
-                        "parent_checkpoint_id"
-                    )
-                    for existing in records
-                }
                 seen: set[Any] = set()
                 cursor: Any = config_parent
                 while cursor is not None:
@@ -388,12 +400,24 @@ class LangGraphCheckpointer:
                     # rewired parent lineage on an idempotent
                     # retry; identical content is a no-op the
                     # section guard turns into no ledger write.
-                    # Without a config parent, keep the recorded
-                    # parent rather than deriving a new one.
+                    # Without a config parent, keep the effective
+                    # parent (legacy previous record included)
+                    # rather than deriving or erasing one.
                     if config_parent is None:
-                        record["parent_checkpoint_id"] = existing.get(
-                            "parent_checkpoint_id"
-                        )
+                        record["parent_checkpoint_id"] = parents[checkpoint_id]
+                    if (
+                        _canonical(existing["checkpoint"])
+                        == _canonical(record["checkpoint"])
+                        and _canonical(existing.get("metadata", {}))
+                        == _canonical(record["metadata"])
+                        and _canonical(existing.get("new_versions", {}))
+                        == _canonical(record["new_versions"])
+                        and record["parent_checkpoint_id"] == parents[checkpoint_id]
+                    ):
+                        # Semantically identical re-put: leave the
+                        # stored record (legacy shape included)
+                        # untouched so no ledger version is written.
+                        return section, None
                     records[index] = record
                     return section, None
             if config_parent is None and records:
