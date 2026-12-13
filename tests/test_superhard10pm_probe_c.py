@@ -345,3 +345,35 @@ def test_langgraph_shared_acyclic_subdict_accepted_and_duplicated(world):
     cyclic["self"] = cyclic
     with pytest.raises(ValueError, match="cycles"):
         cp.put({"configurable": {"thread_id": "t"}}, cyclic)
+
+
+def test_freshness_triggers_on_direct_contradictor_and_contested_claim():
+    from datetime import UTC, datetime, timedelta
+
+    from world.freshness import reverification_triggers
+    from world.handoff import AgentState, Claim, Decision, Evidence
+
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    fresh = (now - timedelta(hours=1)).isoformat()
+    direct = AgentState(
+        objective="o",
+        evidence=[
+            Evidence("x", id="e1", observed_at=fresh),
+            Evidence("not x", id="e2", stance="contradicts", observed_at=fresh),
+        ],
+        decisions=[Decision("d", id="d1", evidence_ids=["e1", "e2"])],
+    )
+    triggers = reverification_triggers(direct, now=now)
+    assert [(t["subject_kind"], t["subject_id"], t["reason"]) for t in triggers] == [
+        ("decision", "d1", "supporting evidence challenged")
+    ]
+    contested = AgentState(
+        objective="o",
+        evidence=[Evidence("x", id="e1", observed_at=fresh)],
+        claims=[Claim("c", id="c1", status="contested", evidence_ids=["e1"])],
+        decisions=[Decision("d", id="d1", claim_ids=["c1"])],
+    )
+    triggers = reverification_triggers(contested, now=now)
+    assert triggers
+    assert any("d1" in t["decision_ids"] for t in triggers)
+    assert any(t["reason"] == "claim contested or disputed" for t in triggers)

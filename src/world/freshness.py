@@ -176,6 +176,16 @@ def reverification_triggers(
             # Age reasons keep priority when both hold, preserving
             # the established reason for stale challenged support.
             return "supporting evidence challenged", supporting, missing
+        if any(
+            eid in freshness and stance.get(eid) == "contradicts"
+            for eid in unique_cited
+        ):
+            # A contradicting item cited alongside support disputes
+            # the conclusion even when no claim links the pair, the
+            # same flag provenance raises. Direct citations used to
+            # slip past because only claim co-citation and explicit
+            # challenges targets fed the challenged map.
+            return "supporting evidence challenged", supporting, missing
         return None
 
     triggered_claim_ids: set[str] = set()
@@ -185,6 +195,22 @@ def reverification_triggers(
         ):
             continue
         verdict = assess(list(claim.evidence_ids))
+        if verdict is None and (
+            claim.status == "contested" or claim.verification == "disputed"
+        ):
+            # A contested or disputed claim is not settled basis
+            # however fresh its support is, the same flag
+            # provenance raises on decisions resting on it. The
+            # claim trigger names those decisions.
+            verdict = (
+                "claim contested or disputed",
+                [
+                    eid
+                    for eid in dict.fromkeys(claim.evidence_ids)
+                    if eid in freshness and stance.get(eid) == "supports"
+                ],
+                [],
+            )
         if verdict is None:
             continue
         reason, supporting, missing = verdict
