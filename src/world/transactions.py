@@ -236,24 +236,35 @@ def _strict_json_copy(value: Any, label: str = "payload") -> dict[str, Any]:
                 raise ValueError(f"{label} must not contain cycles or shared nodes")
             seen.add(id(node))
         if isinstance(node, dict):
-            for key, item in node.items():
+            # dict.items bypasses a subclass items() override, and
+            # plain key text decides duplicates: a key subclass
+            # with identity equality can hold two entries that
+            # canonicalize to one key and silently drop a value.
+            plain_keys: set[str] = set()
+            for key, item in dict.items(node):
                 if not isinstance(key, str):
                     raise TypeError(
                         f"{label} keys must be strings, got {type(key).__name__}"
                     )
-                _reject_surrogates(key, f"{label} key")
+                plain_key = str.__str__(key)
+                if plain_key in plain_keys:
+                    raise ValueError(f"{label} has duplicate key {plain_key!r}")
+                plain_keys.add(plain_key)
+                _reject_surrogates(plain_key, f"{label} key")
                 stack.append(item)
         elif isinstance(node, list):
-            stack.extend(node)
+            stack.extend(
+                list.__getitem__(node, index) for index in range(list.__len__(node))
+            )
         elif isinstance(node, bool) or node is None:
             pass
         elif isinstance(node, int):
-            if node.bit_length() > _MAX_INT_BITS:
+            if int.__int__(node).bit_length() > _MAX_INT_BITS:
                 raise ValueError(f"{label} integer is too large to represent")
         elif isinstance(node, str):
-            _reject_surrogates(node, f"{label} string")
+            _reject_surrogates(str.__str__(node), f"{label} string")
         elif isinstance(node, float):
-            if not math.isfinite(node):
+            if not math.isfinite(float.__float__(node)):
                 raise ValueError(f"{label} numbers must be finite")
         else:
             raise TypeError(
@@ -266,27 +277,37 @@ def _strict_json_copy(value: Any, label: str = "payload") -> dict[str, Any]:
         node = stack.pop()
         if isinstance(node, (dict, list)):
             order.append(node)
-            stack.extend(node.values() if isinstance(node, dict) else node)
+            if isinstance(node, dict):
+                stack.extend(item for _key, item in dict.items(node))
+            else:
+                stack.extend(
+                    list.__getitem__(node, index) for index in range(list.__len__(node))
+                )
 
     def plain(item: Any) -> Any:
-        # Scalar subclasses (str/int/float) serialize as plain
-        # JSON scalars; keeping the subclass made the returned
-        # record differ in type from the stored one.
+        # Underlying values only: str()/int()/float() honor
+        # subclass overrides, so a scalar could be checked as
+        # one value and stored as another.
         if isinstance(item, bool) or item is None:
             return item
         if isinstance(item, str):
-            return str(item)
+            return str.__str__(item)
         if isinstance(item, int):
-            return int(item)
+            return int.__int__(item)
         if isinstance(item, float):
-            return float(item)
+            return float.__float__(item)
         return copies[id(item)]
 
     for node in reversed(order):
         if isinstance(node, dict):
-            copies[id(node)] = {str(key): plain(item) for key, item in node.items()}
+            copies[id(node)] = {
+                str.__str__(key): plain(item) for key, item in dict.items(node)
+            }
         else:
-            copies[id(node)] = [plain(item) for item in node]
+            copies[id(node)] = [
+                plain(list.__getitem__(node, index))
+                for index in range(list.__len__(node))
+            ]
     return copies[id(value)]
 
 
