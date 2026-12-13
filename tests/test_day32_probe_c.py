@@ -295,3 +295,34 @@ def test_render_carries_provenance_hashes_dates_attribution():
         "2026-03-04",
     ):
         assert needle in text, needle
+
+
+def test_thesis_report_flags_validated_assumption_on_challenged_evidence():
+    from world.handoff import Assumption
+
+    state = AgentState(
+        objective="o",
+        decisions=[Decision(text="d", id="d1", status="accepted", evidence_ids=["e2"])],
+        evidence=[
+            Evidence(claim="x", id="e1", observed_at=FRESH),
+            Evidence(claim="y", id="e2", observed_at=FRESH),
+            Evidence(
+                claim="no",
+                id="e3",
+                stance="contradicts",
+                challenges="e1",
+                observed_at=FRESH,
+            ),
+        ],
+        assumptions=[
+            Assumption(
+                text="a",
+                id="a1",
+                confidence="high",
+                status="validated",
+                validated_by="e1",
+            )
+        ],
+    )
+    report = thesis_challenge_report(state)
+    assert report["challenged_assumptions"] == ["a1"]
