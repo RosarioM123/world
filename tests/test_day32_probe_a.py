@@ -141,3 +141,51 @@ def test_reimport_same_export_does_not_duplicate_history(tmp_path):
     rc = cli.main(["--dir", str(dst), "import", "dstw", "--file", str(exp)])
     assert rc == 0
     assert World("dstw", dir=str(dst)).history() == first
+
+
+def test_idempotency_race_rejudges_against_moved_state(tmp_path):
+    import threading
+
+    from world.core import InvariantViolation
+    from world.invariants import monotonic
+
+    entered = threading.Event()
+    release = threading.Event()
+    armed = {"on": False}
+
+    def gate(old, new):
+        if armed["on"] and new.get("x") == 5:
+            entered.set()
+            release.wait(5)
+
+    d = str(tmp_path)
+    w = World("w", dir=d, invariants=[gate, monotonic("x")])
+    assert w.update({"x": 5}, idempotency_key="K") == 1
+    armed["on"] = True
+    result = {}
+
+    def retry():
+        try:
+            result["seq"] = World(
+                "w", dir=d, invariants=[gate, monotonic("x")]
+            ).update({"x": 5}, idempotency_key="K")
+        except Exception as e:  # noqa: BLE001 - asserted below
+            result["err"] = e
+
+    t = threading.Thread(target=retry)
+    t.start()
+    assert entered.wait(5)
+    armed["on"] = False
+    assert World("w", dir=d, invariants=[monotonic("x")]).update({"x": 10}) == 2
+    release.set()
+    t.join(5)
+    assert not t.is_alive()
+    # Sequential equivalent rejects and records REJECTED evidence;
+    # the racing retry must do the same, not dedupe past judgment.
+    assert isinstance(result.get("err"), InvariantViolation)
+    history = World("w", dir=d).history()
+    assert [(h["seq"], h["status"]) for h in history] == [
+        (1, "COMMITTED"),
+        (2, "COMMITTED"),
+        (3, "REJECTED"),
+    ]
