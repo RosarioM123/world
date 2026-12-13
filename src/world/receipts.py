@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import threading
 import time
 import unicodedata
@@ -667,6 +668,15 @@ class SqliteReceiptStore:
 
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
+        # Receipt bodies are external-outcome evidence; the world
+        # DB is 0o600 and the store must not be group-readable
+        # beside it. Pre-create private, tighten existing.
+        try:
+            fd = os.open(self._path, os.O_CREAT | os.O_RDWR, 0o600)
+            os.close(fd)
+            os.chmod(self._path, 0o600)
+        except OSError:
+            pass
         # RLock: record() re-enters get() on the conflict path.
         self._lock = threading.RLock()
         self._closed = False
@@ -698,6 +708,11 @@ class SqliteReceiptStore:
                 "recorded_at REAL NOT NULL)"
             )
             self._conn.commit()
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.chmod(str(self._path) + suffix, 0o600)
+                except OSError:
+                    pass
         except BaseException:
             self._conn.close()
             self._closed = True
