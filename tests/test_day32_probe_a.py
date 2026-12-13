@@ -189,3 +189,21 @@ def test_idempotency_race_rejudges_against_moved_state(tmp_path):
         (2, "COMMITTED"),
         (3, "REJECTED"),
     ]
+
+
+def test_idempotency_payload_includes_actor_and_note(tmp_path):
+    from world.core import IdempotencyConflictError
+
+    w = World("wi", dir=str(tmp_path))
+    assert w.update({"x": 1}, actor="alice", note="first", idempotency_key="K") == 1
+    # Identical replay still dedupes.
+    assert w.update({"x": 1}, actor="alice", note="first", idempotency_key="K") == 1
+    # Same state under a different actor or note is a different
+    # payload: returning seq 1 silently drops the attribution.
+    with pytest.raises(IdempotencyConflictError):
+        w.update({"x": 1}, actor="mallory", note="first", idempotency_key="K")
+    with pytest.raises(IdempotencyConflictError):
+        w.update({"x": 1}, actor="alice", note="second", idempotency_key="K")
+    with pytest.raises(IdempotencyConflictError):
+        w.update({"x": 1}, actor=None, note="first", idempotency_key="K")
+    assert len(w.history()) == 1
