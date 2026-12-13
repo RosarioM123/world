@@ -1062,8 +1062,8 @@ def cmd_import(args: argparse.Namespace) -> int:
                 ) from None
         else:
             continue
-        envelopes = _envelopes_at_field(state, record["field"])
-        if not any(str(env.get("key_id")) == record["key_id"] for env in envelopes):
+        linked = _envelopes_at_field(state, record["field"])
+        if not any(str(env.get("key_id")) == record["key_id"] for env in linked):
             raise ValueError(
                 f"field key {record['key_id']!r}: no envelope for this "
                 f"key at field {record['field']!r} in seq "

@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from world import cli, fieldcrypto as fc
+from world import cli
+from world import fieldcrypto as fc
 from world.core import World, _canonical, _row_hash
 from world.ed25519 import create_keypair
 
@@ -34,42 +35,42 @@ def _rebuild_table(path, table, ddl):
     [
         (
             "checkpoints",
-            "CREATE TABLE checkpoints (name TEXT PRIMARY KEY"
+            ("CREATE TABLE checkpoints (name TEXT PRIMARY KEY"
             " ON CONFLICT REPLACE, seq INTEGER NOT NULL"
             " REFERENCES versions(seq), timestamp TEXT NOT NULL,"
-            " pinned_hash TEXT)",
+            " pinned_hash TEXT)"),
         ),
         (
             "checkpoints",
-            "CREATE TABLE checkpoints (name TEXT PRIMARY KEY"
+            ("CREATE TABLE checkpoints (name TEXT PRIMARY KEY"
             " ON/**/CONFLICT/**/IGNORE, seq INTEGER NOT NULL"
             " REFERENCES versions(seq), timestamp TEXT NOT NULL,"
-            " pinned_hash TEXT)",
+            " pinned_hash TEXT)"),
         ),
         (
             "idempotency",
-            "CREATE TABLE idempotency (key TEXT PRIMARY KEY"
+            ("CREATE TABLE idempotency (key TEXT PRIMARY KEY"
             " ON  CONFLICT\nREPLACE, seq INTEGER NOT NULL"
-            " REFERENCES versions(seq))",
+            " REFERENCES versions(seq))"),
         ),
         (
             "versions",
-            "CREATE TABLE versions (seq INTEGER PRIMARY KEY DESC,"
+            ("CREATE TABLE versions (seq INTEGER PRIMARY KEY DESC,"
             " timestamp TEXT NOT NULL, actor TEXT,"
             " note TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,"
             " status TEXT NOT NULL DEFAULT 'COMMITTED'"
             " CHECK (status IN ('COMMITTED','REJECTED')),"
-            " prev_hash TEXT NOT NULL, hash TEXT NOT NULL)",
+            " prev_hash TEXT NOT NULL, hash TEXT NOT NULL)"),
         ),
         (
             "versions",
-            "CREATE TABLE versions (seq INTEGER, timestamp TEXT NOT NULL,"
+            ("CREATE TABLE versions (seq INTEGER, timestamp TEXT NOT NULL,"
             " actor TEXT, note TEXT NOT NULL DEFAULT '',"
             " state TEXT NOT NULL, status TEXT NOT NULL"
             " DEFAULT 'COMMITTED'"
             " CHECK (status IN ('COMMITTED','REJECTED')),"
             " prev_hash TEXT NOT NULL, hash TEXT NOT NULL,"
-            " PRIMARY KEY (seq DESC))",
+            " PRIMARY KEY (seq DESC))"),
         ),
     ],
 )
@@ -280,7 +281,7 @@ def test_legacy_migration_concurrent_open(tmp_path):
         errors = []
         barrier = threading.Barrier(8)
 
-        def open_world():
+        def open_world(barrier=barrier, base=base, errors=errors):
             barrier.wait()
             try:
                 World("w", dir=base)

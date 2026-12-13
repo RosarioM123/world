@@ -1151,7 +1151,7 @@ def _parse_tip_fields(
         return None
     if not _is_canonical_hex_hash(tip_hash):
         return None
-    if re.fullmatch(r"[0-9a-f]{%d}" % sig_hex_len, sig) is None:
+    if re.fullmatch(rf"[0-9a-f]{{{sig_hex_len}}}", sig) is None:
         return None
     # Surrogate fields crashed the message encoding in verify
     # instead of returning False for a malformed tip.
