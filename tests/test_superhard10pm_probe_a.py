@@ -204,3 +204,24 @@ def test_fieldcrypto_rejects_noncanonical_encodings(world):
     record["wrapped_key"] = '{"__enc":"bogus",' + json.dumps(wrapped)[1:]
     with pytest.raises(ValueError, match="wrapped_key"):
         world.store_field_keys([record], seq=1)
+
+
+def test_canon_equal_deep_values_do_not_leak_recursion_error():
+    from world.invariants import InvariantViolation, immutable_fields
+
+    def deep(n, value):
+        node = value
+        for _ in range(n):
+            node = {"a": node}
+        return {"root": node}
+
+    # Equal deep values pass; a changed leaf is a clean violation,
+    # never a raw RecursionError from the equality fallback.
+    immutable_fields("root")(deep(12000, 1), deep(12000, 1))
+    with pytest.raises(InvariantViolation):
+        immutable_fields("root")(deep(12000, 1), deep(12000, 2))
+    # Type distinctions the canonical form exists for still hold.
+    with pytest.raises(InvariantViolation):
+        immutable_fields("root")({"root": 1}, {"root": True})
+    with pytest.raises(InvariantViolation):
+        immutable_fields("root")({"root": 1}, {"root": 1.0})

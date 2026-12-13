@@ -407,15 +407,37 @@ def _diff_values(old: Any, new: Any, prefix: str, out: list[dict[str, Any]]) -> 
 
 
 def _canon_equal(a: Any, b: Any) -> bool:
-    """Canonical-JSON equality: 1, True, and 1.0 are distinct values."""
-    if a is b:
-        return True
-    try:
-        return json.dumps(
-            a, sort_keys=True, separators=(",", ":"), allow_nan=False
-        ) == json.dumps(b, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    except (TypeError, ValueError, RecursionError):
-        return type(a) is type(b) and a == b
+    """Canonical-JSON equality: 1, True, and 1.0 are distinct values.
+
+    Plain ``==`` equates them, so a type-changing edit was invisible
+    to immutable_fields/respect_locks. JSON text distinguishes them.
+    Iterative structural comparison: the json.dumps form recursed
+    out on very deep values and the ``==`` fallback recursed too,
+    leaking a raw RecursionError instead of a verdict.
+    """
+    stack = [(a, b)]
+    while stack:
+        left, right = stack.pop()
+        if left is right:
+            continue
+        if type(left) is not type(right):
+            return False
+        if isinstance(left, dict):
+            if len(left) != len(right) or set(left) != set(right):
+                return False
+            stack.extend((left[key], right[key]) for key in left)
+        elif isinstance(left, list):
+            if len(left) != len(right):
+                return False
+            stack.extend(zip(left, right, strict=True))
+        elif isinstance(left, float):
+            # repr distinguishes -0.0 from 0.0 as JSON text does;
+            # NaN is unequal to everything, including itself.
+            if left != left or right != right or repr(left) != repr(right):
+                return False
+        elif left != right:
+            return False
+    return True
 
 
 def cmd_blame(args: argparse.Namespace) -> int:
