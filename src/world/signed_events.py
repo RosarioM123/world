@@ -127,11 +127,10 @@ def _is_canonical_signature(value: Any) -> bool:
     spaced or uppercased signature verified as the same evidence
     under a different spelling. Canonical form only.
     """
-    return (
-        isinstance(value, str)
-        and len(value) == 128
-        and all(char in _HEX for char in value)
-    )
+    if not isinstance(value, str):
+        return False
+    plain = _plain_str(value)
+    return len(plain) == 128 and all(char in _HEX for char in plain)
 
 
 def _require_hash(name: str, value: Any) -> str:
@@ -419,8 +418,13 @@ class SignedEvent:
             raise TypeError("signature_hex must be a string")
         # Signature shape is deliberately not rejected here: a
         # garbage signature is evidence that must verify False,
-        # not a construction error (established contract).
-        object.__setattr__(self, "signature_hex", _plain_str(signature).lower())
+        # not a construction error (established contract). It is
+        # stored exactly as given, never lowercased: canonical
+        # lowercase hex is the only spelling that verifies, in
+        # the constructor, from_dict, and rotation certificates
+        # alike. Uppercase or spaced spellings verify False here
+        # and raise in from_dict.
+        object.__setattr__(self, "signature_hex", _plain_str(signature))
         if self.world_id is not None:
             object.__setattr__(
                 self, "world_id", _require_str("world_id", self.world_id)
@@ -854,9 +858,14 @@ def verify_rotation_certificate(
             or actor_id != _plain_str(expected_actor_id)
         ):
             return False
-        if not isinstance(expected_old_public_key_hex, str) or any(
-            char.isspace() for char in expected_old_public_key_hex
+        if not isinstance(expected_old_public_key_hex, str):
+            return False
+        expected_old_public_key_hex = _plain_str(expected_old_public_key_hex)
+        if any(char.isspace() for char in expected_old_public_key_hex) or (
+            expected_old_public_key_hex != expected_old_public_key_hex.lower()
         ):
+            # Canonical lowercase hex for the expected key too,
+            # matching every certificate field.
             return False
         old_key = bytes.fromhex(expected_old_public_key_hex)
         if len(old_key) != 32:
@@ -866,6 +875,7 @@ def verify_rotation_certificate(
         new_key_raw = certificate["new_public_key_hex"]
         if not isinstance(new_key_raw, str):
             return False
+        new_key_raw = _plain_str(new_key_raw)
         if any(c.isspace() for c in new_key_raw):
             return False
         # Canonical lowercase hex for both key fields, matching

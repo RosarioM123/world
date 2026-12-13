@@ -523,3 +523,44 @@ def test_ed25519_byte_length_not_element_count():
     # A genuine 32-byte memoryview still works.
     assert ed25519.publickey(memoryview(SK1)) == PK1
     assert ed25519.checkvalid(memoryview(signature), b"m", memoryview(PK1))
+
+
+# Bug 25: consistent signature canonicalization.
+def test_signature_canonicalization_consistent():
+    event = sign_event(actor_id="alice", secret_key=SK1, event_type="t",
+                       payload={}, prev_hash=GENESIS_PREV_HASH, timestamp="t1")
+    # Constructor does not silently lowercase: uppercase is
+    # non-canonical evidence that verifies False, matching
+    # from_dict rejecting the same spelling.
+    upper = SignedEvent(actor_id="alice", event_type="t", payload={},
+                        prev_hash=GENESIS_PREV_HASH, timestamp="t1",
+                        signature_hex=event.signature_hex.upper())
+    assert upper.signature_hex == event.signature_hex.upper()
+    assert verify_event(upper, PK1) is False
+    record = event.to_dict()
+    record["signature_hex"] = event.signature_hex.upper()
+    with pytest.raises(ValueError):
+        SignedEvent.from_dict(record)
+    spaced = SignedEvent(actor_id="alice", event_type="t", payload={},
+                         prev_hash=GENESIS_PREV_HASH, timestamp="t1",
+                         signature_hex="ab " * 42 + "ab")
+    assert verify_event(spaced, PK1) is False
+    with pytest.raises(ValueError):
+        SignedEvent.from_dict(spaced.to_dict())
+    # Rotation certificates: every hex field canonical lowercase,
+    # including the expected old key argument.
+    cert = make_rotation_certificate(actor_id="alice", old_secret_key=SK1,
+                                     new_public_key_hex=PK2.hex(),
+                                     timestamp="t1")
+    assert verify_rotation_certificate(cert, PK1.hex()) is True
+    assert verify_rotation_certificate(cert, PK1.hex().upper()) is False
+    upper_cert = dict(cert)
+    upper_cert["signature_hex"] = cert["signature_hex"].upper()
+    assert verify_rotation_certificate(upper_cert, PK1.hex()) is False
+    upper_new = dict(cert)
+    upper_new["new_public_key_hex"] = PK2.hex().upper()
+    assert verify_rotation_certificate(upper_new, PK1.hex()) is False
+    with pytest.raises(ValueError):
+        make_rotation_certificate(actor_id="alice", old_secret_key=SK1,
+                                  new_public_key_hex=PK2.hex().upper(),
+                                  timestamp="t1")
