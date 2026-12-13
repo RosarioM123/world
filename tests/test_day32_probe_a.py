@@ -53,3 +53,76 @@ def test_tip_verify_catches_earlier_row_tamper(tmp_path):
     tip = w.sign_tip(key)
     _tamper_state(w, 1, '{"n":999}')
     assert w.verify_tip(key, tip) is False
+
+
+def _export(tmp_path, name="srcw"):
+    import os
+
+    from world import cli
+
+    src = tmp_path / "src"
+    w = World(name, dir=str(src))
+    w.update({"balance": 100}, actor="alice")
+    w.update({"balance": 200}, actor="alice")
+    w.checkpoint("cp")
+    exp = tmp_path / "exp.jsonl"
+    assert cli.main(["--dir", str(src), "export", name, "--file", str(exp)]) == 0
+    return exp
+
+
+def test_import_refuses_tampered_export_state(tmp_path):
+    import json
+
+    from world import cli
+
+    exp = _export(tmp_path)
+    lines = [json.loads(line) for line in exp.read_text().splitlines()]
+    for row in lines:
+        if row.get("status") == "COMMITTED" and row.get("seq") == 1:
+            row["state"] = {"balance": 999999}
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text("\n".join(json.dumps(r) for r in lines) + "\n")
+    dst = tmp_path / "dst"
+    assert cli.main(["--dir", str(dst), "import", "dstw", "--file", str(bad)]) != 0
+    assert World("dstw", dir=str(dst)).version == 0
+    assert World("dstw", dir=str(dst)).history() == []
+
+
+def test_import_refuses_tampered_export_actor_and_dropped_hash(tmp_path):
+    import json
+
+    from world import cli
+
+    exp = _export(tmp_path)
+    lines = [json.loads(line) for line in exp.read_text().splitlines()]
+    for row in lines:
+        if row.get("status") == "COMMITTED":
+            row["actor"] = "mallory"
+    bad = tmp_path / "bad2.jsonl"
+    bad.write_text("\n".join(json.dumps(r) for r in lines) + "\n")
+    dst = tmp_path / "dst2"
+    assert cli.main(["--dir", str(dst), "import", "dstw", "--file", str(bad)]) != 0
+    assert World("dstw", dir=str(dst)).history() == []
+
+    lines = [json.loads(line) for line in exp.read_text().splitlines()]
+    for row in lines:
+        if row.get("status") == "COMMITTED":
+            row.pop("hash", None)
+            row["state"] = {"balance": 999999}
+    bad3 = tmp_path / "bad3.jsonl"
+    bad3.write_text("\n".join(json.dumps(r) for r in lines) + "\n")
+    dst3 = tmp_path / "dst3"
+    assert cli.main(["--dir", str(dst3), "import", "dstw", "--file", str(bad3)]) != 0
+    assert World("dstw", dir=str(dst3)).history() == []
+
+
+def test_reimport_same_export_does_not_duplicate_history(tmp_path):
+    from world import cli
+
+    exp = _export(tmp_path)
+    dst = tmp_path / "dst"
+    assert cli.main(["--dir", str(dst), "import", "dstw", "--file", str(exp)]) == 0
+    first = World("dstw", dir=str(dst)).history()
+    rc = cli.main(["--dir", str(dst), "import", "dstw", "--file", str(exp)])
+    assert rc != 0
+    assert World("dstw", dir=str(dst)).history() == first
