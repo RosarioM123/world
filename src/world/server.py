@@ -82,7 +82,23 @@ async def _read_body(
     and a body nested too deeply for the JSON parser is a 400, not a
     500 (Prompt 8: an unbounded body and a 120 KB 20,000-level body
     both faulted the server before this guard).
+
+    The Content-Type must be application/json (415 otherwise). A
+    cross-origin "simple request" needs no CORS preflight only for
+    text/plain, form-urlencoded, and multipart bodies, so without
+    this check any web page could blind-write to an unauthenticated
+    local-dev server; requiring JSON forces a preflight the server
+    never approves. Read routes are unaffected.
     """
+    media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if media_type != "application/json":
+        return JSONResponse(
+            status_code=415,
+            content={
+                "error": "unsupported_media_type",
+                "detail": "write routes require Content-Type application/json",
+            },
+        )
     # Reject on the declared length before reading any body bytes, so
     # an oversized upload is refused up front; the streaming cap below
     # covers chunked or lying clients, aborting as soon as the cap is
