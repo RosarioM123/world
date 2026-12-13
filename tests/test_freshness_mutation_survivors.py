@@ -229,14 +229,16 @@ def test_contested_or_disputed_claim_triggers_despite_fresh_support():
 
 
 def test_decision_trigger_not_duplicated_unless_direct_citation_adds():
-    # Kills direct-support/direct-missing mutants (lines 296,
-    # 302): claim trigger alone names the decision; a direct
-    # supporting or missing citation is new information and emits
-    # a decision trigger as well.
+    # Kills direct-support mutants (lines 296, 302): the claim
+    # trigger alone names the decision; a direct supporting or
+    # missing citation is new information and emits a decision
+    # trigger as well, while a direct context citation does not.
     stale = _ev("e-stale", age_hours=24 * 30, valid_days=-1)
+    undated = Evidence(claim="undated", id="e-undated")
+    context = _ev("e-context", stance="context")
     base = AgentState(
         objective="x",
-        evidence=[stale, _ev("e1")],
+        evidence=[stale, undated, context],
         claims=[Claim(text="c", id="c1", evidence_ids=["e-stale"])],
         decisions=[Decision(text="d", id="d1", claim_ids=["c1"])],
     )
@@ -244,10 +246,30 @@ def test_decision_trigger_not_duplicated_unless_direct_citation_adds():
     assert [t["subject_kind"] for t in triggers] == ["claim"]
     assert triggers[0]["decision_ids"] == ["d1"]
 
-    base.decisions[0].evidence_ids = ["e1"]
-    kinds = [t["subject_kind"] for t in _triggers(base)]
-    assert kinds == ["claim", "decision"]
+    base.decisions[0].evidence_ids = ["e-context"]
+    assert [t["subject_kind"] for t in _triggers(base)] == ["claim"]
+
+    base.decisions[0].evidence_ids = ["e-undated"]
+    assert [t["subject_kind"] for t in _triggers(base)] == ["claim", "decision"]
 
     base.decisions[0].evidence_ids = ["ghost"]
-    kinds = [t["subject_kind"] for t in _triggers(base)]
-    assert kinds == ["claim", "decision"]
+    assert [t["subject_kind"] for t in _triggers(base)] == ["claim", "decision"]
+
+
+def test_missing_claim_supporting_list_excludes_context():
+    # Kills supporting-list mutants at line 296: only supporting
+    # evidence is listed on the missing-claim verdict.
+    state = AgentState(
+        objective="x",
+        evidence=[_ev("e1"), _ev("e2", stance="context")],
+        decisions=[
+            Decision(
+                text="d",
+                id="d1",
+                evidence_ids=["e1", "e2"],
+                claim_ids=["ghost"],
+            )
+        ],
+    )
+    triggers = _triggers(state)
+    assert triggers[0]["evidence_ids"] == ["e1"]
