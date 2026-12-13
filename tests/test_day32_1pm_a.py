@@ -288,3 +288,20 @@ def test_cli_list_only_usable_world_names(tmp_path, capsys):
     # a.b and .hidden are not valid world names (every other
     # command refuses them), so listing them as worlds misleads.
     assert json.loads(capsys.readouterr().out) == ["real"]
+
+
+def test_world_db_path_directory_or_symlink_refused(tmp_path):
+    (tmp_path / "dirworld.db").mkdir()
+    (tmp_path / "dirworld.db").chmod(0o755)
+    with pytest.raises(ValueError, match="not a regular file"):
+        World("dirworld", dir=str(tmp_path))
+    # Opening must not chmod the planted directory either.
+    assert stat.S_IMODE((tmp_path / "dirworld.db").stat().st_mode) == 0o755
+    victim = tmp_path / "victim.txt"
+    victim.write_text("hello")
+    victim.chmod(0o644)
+    (tmp_path / "linkworld.db").symlink_to(victim)
+    with pytest.raises(ValueError, match="symlink"):
+        World("linkworld", dir=str(tmp_path))
+    assert victim.read_text() == "hello"
+    assert stat.S_IMODE(victim.stat().st_mode) == 0o644

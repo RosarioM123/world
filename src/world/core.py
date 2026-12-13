@@ -1269,6 +1269,27 @@ def _tighten_mode(path: Path, mode: int) -> None:
         pass
 
 
+def _check_db_file(path: Path) -> None:
+    """Refuse a symlinked or non-regular database/sidecar path.
+
+    A planted symlink at <name>.db made open chmod the target
+    0o600 and hand it to sqlite; a directory there was chmodded
+    0o600 and surfaced as a raw OperationalError. The storage
+    dir itself may be a symlink (common for tmp dirs); the
+    database file and its WAL/SHM/journal sidecars may not.
+    This is a check at open/connect time, not a race-proof
+    boundary against a local attacker swapping files mid-open.
+    """
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return
+    if stat.S_ISLNK(info.st_mode):
+        raise ValueError(f"refusing to open world database through symlink {path}")
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"world database path is not a regular file: {path}")
+
+
 class World:
     """A named, durable unit of work-state.
 
@@ -1336,6 +1357,7 @@ class World:
         # dir too, not only one we just created.
         _tighten_mode(base, 0o700)
         self._path = base / f"{name}.db"
+        _check_db_file(self._path)
         if not self._path.exists():
             try:
                 # Create the db file 0o600 before sqlite opens it,
@@ -1462,6 +1484,8 @@ class World:
         return self._path
 
     def _connect(self, *, _require_tables: bool = True) -> sqlite3.Connection:
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            _check_db_file(Path(f"{self._path}{suffix}"))
         cx = sqlite3.connect(self._path)
         # Set the busy timeout before anything that can block on a
         # write lock (journal_mode included): the Python default is
