@@ -154,3 +154,65 @@ def test_update_encrypted_refuses_unescrowed_preencrypted_envelope(tmp_path):
     bad = dict(own_state["s"], extra=1)
     with pytest.raises(ValueError, match="malformed envelope"):
         w.update_encrypted(MASTER, {"t": bad, "s": "y"}, ["s"])
+
+
+def test_decrypt_fields_rejects_key_fp_mismatch(tmp_path):
+    import copy
+
+    from world import fieldcrypto
+    from world.core import World
+
+    w = World("w", dir=str(tmp_path))
+    w.update_encrypted(MASTER, {"s": "v"}, ["s"])
+    state = copy.deepcopy(w.state())
+    state["s"]["key_fp"] = "0" * 16
+    with pytest.raises(fieldcrypto.DecryptionError, match="key_fp"):
+        w.decrypt_fields(MASTER, state)
+
+
+def test_new_envelope_transplant_to_same_name_other_world_id_fails(tmp_path):
+    import copy
+
+    from world import fieldcrypto
+    from world.core import World
+
+    a = World("same", dir=str(tmp_path / "a"))
+    a.update_encrypted(MASTER, {"s": "v"}, ["s"])
+    b = World("same", dir=str(tmp_path / "b"))
+    assert a.world_id != b.world_id
+    b.store_field_keys(a.field_keys())
+    # AAD binds the world_id, not just the name: the transplanted
+    # envelope must not authenticate in the other world even with
+    # the escrowed key copied over.
+    with pytest.raises(fieldcrypto.DecryptionError):
+        b.decrypt_fields(MASTER, copy.deepcopy(a.state()))
+    assert a.decrypt_fields(MASTER, a.state()) == {"s": "v"}
+
+
+def test_legacy_name_bound_envelope_still_decrypts_in_original_world(tmp_path):
+    import json as _json
+
+    from world import fieldcrypto
+    from world.core import World
+
+    w = World("legacy", dir=str(tmp_path))
+    data_key = b"d" * 32
+    key_id = "legacykey1"
+    aad = f"legacy:s:{key_id}".encode()  # pre-world_id AAD form
+    env = fieldcrypto.encrypt(data_key, fieldcrypto.encode_value("old"), aad)
+    env["key_id"] = key_id
+    env["key_fp"] = fieldcrypto.key_fingerprint(data_key)
+    wrapped = fieldcrypto.encrypt(MASTER, data_key, f"wrap:{key_id}".encode())
+    w.store_field_keys(
+        [
+            {
+                "key_id": key_id,
+                "seq": None,
+                "field": "s",
+                "wrapped_key": _json.dumps(wrapped),
+                "key_fp": fieldcrypto.key_fingerprint(data_key),
+                "created_at": "2026-01-01T00:00:00+00:00",
+            }
+        ]
+    )
+    assert w.decrypt_fields(MASTER, {"s": env}) == {"s": "old"}

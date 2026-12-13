@@ -501,13 +501,14 @@ def cmd_export(args: argparse.Namespace) -> int:
     """Dump every proposal row as JSONL (committed and rejected).
 
     The first line names the source world; wrapped field keys follow
-    the rows as ``{"type": "field_key", ...}`` lines, so an import into
-    a world with the same name restores decryptability. The wrapped
+    the rows as ``{"type": "field_key", ...}`` lines, so an import that
+    restores this world's identity restores decryptability. The wrapped
     keys are useless without the master key, which is never stored in
     the world and must be carried separately. Envelopes are bound to
-    this world's name (AAD), so importing into a differently named
-    world keeps the ciphertext but decryption fails authentication
-    there by design; see ``cmd_import``.
+    this world's world_id (AAD; legacy envelopes to its name), so
+    importing into a world with a different identity keeps the
+    ciphertext but decryption fails authentication there by design;
+    see ``cmd_import``.
     """
     w = _world(args)
     if args.file and args.file != "-":
@@ -582,12 +583,13 @@ def cmd_import(args: argparse.Namespace) -> int:
     Escrowed field keys from the export are stored alongside the
     replay, each re-tagged with the new seq of the first imported
     version whose state holds its envelope, so encrypted fields stay
-    decryptable when the target world has the same name as the source
-    (envelopes are bound to the source world name). Two warnings, both
-    on stderr, cover the cases where decryptability does not survive:
+    decryptable when the target restores the source identity (a fresh
+    target adopts the source world_id; envelopes are bound to it, and
+    legacy envelopes to the source name). Two warnings, both on
+    stderr, cover the cases where decryptability does not survive:
     an imported envelope with no escrowed key (the export predates
     key export, or the field was redacted in the source), and an
-    import into a differently named world.
+    import into a world whose identity differs from the source.
     """
     text = _read_input(args.file, max_bytes=args.max_input_bytes)
     source_name: str | None = None
@@ -827,12 +829,22 @@ def cmd_import(args: argparse.Namespace) -> int:
             " predates key export, or the field was redacted in the source)",
             file=sys.stderr,
         )
-    if source_name is not None and source_name != w.name and envelopes:
+    identity_restored = (
+        source_world_id is not None and source_world_id == w.world_id
+    )
+    if envelopes and not identity_restored and (
+        source_world_id is not None
+        or (source_name is not None and source_name != w.name)
+    ):
+        # New envelopes bind the source world_id and legacy ones
+        # the source name; with neither restored here they will
+        # not decrypt. A fresh target adopts the world_id, so a
+        # differently named restore still decrypts and stays quiet.
         print(
             f"warning: this export is from world {source_name!r} but this"
-            f" world is {w.name!r}; encrypted fields are bound to the"
-            " source world name and will not decrypt here. Import into a"
-            f" world named {source_name!r} to restore them.",
+            f" world is {w.name!r} with a different identity; encrypted"
+            " fields are bound to the source world and will not"
+            " decrypt here. Import into a fresh world to restore them.",
             file=sys.stderr,
         )
     summary = f"imported {imported} versions, skipped {skipped} rejected"

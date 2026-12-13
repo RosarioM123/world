@@ -2459,8 +2459,24 @@ class World:
     # Per-field encryption and cryptographic redaction.
     # ------------------------------------------------------------------
 
+    def _enc_aad(self, field: str, key_id: str) -> bytes:
+        # Bound to the persistent world_id, not the name: two
+        # worlds can share a name (different directories), and a
+        # name-bound envelope transplanted between them, escrowed
+        # key and all, used to decrypt. JSON list form keeps the
+        # field/key_id boundary unambiguous.
+        return b"world-field-aad-v2:" + json.dumps(
+            [self._world_id, field, key_id], separators=(",", ":")
+        ).encode()
+
     @staticmethod
-    def _enc_aad(name: str, field: str, key_id: str) -> bytes:
+    def _enc_aad_legacy(name: str, field: str, key_id: str) -> bytes:
+        # Pre-world_id AAD. Decrypt-only fallback so envelopes
+        # written before the binding change still read in their
+        # original world; new envelopes never use it. A legacy
+        # envelope transplanted to a same-named world still
+        # authenticates there: that weakness is exactly what the
+        # new binding removes going forward.
         return f"{name}:{field}:{key_id}".encode()
 
     def encrypt_fields(
@@ -2534,7 +2550,7 @@ class World:
                 continue
             data_key = secrets.token_bytes(32)
             key_id = secrets.token_hex(8)
-            aad = self._enc_aad(self._name, field, key_id)
+            aad = self._enc_aad(field, key_id)
             env = _fieldcrypto.encrypt(data_key, _fieldcrypto.encode_value(value), aad)
             env["key_id"] = key_id
             env["key_fp"] = _fieldcrypto.key_fingerprint(data_key)
@@ -2764,7 +2780,8 @@ class World:
         """Unwrap a field key; raises RedactedError/DecryptionError."""
         with closing(self._connect()) as cx:
             row = cx.execute(
-                "SELECT field, wrapped_key FROM field_keys WHERE key_id = ?",
+                "SELECT field, wrapped_key, key_fp FROM field_keys"
+                " WHERE key_id = ?",
                 (key_id,),
             ).fetchone()
         if row is None:
@@ -2775,6 +2792,15 @@ class World:
             )
         master = _require_bytes_like(master_key, "master_key")
         data_key = _unwrap_wrapped_key(master, row["wrapped_key"], key_id)
+        if str(row["key_fp"]) != _fieldcrypto.key_fingerprint(data_key):
+            # The escrow record's fingerprint is what redaction
+            # receipts are verified against; if it does not match
+            # the unwrapped key, the record was tampered with or
+            # swapped, and decrypting anyway would bless it.
+            raise _fieldcrypto.DecryptionError(
+                f"escrowed key {key_id}: key_fp does not match the "
+                "unwrapped data key"
+            )
         return data_key, {"field": str(row["field"])}
 
     def decrypt_fields(
@@ -2824,11 +2850,38 @@ class World:
                     data_key, _ = self._field_data_key(master, key_id)
                 except RedactedError as e:
                     raise RedactedError(str(e), key_id=key_id, field=path) from e
-                aad = self._enc_aad(self._name, path, key_id)
+                if str(node["key_fp"]) != _fieldcrypto.key_fingerprint(data_key):
+                    # The envelope's fingerprint claims which data
+                    # key it belongs to; a mismatch means the
+                    # envelope was relabeled or paired with the
+                    # wrong escrow record. Reject instead of
+                    # decrypting under a key the envelope does not
+                    # name.
+                    raise _fieldcrypto.DecryptionError(
+                        f"field {path!r}: envelope key_fp does not match "
+                        "the unwrapped data key"
+                    )
                 try:
-                    raw = _fieldcrypto.decrypt(data_key, node, aad)
-                except _fieldcrypto.DecryptionError as e:
-                    raise _fieldcrypto.DecryptionError(f"field {path!r}: {e}") from e
+                    raw = _fieldcrypto.decrypt(
+                        data_key, node, self._enc_aad(path, key_id)
+                    )
+                except _fieldcrypto.DecryptionError:
+                    # Legacy name-bound envelopes (written before
+                    # the world_id binding) still decrypt in their
+                    # original world. A new envelope cannot pass
+                    # this fallback in a same-named foreign world:
+                    # it was authenticated under the world_id AAD,
+                    # so the legacy AAD fails its tag check.
+                    try:
+                        raw = _fieldcrypto.decrypt(
+                            data_key,
+                            node,
+                            self._enc_aad_legacy(self._name, path, key_id),
+                        )
+                    except _fieldcrypto.DecryptionError as e:
+                        raise _fieldcrypto.DecryptionError(
+                            f"field {path!r}: {e}"
+                        ) from e
                 parent[key] = _fieldcrypto.decode_value(raw)
             elif isinstance(node, dict):
                 for k, v in reversed(list(node.items())):

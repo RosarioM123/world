@@ -204,10 +204,11 @@ def test_cli_import_warns_on_orphaned_envelope(tmp_path, capsys):
         dst.decrypt_fields(MASTER, dst.state())
 
 
-def test_cli_import_warns_on_world_name_mismatch(tmp_path, capsys):
-    """C-6: keys carry, but envelopes stay bound to the source world name."""
-    from world import fieldcrypto
-
+def test_cli_import_fresh_world_adopts_identity_and_decrypts(tmp_path, capsys):
+    """Pin updated (super hard 7pm A): envelopes bind the world_id,
+    not the name, and a fresh target adopts the source world_id, so
+    a differently named restore decrypts and does not warn. The old
+    pin encoded name-bound AAD (warning plus DecryptionError)."""
     src_dir, dst_dir = str(tmp_path / "src"), str(tmp_path / "dst")
     _encrypted_world(src_dir, "vault", {"ssn": "000-00-0000"}, ["ssn"])
 
@@ -216,15 +217,31 @@ def test_cli_import_warns_on_world_name_mismatch(tmp_path, capsys):
     capsys.readouterr()
     assert cli(dst_dir, "import", "vault-copy", "--file", str(dump)) == 0
     captured = capsys.readouterr()
-    out, err = captured.out, captured.err
-    assert "imported 1 versions, skipped 0 rejected, 1 field keys" in out
-    assert "warning: this export is from world 'vault'" in err
-    assert "world is 'vault-copy'" in err
+    assert "imported 1 versions, skipped 0 rejected, 1 field keys" in captured.out
+    assert "warning" not in captured.err
 
     dst = World("vault-copy", dir=dst_dir)
     assert dst.verify()
-    # The key is escrowed, but the AAD binds the envelope to "vault".
-    assert len(dst.field_keys()) == 1
+    assert dst.decrypt_fields(MASTER, dst.state()) == {"ssn": "000-00-0000"}
+
+
+def test_cli_import_warns_on_foreign_identity(tmp_path, capsys):
+    """Import into a non-empty world with a different world_id keeps
+    the ciphertext but envelopes will not decrypt there; warn."""
+    from world import fieldcrypto
+
+    src_dir, dst_dir = str(tmp_path / "src"), str(tmp_path / "dst")
+    _encrypted_world(src_dir, "vault", {"ssn": "000-00-0000"}, ["ssn"])
+    World("vault", dir=dst_dir).update({"existing": True})
+
+    dump = tmp_path / "dump.jsonl"
+    assert cli(src_dir, "export", "vault", "--file", str(dump)) == 0
+    capsys.readouterr()
+    assert cli(dst_dir, "import", "vault", "--file", str(dump)) == 0
+    captured = capsys.readouterr()
+    assert "different identity" in captured.err
+
+    dst = World("vault", dir=dst_dir)
     with pytest.raises(fieldcrypto.DecryptionError):
         dst.decrypt_fields(MASTER, dst.state())
 
