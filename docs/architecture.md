@@ -96,7 +96,7 @@ flowchart TB
 | Signed events | `src/world/signed_events.py` | Ed25519-signed, hash-linked event chain under reserved keys, bound to a persistent world id so events cannot replay across worlds |
 | Evidence layer | `src/world/provenance.py`, `impact.py`, `freshness.py`, `research.py` | Derived views over committed snapshots: provenance queries, challenge impact propagation, evidence freshness classification, and the scripted research pilot workflow |
 | Adapters | `src/world/adapters.py` | LangGraph checkpoint and Letta memory block storage over a `World`; `world.langgraph_saver.WorldCheckpointSaver` subclasses the real `BaseCheckpointSaver`, verified against langgraph 1.3.3 and letta-client 1.12.1 (docs/FRAMEWORK_CONFORMANCE.md) |
-| Benchmarks | `src/world/benchmarks.py` | Preregistered benchmark design (24 seed tasks across four benches, fair-baseline arms, deterministic scoring, confidence intervals); no live model has run these tasks |
+| Benchmarks | `src/world/benchmarks.py` | Preregistered benchmark design (48 seed tasks across four benches, fair-baseline arms, deterministic scoring, confidence intervals); no live model has run these tasks |
 | Producers | `src/world/producers/` | Fold outside data (transcript import) into a world as versioned document updates |
 | Model checker | `spec/model_check.py` | Explicit-state checker for the commit protocol; not a runtime component |
 

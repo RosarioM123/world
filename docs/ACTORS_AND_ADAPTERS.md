@@ -73,7 +73,7 @@ Verified against the real packages 2026-12-13 (langgraph
 
 ## Benchmark design: `world.benchmarks`
 
-Preregistered instrument, no results: task schema, 24 seed tasks
+Preregistered instrument, no results: task schema, 48 seed tasks
 (HandoffBench, RecoveryBench, EvidenceBench, DriftBench across
 research, finance, software), fair-baseline arms (full history,
 summary, structured state, Mem0, Letta, LangGraph checkpointing,

@@ -198,16 +198,25 @@ reliability in general. That claim is unproven (see Limitations).
 ### Benchmarks and evaluation instruments
 
 - **The benchmark instrument is preregistered and its simulated
-  runs are labeled simulated.** Twenty-four seed tasks across
-  four benches (handoff, recovery, evidence, drift), fair-baseline
+  runs are labeled simulated.** Forty-eight seed tasks across
+  four benches (handoff, recovery, evidence, drift; preregistration
+  v2, 2026-12-13, fingerprint a61dfdb3), fair-baseline
   arms fixed in advance, dataset fingerprint pinned, bootstrap
-  and Wilson intervals instead of bare point scores, and dataset
+  and Wilson intervals instead of bare point scores, paired
+  arm comparison (paired bootstrap difference plus sign-flip
+  permutation p), a published power table (48 tasks detect about
+  a 0.10 mean-score gap at paired sd 0.25; per-bench n=12 is
+  descriptive only), and dataset
   validation that rejects duplicate task ids, duplicate
   scenarios under new labels, and duplicate ground-truth sets.
   Evidence: `docs/benchmarks/PREREGISTRATION.md`,
   `tests/test_benchmarks.py` (10 tests),
   `tests/test_benchmark_runner.py` (27 tests),
-  `tests/test_superhard_benchmark_rigor.py` (31 tests). Limit:
+  `tests/test_superhard_benchmark_rigor.py` (31 tests),
+  `tests/test_benchmark_paired.py`,
+  `tests/test_benchmark_seed_expansion.py`,
+  `tests/test_benchmark_power.py`, `tools/bench_power.py`
+  (seed 20261213). Limit:
   no model has run these tasks. There are no benchmark results,
   only an instrument and scripted simulated checks.
 - **The Prompt 4 handoff scorer resists degenerate
