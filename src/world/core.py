@@ -3683,6 +3683,7 @@ class World:
         stored as plaintext in an earlier version stays plaintext
         there: encrypt before the first write.
         """
+        _require_int(seq, "seq")
         _require_str(field, "field")
         master = _require_master_key(master_key)
         # A dotted key and a nested path can both carry an envelope
@@ -3958,10 +3959,15 @@ class World:
         claimed fully redacted while a malformed envelope sits
         there), then redacted.
         """
+        # A malformed seq type is a caller bug, as in proposal():
+        # bool/str used to be masked as "not-encrypted", which reads
+        # as a redaction answer about a real version. An unknown
+        # integer seq still reports not-encrypted.
+        _require_int(seq, "seq")
         _require_str(field, "field")
         try:
             state = self.proposal(seq)["state"]
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, ValueError):
             return "not-encrypted"
         envelopes = _envelopes_at_field(state, field)
         key_ids = []
