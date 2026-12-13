@@ -273,3 +273,31 @@ def test_langgraph_unaddressable_section_keys_rejected_on_list(world, key):
     cp = LangGraphCheckpointer(world)
     with pytest.raises((TypeError, ValueError)):
         list(cp.list())
+
+
+def test_langgraph_occ_retry_does_not_record_ghost_parent(world):
+    from world.adapters import LangGraphCheckpointer
+    from world.core import ConflictError
+
+    cp = LangGraphCheckpointer(world)
+    cfg = {"configurable": {"thread_id": "t"}}
+    cp.put(cfg, {"id": "c1"})
+    orig_update = world.update
+    fired = []
+
+    def flaky_update(doc, **kwargs):
+        if not fired:
+            fired.append(True)
+            orig_update({}, actor="other", note="concurrent delete")
+            raise ConflictError("simulated concurrent write")
+        return orig_update(doc, **kwargs)
+
+    world.update = flaky_update
+    try:
+        cp.put(cfg, {"id": "c2"})
+    finally:
+        world.update = orig_update
+    got = cp.get_tuple(cfg)
+    assert got["checkpoint"]["id"] == "c2"
+    assert got["parent_config"] is None
+    assert [x["checkpoint"]["id"] for x in cp.list(cfg)] == ["c2"]

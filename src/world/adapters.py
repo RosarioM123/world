@@ -338,6 +338,11 @@ class LangGraphCheckpointer:
         }
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
+            # Reset per attempt: on an OCC retry this closure runs
+            # again against fresh state, and a parent derived from
+            # the first attempt's tip survived into a retry whose
+            # lineage was empty, recording a ghost parent.
+            record["parent_checkpoint_id"] = config_parent
             key = _section_key(thread_id, checkpoint_ns)
             records = _validate_records(section.setdefault(key, []), thread_id)
             if config_parent is not None and all(
