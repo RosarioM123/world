@@ -630,8 +630,17 @@ def _envelope_shape_error(value: Any) -> str | None:
     key_fp. Marker-only dicts are not full envelopes and stay
     plaintext, as pinned.
     """
-    if not _fieldcrypto.is_full_envelope(value):
+    if not _fieldcrypto.is_envelope(value) or not {
+        "nonce",
+        "ct",
+        "tag",
+    } <= set(value):
         return None
+    if not _fieldcrypto.is_full_envelope(value):
+        # Crypto-complete but not well-formed: extra keys or
+        # non-canonical base64. Treating it as plaintext would
+        # double-encrypt a damaged envelope instead of refusing.
+        return "malformed envelope: not a well-formed envelope"
     keys = set(value)
     if keys != _ENVELOPE_KEYS:
         return (
