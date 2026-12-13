@@ -67,3 +67,41 @@ def test_import_invalid_checkpoint_name_refused_before_anything_lands(tmp_path):
     # A retry of the refused import must not duplicate history.
     assert main(["--dir", str(tmp_path), "import", "dst", "--file", str(export)]) == 1
     assert World("dst", dir=tmp_path).version == 0
+
+
+def test_export_is_a_snapshot_under_concurrent_writer(tmp_path):
+    import contextlib
+    import io
+    import json
+    import threading
+
+    from world.cli import main
+
+    world = World("w", dir=tmp_path)
+    world.update({"n": 0})
+    world.checkpoint("start")
+    stop = threading.Event()
+
+    def writer():
+        i = 1
+        while not stop.is_set():
+            world.update({"n": i})
+            i += 1
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    try:
+        for _ in range(150):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                assert main(["--dir", str(tmp_path), "export", "w"]) == 0
+            lines = [json.loads(line) for line in out.getvalue().splitlines()]
+            seqs = {line["seq"] for line in lines if "seq" in line and "state" in line}
+            for line in lines:
+                if line.get("type") == "checkpoint":
+                    assert line["seq"] in seqs
+                if "state" in line:
+                    assert len(line["hash"]) == 64
+    finally:
+        stop.set()
+        thread.join()

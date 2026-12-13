@@ -1866,6 +1866,64 @@ class World:
                 for r in cx.execute("SELECT seq, hash FROM versions")
             }
 
+    def _export_snapshot(self) -> dict[str, list[dict[str, Any]]]:
+        """Rows, checkpoints, and field keys from one read snapshot.
+
+        Export used to read hashes, history, proposals, checkpoints,
+        and field keys on separate connections: a concurrent writer
+        could commit between reads, producing a KeyError traceback
+        or an export whose checkpoint pinned a seq absent from the
+        exported rows. One deferred read transaction in WAL mode
+        pins a single snapshot for all three tables.
+        """
+        with closing(self._connect()) as cx:
+            cx.execute("BEGIN")
+            try:
+                version_rows = cx.execute(
+                    "SELECT seq, timestamp, actor, note, status, state, hash"
+                    " FROM versions ORDER BY seq ASC"
+                ).fetchall()
+                checkpoint_rows = cx.execute(
+                    "SELECT name, seq, timestamp, pinned_hash"
+                    " FROM checkpoints ORDER BY rowid"
+                ).fetchall()
+                key_rows = cx.execute(
+                    "SELECT key_id, seq, field, wrapped_key, key_fp,"
+                    " created_at FROM field_keys ORDER BY rowid"
+                ).fetchall()
+            finally:
+                cx.execute("ROLLBACK")
+        rows = []
+        for row in version_rows:
+            out = dict(row)
+            _require_stored_text(out["timestamp"], "timestamp")
+            _require_stored_text(out["actor"], "actor", nullable=True)
+            _require_stored_text(out["note"], "note")
+            _require_stored_text(out["status"], "status")
+            out["hash"] = _require_tip_hash(out["hash"])
+            out["state"] = _loads_state(out["state"])
+            rows.append(out)
+        checkpoints = []
+        for row in checkpoint_rows:
+            _require_stored_text(row["name"], "checkpoint name")
+            _require_stored_text(row["timestamp"], "timestamp")
+            if type(row["seq"]) is not int:
+                raise ValueError("stored checkpoint seq is not an integer")
+            if row["pinned_hash"] is not None and not isinstance(
+                row["pinned_hash"], str
+            ):
+                raise ValueError("stored pinned hash is not text")
+            checkpoints.append(dict(row))
+        field_keys = []
+        for row in key_rows:
+            out = dict(row)
+            for name in ("key_id", "field", "wrapped_key", "key_fp", "created_at"):
+                _require_stored_text(out[name], name)
+            if out["seq"] is not None and type(out["seq"]) is not int:
+                raise ValueError("stored field key seq is not an integer")
+            field_keys.append(out)
+        return {"rows": rows, "checkpoints": checkpoints, "field_keys": field_keys}
+
     def _restore_checkpoint(self, name: str, seq: int) -> bool:
         """Pin ``name`` to the committed row at ``seq`` (import path).
 

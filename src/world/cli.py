@@ -563,24 +563,20 @@ def cmd_export(args: argparse.Namespace) -> int:
             sort_keys=True,
         )
     ]
-    row_hashes = w._row_hashes()
-    lines += [
-        json.dumps(
-            {**w.proposal(r["seq"]), "hash": row_hashes[r["seq"]]},
-            sort_keys=True,
-        )
-        for r in w.history()
-    ]
+    # One read snapshot for rows, checkpoints, and field keys: a
+    # concurrent writer must not split the export across instants.
+    snapshot = w._export_snapshot()
+    lines += [json.dumps(row, sort_keys=True) for row in snapshot["rows"]]
     # Checkpoints ride along with their source pin; import
     # validates the pin against the exported row hash, then
     # re-pins to the remapped row in the new chain.
     lines += [
         json.dumps({"type": "checkpoint", **record}, sort_keys=True)
-        for record in w._checkpoint_records()
+        for record in snapshot["checkpoints"]
     ]
     lines += [
         json.dumps({"type": "field_key", **record}, sort_keys=True)
-        for record in w.field_keys()
+        for record in snapshot["field_keys"]
     ]
     text = "\n".join(lines) + ("\n" if lines else "")
     if args.file and args.file != "-":
