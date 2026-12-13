@@ -564,11 +564,7 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
         # compensating forever. Re-verifying the compensation or
         # resolving the step is the human path out.
         overall = "compensation_blocked"
-    elif (
-        failed
-        and needs_undo
-        and (saga.get("compensating") or inflight or committed_comp)
-    ):
+    elif failed and needs_undo and (inflight or committed_comp):
         overall = "compensating"
     elif failed and needs_undo:
         overall = "needs_compensation"
@@ -584,7 +580,12 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
         "completed": completed,
         "failed": failed,
         "pending": pending,
-        "uncompensatable": uncompensatable if failed else [],
+        # Mirror the plan gate: name uncompensatable steps when
+        # a step failed or compensation is under way, so status
+        # and plan never disagree about the same saga.
+        "uncompensatable": uncompensatable
+        if failed or inflight or committed_comp
+        else [],
     }
 
 
@@ -810,9 +811,11 @@ def _compensation_blocked(
     """Executed work that no new compensation transaction can undo.
 
     Either the step declared no compensation, or its compensation
-    already executed and landed in needs_review: planning a second
-    compensation could refund twice, so the saga is blocked on a
-    human re-verification, never silently compensated.
+    landed in needs_review (with a receipt it may already have
+    refunded; without one a human must still release or abort
+    it): planning a second compensation could refund twice, so
+    the saga is blocked on a human verdict, matching the blocked
+    naming in plan_compensation, never compensating forever.
     """
     for step in saga["steps"]:
         if not _executed(step_records[step["tx_id"]]):
@@ -825,7 +828,6 @@ def _compensation_blocked(
             return True
         if any(
             record.get("status") == tx.NEEDS_REVIEW
-            and record.get("receipt") is not None
             for record in _compensation_records(
                 world, saga["saga_id"], step, _step_tx_ids(saga)
             )
@@ -939,6 +941,11 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
         comps = _compensation_records(w, saga_id, step, _step_tx_ids(saga))
         live = _live_compensations(w, saga, step)
         committed = any(c.get("status") == tx.COMMITTED for c in comps)
+        if committed and not live:
+            # This step is already undone. A marker squat beside
+            # the committed compensation does not make the saga
+            # blocked after it compensated.
+            continue
         review = any(c.get("status") == tx.NEEDS_REVIEW for c in comps)
         if _squatted_compensations(w, saga_id, step, _step_tx_ids(saga)):
             # Marker squat by an unrelated transaction: name it

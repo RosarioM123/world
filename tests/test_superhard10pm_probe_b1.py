@@ -258,3 +258,76 @@ def test_aborted_compensation_retries_while_step_still_failed(world):
     tx.abort(world, created[0], actor="a")
     retry = sagas.begin_compensation(world, "sg", actor="a")
     assert retry == ["s0:compensate:2"]
+
+
+# Bug 20: saga status and plan naming must agree around blocked
+# compensation.
+
+
+def test_status_names_uncompensatable_when_plan_does(world):
+    steps = [
+        {"tx_id": "s0", "kind": "pay", "payload": {}, "compensation": None},
+        {
+            "tx_id": "s1",
+            "kind": "ship",
+            "payload": {},
+            "compensation": {"kind": "unship", "payload": {}},
+        },
+    ]
+    sagas.create_saga(world, "sg", steps, actor="a")
+    _complete(world, "s0")
+    _complete(world, "s1")
+    tx.propose(
+        world,
+        "manual",
+        "unship",
+        {"saga_id": "sg", "compensates": "s1"},
+        actor="a",
+    )
+    _complete(world, "manual")
+    plan = sagas.plan_compensation(world, "sg")
+    status = sagas.saga_status(world, "sg")
+    assert plan["uncompensatable"] == ["s0"]
+    assert status["uncompensatable"] == plan["uncompensatable"]
+    assert status["overall"] == "compensation_blocked"
+
+
+def test_needs_review_compensation_without_receipt_is_blocked(world):
+    sagas.create_saga(world, "sg", _steps(), actor="a")
+    _complete(world, "s0")
+    tx.abort(world, "s1", actor="a")
+    created = sagas.begin_compensation(world, "sg", actor="a")
+    tx.authorize(world, created[0], actor="a")
+    tx.flag_for_review(world, created[0], actor="a", reason="hold")
+    plan = sagas.plan_compensation(world, "sg")
+    assert plan["blocked"] == ["s0"]
+    assert sagas.saga_status(world, "sg")["overall"] == "compensation_blocked"
+
+
+def test_plan_not_blocked_after_compensated_despite_squat(world):
+    sagas.create_saga(world, "sg", _steps(), actor="a")
+    _complete(world, "s0")
+    tx.abort(world, "s1", actor="a")
+    created = sagas.begin_compensation(world, "sg", actor="a")
+    _complete(world, created[0])
+    tx.propose(
+        world,
+        "squat",
+        "other",
+        {"saga_id": "sg", "compensates": "s0"},
+        actor="mallory",
+    )
+    assert sagas.saga_status(world, "sg")["overall"] == "compensated"
+    plan = sagas.plan_compensation(world, "sg")
+    assert plan == {"plan": [], "uncompensatable": [], "blocked": []}
+
+
+def test_aborted_only_compensation_status_needs_compensation(world):
+    sagas.create_saga(world, "sg", _steps(), actor="a")
+    _complete(world, "s0")
+    tx.abort(world, "s1", actor="a")
+    created = sagas.begin_compensation(world, "sg", actor="a")
+    tx.abort(world, created[0], actor="a")
+    # Flag is set but nothing is in flight; a retry is needed,
+    # not compensation in progress.
+    assert sagas.saga_status(world, "sg")["overall"] == "needs_compensation"
