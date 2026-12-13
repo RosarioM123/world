@@ -1008,20 +1008,59 @@ def begin_compensation(
             f"step(s) {executing}; reconcile them first"
         )
     plan = plan_compensation(w, saga_id)["plan"]
+    steps_by_id = {step["tx_id"]: step for step in saga["steps"]}
     created: list[str] = []
     for entry in plan:
         payload = dict(entry["payload"])
         payload["saga_id"] = saga_id
         payload["compensates"] = entry["for_tx_id"]
-        tx.propose(
-            w,
-            entry["compensation_tx_id"],
-            entry["kind"],
-            payload,
-            actor=actor,
-            registry=registry,
-        )
-        created.append(entry["compensation_tx_id"])
+        compensation_tx_id = entry["compensation_tx_id"]
+        for _attempt in range(8):
+            try:
+                tx.propose(
+                    w,
+                    compensation_tx_id,
+                    entry["kind"],
+                    payload,
+                    actor=actor,
+                    registry=registry,
+                )
+            except tx.TransactionError as exc:
+                # A concurrent begin may have created this exact
+                # compensation after the plan was computed. If it
+                # now exists as a valid, non-aborted compensation
+                # for this step, it is already begun, not an
+                # error. A valid but aborted one is retried under
+                # a fresh id; an unrelated squat is a SagaError.
+                existing = [
+                    record
+                    for record in _compensation_records(
+                        w,
+                        saga_id,
+                        steps_by_id[entry["for_tx_id"]],
+                        _step_tx_ids(saga),
+                    )
+                    if record.get("tx_id") == compensation_tx_id
+                ]
+                if existing and existing[0].get("status") != tx.ABORTED:
+                    break
+                if existing:
+                    compensation_tx_id = _fresh_compensation_id(
+                        w, entry["for_tx_id"]
+                    )
+                    continue
+                raise SagaError(
+                    f"saga {saga_id!r} compensation transaction "
+                    f"{compensation_tx_id!r} collided with an "
+                    "existing transaction that is not this compensation"
+                ) from exc
+            created.append(compensation_tx_id)
+            break
+        else:
+            raise SagaError(
+                f"saga {saga_id!r} compensation for "
+                f"{entry['for_tx_id']!r} stayed contended"
+            )
     # Set the flag also when compensation transactions already
     # exist (crash after proposing, before the flag write): a
     # second begin proposes nothing, but the flag must still land.

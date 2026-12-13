@@ -351,3 +351,44 @@ def test_begin_compensation_raises_naming_executing_blocker(world):
         sagas.begin_compensation(world, "sg", actor="a")
     # Nothing was proposed behind the executing step.
     assert [r["tx_id"] for r in tx.list_transactions(world)] == ["s0", "s1", "s2"]
+
+
+# Bug 14: begin_compensation is idempotent under concurrency.
+
+
+def test_begin_compensation_concurrent_winner_is_already_begun(world, monkeypatch):
+    sagas.create_saga(world, "sg", _steps(), actor="a")
+    _complete(world, "s0")
+    tx.abort(world, "s1", actor="a")
+    real_plan = sagas.plan_compensation
+
+    def racing_plan(w, saga_id):
+        plan = real_plan(w, saga_id)
+        monkeypatch.setattr(sagas, "plan_compensation", real_plan)
+        assert sagas.begin_compensation(w, saga_id, actor="winner") == [
+            "s0:compensate"
+        ]
+        return plan
+
+    monkeypatch.setattr(sagas, "plan_compensation", racing_plan)
+    # The loser planned the same compensation id the winner just
+    # created; that is already begun, not an error.
+    assert sagas.begin_compensation(world, "sg", actor="loser") == []
+    assert tx.get_transaction(world, "s0:compensate")["status"] == tx.PROPOSED
+    assert sagas.get_saga(world, "sg")["compensating"] is True
+
+
+def test_begin_compensation_squatted_id_raises_saga_error(world, monkeypatch):
+    sagas.create_saga(world, "sg", _steps(), actor="a")
+    _complete(world, "s0")
+    tx.abort(world, "s1", actor="a")
+    real_plan = sagas.plan_compensation
+
+    def racing_plan(w, saga_id):
+        plan = real_plan(w, saga_id)
+        tx.propose(w, "s0:compensate", "unrelated", {}, actor="mallory")
+        return plan
+
+    monkeypatch.setattr(sagas, "plan_compensation", racing_plan)
+    with pytest.raises(sagas.SagaError, match="s0:compensate"):
+        sagas.begin_compensation(world, "sg", actor="a")
