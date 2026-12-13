@@ -2748,3 +2748,17 @@ quadratic re-verification (measured 20.5 s for 60 appends,
 representation, Prompt 4 scorer gameability (degenerate
 submissions 0.85 to 1.0 before, 0.0 to 0.25 after). T9 artifact:
 docs/GUARANTEES_AND_LIMITATIONS.md. Suite 1788 to 1847.
+
+Day 31 19:00 super hard session (2026-12-12, T9 showcase and
+adoption plus adversarial probe): README python blocks executed
+by tests (quickstart print drift caught and fixed), runnable
+duplicate/tamper demo with pinned output, demo script rewritten
+off the legacy app, architecture doc current, API.md completed
+to all 46 public names with a guard test. Three probes confirmed
+23 bugs, all fixed test-first, including forgeable small-scalar
+Ed25519 public keys, cross-world transaction receipt
+reconciliation, bootstrap registry attribution drop, scoped
+invariants weaker than unscoped, server content-type blind
+write, redaction blocked by malformed envelopes, envelope
+transplant, export dropping checkpoints, provenance removal
+blindness, and packet text section spoofing. Suite 1847 to 1912.

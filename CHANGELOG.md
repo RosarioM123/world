@@ -7,6 +7,55 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Day 31 19:00 super hard session (2026-12-12, T9 showcase and
+  adoption, suite 1847 to 1912): README python blocks executed by
+  tests exactly as printed (caught and fixed quickstart print
+  drift); `examples/demo_duplicate_and_tamper.py`, a runnable
+  duplicate-refusal and tamper-detection demo with pinned output,
+  and `docs/demo-script.md` rewritten around it (the old script
+  described the legacy app); `docs/architecture.md` brought
+  current with the transaction, actor, signed-event, evidence,
+  adapter, and benchmark layers; `docs/API.md` completed to every
+  public name, pinned by a completeness test.
+
+### Fixed
+- Small-scalar Ed25519 public keys (k*B and (L-k)*B for small k)
+  were accepted although their discrete logs are public and
+  signatures under them are forgeable by anyone; rejected in
+  `is_valid_public_key` and `checkvalid`.
+- Transaction idempotency keys were not bound to a world, so a
+  shared receipt store could reconcile another world's
+  transaction; new keys derive from the world id, legacy stored
+  keys still honored.
+- Signed attribution could be dropped by a bootstrap registry
+  save; preservation now applies on every save.
+- Internally impossible transaction records (verified with empty
+  history, inconsistent counters, approval without approver) are
+  rejected as malformed on read.
+- Pattern-scoped `type_stable`/`monotonic` were weaker than the
+  unscoped forms inside the covered subtree; scoped checks now
+  judge every descendant node.
+- Write routes accepted any Content-Type, allowing blind
+  cross-origin writes in unauthenticated local-dev mode;
+  `application/json` is now required (415 otherwise).
+- One malformed envelope blocked `redact_field` entirely and
+  could hide an active envelope in `redaction_status`; well-formed
+  envelopes shred and malformed rows are reported.
+- `update_encrypted` escrowed keys for deterministically refused
+  updates and committed pre-encrypted envelopes with no escrow;
+  both are refused before escrowing. Envelope AAD now binds the
+  world id (legacy envelopes still decrypt in their own world)
+  and `key_fp` mismatches are rejected.
+- Export/import silently dropped checkpoints; checkpoints are
+  carried, pin-validated, and re-pinned to the remapped seq.
+- Provenance missed handoff removals and duplicate entity ids;
+  packet text allowed section spoofing via embedded newlines;
+  `validate_state` accepted duplicate links and lone surrogates;
+  stored Letta blocks were under-validated; benchmark per-bench
+  CIs lacked the degenerate flag and surrogate ids crashed the
+  simulated runner.
+
+### Added
 - Day 31 16:00 scheduled continuation (2026-12-12, T7/T8/T9/T5,
   suite 1788 to 1847): `docs/GUARANTEES_AND_LIMITATIONS.md`, every
   guarantee naming its evidence; signed events bind to a persistent
