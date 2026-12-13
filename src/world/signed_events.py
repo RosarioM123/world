@@ -31,7 +31,7 @@ import math
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from . import ed25519
 from .actors import (
@@ -560,12 +560,12 @@ def _plain_event(event: Any) -> SignedEvent | None:
     fields = vars(event)
     try:
         return SignedEvent(
-            actor_id=fields.get("actor_id"),
-            event_type=fields.get("event_type"),
-            payload=fields.get("payload"),
-            prev_hash=fields.get("prev_hash"),
-            timestamp=fields.get("timestamp"),
-            signature_hex=fields.get("signature_hex"),
+            actor_id=cast(str, fields.get("actor_id")),
+            event_type=cast(str, fields.get("event_type")),
+            payload=cast(dict[str, Any], fields.get("payload")),
+            prev_hash=cast(str, fields.get("prev_hash")),
+            timestamp=cast(str, fields.get("timestamp")),
+            signature_hex=cast(str, fields.get("signature_hex")),
             world_id=fields.get("world_id"),
         )
     except (TypeError, ValueError):

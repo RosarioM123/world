@@ -24,11 +24,11 @@ Scope and limits, stated plainly:
 
 from __future__ import annotations
 
-import unicodedata
 import threading
+import unicodedata
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Any, cast
 
 from . import ed25519
 
@@ -127,7 +127,7 @@ def _plain_actor(actor: Actor) -> Actor:
     """Rebuild a plain Actor from stored fields, revalidating."""
     fields = vars(actor)
     return Actor(
-        actor_id=fields.get("actor_id"),
+        actor_id=cast(str, fields.get("actor_id")),
         roles=fields.get("roles") or frozenset(),
         public_key_hex=fields.get("public_key_hex"),
         revoked=fields.get("revoked", False),
@@ -454,6 +454,17 @@ class ActorRegistry:
                     self._actors[actor_id].to_dict() for actor_id in self.actor_ids()
                 ]
             }
+
+    def __getstate__(self) -> dict[str, Any]:
+        # The lock is not picklable; it is recreated on restore
+        # so deepcopy and pickle of a registry keep working.
+        state = dict(vars(self))
+        state.pop("_lock", None)
+        return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        vars(self).update(state)
+        self._lock = threading.RLock()
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ActorRegistry:
