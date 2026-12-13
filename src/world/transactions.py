@@ -96,6 +96,35 @@ _TRANSITIONS: dict[str, frozenset[str]] = {
 _MAX_WRITE_ATTEMPTS = 8
 
 
+def _unknown_outcome(record: dict[str, Any]) -> bool:
+    """A begun attempt in needs_review with no receipt.
+
+    The external action may or may not have happened. Flagging an
+    executing transaction for review must not launder the
+    reconcile requirement: returning it to the retry pool or
+    aborting it as never-happened both need proof of absence,
+    which only reconcile (or a recorded receipt) provides.
+    """
+    if record.get("status") != NEEDS_REVIEW or record.get("receipt") is not None:
+        return False
+    # History decides, not the attempt count: a transaction that
+    # reconciled absent, returned to authorized, and then hit the
+    # attempt cap lands in needs_review with attempts >= 1 but a
+    # known outcome. Unknown means review was entered from
+    # executing (flagged mid-flight or by a failed lookup) and
+    # no later transition resolved it.
+    history = record.get("history")
+    if not isinstance(history, list):
+        return False
+    for entry in reversed(history):
+        if not isinstance(entry, dict):
+            return False
+        if entry.get("from") == NEEDS_REVIEW and entry.get("to") == NEEDS_REVIEW:
+            continue
+        return entry.get("from") == EXECUTING and entry.get("to") == NEEDS_REVIEW
+    return False
+
+
 class TransactionError(Exception):
     """A transaction transition or record was rejected."""
 
@@ -662,7 +691,6 @@ def _mutate(
                 note=note,
                 expected_version=version,
                 idempotency_key=key,
-                _allow_reserved={TX_KEY},
             )
         except IdempotencyConflictError:
             # Deterministic key squatted by a different payload:
@@ -798,7 +826,6 @@ def propose(
                 note=f"propose transaction {tx_id}",
                 expected_version=version,
                 idempotency_key=key_override or f"tx:{tx_id}:proposed:0",
-                _allow_reserved={TX_KEY},
             )
         except IdempotencyConflictError:
             key_override = f"tx:{tx_id}:proposed:0:retry:{uuid.uuid4().hex}"
@@ -859,6 +886,12 @@ def authorize(
                 f"{record['status']}; an executing transaction must "
                 "be reconciled, not re-authorized"
             )
+        if _unknown_outcome(record):
+            raise TransactionError(
+                f"transaction {tx_id!r} has a begun attempt with "
+                "an unknown outcome; reconcile it against the "
+                "external record before any retry"
+            )
         if record.get("receipt") is not None:
             # The external action already happened and its receipt
             # is recorded. Re-authorizing would invite a duplicate
@@ -877,8 +910,9 @@ def authorize(
         ):
             # Re-authorizing would loop straight back to
             # needs_review at the next begin_execution. The clean
-            # exits are abort (no receipt yet) or a new transaction
-            # with a fresh attempt budget, decided by a human.
+            # exits are abort (only when no attempt outcome is
+            # unknown) or a new transaction with a fresh attempt
+            # budget, decided by a human.
             raise TransactionError(
                 f"transaction {tx_id!r} reached max_attempts {cap}; "
                 "it cannot be re-authorized, only aborted or superseded"
@@ -1222,6 +1256,13 @@ def abort(
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
+        if _unknown_outcome(record):
+            raise TransactionError(
+                f"transaction {tx_id!r} has a begun attempt with "
+                "an unknown outcome; reconcile it against the "
+                "external record before recording that it never "
+                "happened"
+            )
         if record.get("receipt") is not None:
             raise TransactionError(
                 f"transaction {tx_id!r} already has a receipt; "
@@ -1271,7 +1312,11 @@ def reconcile(
     registry: ActorRegistry | None = None,
     receipt_store: Any = None,
 ) -> str:
-    """Resolve an executing transaction whose outcome is unknown.
+    """Resolve a transaction whose outcome is unknown.
+
+    Accepts an executing transaction, or a needs_review
+    transaction with a begun attempt and no receipt (flagged
+    after a crash, or flagged by an earlier failed lookup).
 
     ``lookup(idempotency_key)`` consults the external system's durable
     receipt record. A found receipt moves the transaction to observed
@@ -1298,10 +1343,10 @@ def reconcile(
         raise TypeError("lookup must be callable")
     w = _coerce_world(world)
     current = _validate_record(get_transaction(w, tx_id), tx_id)
-    if current["status"] != EXECUTING:
+    if current["status"] != EXECUTING and not _unknown_outcome(current):
         raise TransactionError(
-            f"only an executing transaction can be reconciled, "
-            f"this one is {current['status']}"
+            f"only an executing or unknown-outcome transaction "
+            f"can be reconciled, this one is {current['status']}"
         )
     # Pin the executing attempt the lookup is about. The lookup
     # callback (or a concurrent writer) can resolve this attempt,
@@ -1432,15 +1477,17 @@ def reconcile_all(
     actor: str,
     registry: ActorRegistry | None = None,
 ) -> dict[str, list[str]]:
-    """Reconcile every executing transaction; return a classified report.
+    """Reconcile every unknown-outcome transaction; classified report.
 
     This is the procedure a successor agent runs after a crash: it
-    inspects every transaction left in ``executing`` and resolves each
-    against the external receipt record (see :func:`reconcile` for the
-    per-transaction semantics). One transaction's unreachable external
-    record does not stop the others; it lands in ``unknown`` and
-    ``needs_review``. Transactions not in ``executing`` are listed
-    under ``skipped`` and left untouched. Nothing here re-executes an
+    inspects every transaction left in ``executing`` or flagged
+    ``needs_review`` with a begun attempt and no receipt, and
+    resolves each against the external receipt record (see
+    :func:`reconcile` for the per-transaction semantics). One
+    transaction's unreachable external record does not stop the
+    others; it lands in ``unknown`` and ``needs_review``. All
+    other transactions are listed under ``skipped`` and left
+    untouched. Nothing here re-executes an
     external action: ``retryable`` only means the record is back in
     ``authorized`` for a deliberate retry by the caller.
     """
@@ -1470,7 +1517,7 @@ def reconcile_all(
             report["unknown"].append(str(key))
             continue
         tx_id = str(record["tx_id"])
-        if record.get("status") != EXECUTING:
+        if record.get("status") != EXECUTING and not _unknown_outcome(record):
             report["skipped"].append(tx_id)
             continue
         try:
@@ -1481,7 +1528,9 @@ def reconcile_all(
             # this record itself failed (malformed, conflicting
             # receipt): unknown, and the sweep continues either way.
             current = _records(w.state()).get(tx_id)
-            if isinstance(current, dict) and current.get("status") == EXECUTING:
+            if isinstance(current, dict) and (
+                current.get("status") == EXECUTING or _unknown_outcome(current)
+            ):
                 report["unknown"].append(tx_id)
             else:
                 report["skipped"].append(tx_id)

@@ -71,14 +71,7 @@ def _unknown_outcome(record: dict[str, Any]) -> bool:
     was never undone. It blocks compensation exactly like an
     executing step until reconciliation resolves it.
     """
-    attempts = record.get("attempts")
-    return (
-        record.get("status") == tx.NEEDS_REVIEW
-        and record.get("receipt") is None
-        and isinstance(attempts, int)
-        and not isinstance(attempts, bool)
-        and attempts >= 1
-    )
+    return tx._unknown_outcome(record)
 
 
 class SagaError(Exception):
