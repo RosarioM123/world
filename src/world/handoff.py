@@ -686,6 +686,11 @@ class VerificationResult:
     def __post_init__(self) -> None:
         _require_str_field(self.subject_id, "subject_id")
         _require_str_field(self.check, "check")
+        if not self.check.strip():
+            # An unnamed check is not a check: a later unnamed pass
+            # cleared an unnamed failure in provenance, settling
+            # support on a check nobody can name or rerun.
+            raise ValueError("check must be a nonempty check name")
         _require_str_field(self.outcome, "outcome")
         if self.outcome not in VERIFICATION_OUTCOMES:
             raise ValueError(
@@ -933,12 +938,17 @@ def validate_state(state: AgentState) -> None:
       ``"superseded"`` or ``"retracted"``: one chain never carries
       two live revisions (a proposed decision successor is a draft
       and leaves its predecessor live until acceptance);
-    - a claim marked ``"verified"`` is ``"asserted"`` and cites at
-      least one supports-stance evidence item: a verified retracted,
-      contested, or unsupported claim is a contradiction on the
-      record. (A contradicting item alongside support does not by
-      itself invalidate the mark; challenge flows move such claims
-      to ``"disputed"`` when the challenge is recorded.)
+    - a claim marked ``"verified"`` is ``"asserted"``, cites at
+      least one supports-stance evidence item, and none of its
+      cited support is directly challenged (a contradicts item
+      naming it in ``challenges``) or carries an outstanding
+      failed verification: a verified retracted, contested,
+      unsupported, challenged, or check-failed claim is a
+      contradiction on the record, matching provenance and
+      freshness, where such support never reads as settled. (A
+      contradicting item cited alongside support, with no
+      ``challenges`` target, does not by itself invalidate the
+      mark; a later pass on the same check clears a failure.)
 
     - no link list (``evidence_ids``, ``claim_ids``,
       ``depends_on``, ``serves``) carries a duplicate entry, and no
@@ -1213,6 +1223,24 @@ def validate_state(state: AgentState) -> None:
                 ancestor_id = claim_ancestor.supersedes
 
     evidence_by_id = {e.id: e for e in state.evidence if e.id}
+    # Direct challenge targets and outstanding failed checks, the
+    # same two unsettled-support signals provenance and freshness
+    # use: a later pass on the same subject and check clears the
+    # failure, a pass on a different check does not.
+    challenged_targets = {
+        e.challenges
+        for e in state.evidence
+        if e.challenges and e.stance == "contradicts"
+    }
+    outstanding_failures: set[tuple[str, str]] = set()
+    for v in state.verifications:
+        if v.subject_kind != "evidence" or not v.subject_id:
+            continue
+        if v.outcome == "failed":
+            outstanding_failures.add((v.subject_id, v.check))
+        elif v.outcome == "passed":
+            outstanding_failures.discard((v.subject_id, v.check))
+    failed_evidence = {subject_id for subject_id, _check in outstanding_failures}
     for c in state.claims:
         if c.verification != "verified":
             continue
@@ -1222,13 +1250,30 @@ def validate_state(state: AgentState) -> None:
                 f"status is {c.status!r}: only an asserted claim can "
                 "read as verified"
             )
-        if not any(
-            (item := evidence_by_id.get(eid)) is not None and item.stance == "supports"
+        supporting = [
+            eid
             for eid in c.evidence_ids
-        ):
+            if (item := evidence_by_id.get(eid)) is not None
+            and item.stance == "supports"
+        ]
+        if not supporting:
             raise ValueError(
                 f"claim {c.id or c.text!r} is marked verified but cites "
                 "no supporting evidence"
+            )
+        challenged = [eid for eid in supporting if eid in challenged_targets]
+        if challenged:
+            raise ValueError(
+                f"claim {c.id or c.text!r} is marked verified but its "
+                f"cited support {challenged} is directly challenged: "
+                "challenged support never reads as verified"
+            )
+        failed = [eid for eid in supporting if eid in failed_evidence]
+        if failed:
+            raise ValueError(
+                f"claim {c.id or c.text!r} is marked verified but its "
+                f"cited support {failed} has an outstanding failed "
+                "verification"
             )
 
     subject_sections = {
@@ -1348,6 +1393,26 @@ def _coerce_world(world: World | str) -> World:
     return world if isinstance(world, World) else World(world)
 
 
+def _require_actor(actor: Any) -> str:
+    """Actor label for a handoff save: named, blank-free, NUL-free.
+
+    An empty, blank, or NUL actor committed as-is, so history
+    attributed the save to nobody (or to a label no reader can
+    display or match).
+    """
+    if not isinstance(actor, str):
+        raise TypeError(f"actor must be a string, got {type(actor).__name__}")
+    if not actor.strip():
+        raise ValueError("actor must be nonempty and non-blank")
+    if "\x00" in actor:
+        raise ValueError("actor must not contain NUL")
+    try:
+        actor.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("actor must not contain lone surrogates") from None
+    return actor
+
+
 def save_state(
     world: World | str,
     state: AgentState,
@@ -1369,6 +1434,7 @@ def save_state(
 
     Returns the committed version number.
     """
+    _require_actor(actor)
     validate_state(state)
     w = _coerce_world(world)
     if expected_version is not None:
@@ -1577,7 +1643,17 @@ def project_state(state: AgentState) -> AgentState:
     while changed:
         changed = False
         for e in state.evidence:
-            if not e.id or e.challenges is None:
+            if e.challenges is None:
+                continue
+            if not e.id:
+                # Anonymous evidence is always kept, so its
+                # challenge target must be kept too: dropping the
+                # target pruned the challenges link and the
+                # contradicted support read as settled (or vanished
+                # while its challenger stayed, targetless).
+                if e.challenges not in referenced:
+                    referenced.add(e.challenges)
+                    changed = True
                 continue
             if e.challenges in referenced and e.id not in referenced:
                 referenced.add(e.id)
@@ -1930,6 +2006,12 @@ def packet_from_state(
     # a bare string, which list(...) then char-splits into
     # fabricated one-character entries instead of failing.
     _require_str_list_fields(state)
+    # Mutated scalar fields passed through verbatim: an int
+    # objective or decision text, a bogus evidence stance, landed
+    # in the packet as fact for the successor. The roundtrip gate
+    # revalidates every record field (types and enum values)
+    # without imposing referential rules a reading view tolerates.
+    _require_roundtrip(state)
     # Duplicate ids collapse in the by-id maps below and in the
     # dependencies section: a blocked t1 next to a done t1 read as
     # done, and two sources sharing s1 let a citation resolve to
