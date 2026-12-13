@@ -400,3 +400,16 @@ def test_packet_known_errors_only_outstanding_failures():
     packet = packet_from_state(other_check, state_version=1)
     failed = [e for e in packet["known_errors"] if e["kind"] == "failed_verification"]
     assert [e["id"] for e in failed] == ["v1"]
+
+
+# Bug 11: importing an empty transcript returned success without
+# validating the existing bucket, so a corrupt planted bucket read
+# as a clean no-op import.
+def test_import_empty_transcript_validates_existing_bucket(world):
+    from world.producers.transcript import import_transcript
+
+    world.update({"transcript": "corrupt"}, actor="a", note="plant")
+    with pytest.raises(TypeError, match="transcript bucket"):
+        import_transcript(world, "")
+    with pytest.raises(TypeError, match="transcript bucket"):
+        import_transcript(world, "   \n  ")

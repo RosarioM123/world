@@ -325,7 +325,11 @@ def import_transcript(work: World, text: str, *, actor: str | None = None) -> in
 
     items = parse_transcript(text)
     if not items:
-        return work.version
+        # Still validate the existing bucket: returning success
+        # over a corrupt planted bucket read as a clean no-op.
+        state, version = work.read()
+        _merge_items(state, [])
+        return version
     source = hashlib.sha256(text.encode("utf-8")).hexdigest()
     key = "transcript:" + source
     key_suffix = ""
