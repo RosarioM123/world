@@ -477,3 +477,43 @@ def test_signed_event_deepcopy_pickle_and_hash():
     assert hash(copied) == hash(event)
     assert hash(restored) == hash(event)
     assert len({event, copied, restored}) == 1
+
+
+# --- 10: verify_chain fails closed on a hostile iterable ---
+
+
+def test_verify_chain_hostile_iterable_fails_closed():
+    from world import ed25519
+    from world.actors import Actor, ActorRegistry, Role
+    from world.signed_events import GENESIS_PREV_HASH, sign_event, verify_chain
+
+    secret, public = ed25519.create_keypair(b"\x0a" * 32)
+    event = sign_event(
+        actor_id="alice",
+        secret_key=secret,
+        event_type="pay",
+        payload={},
+        prev_hash=GENESIS_PREV_HASH,
+        timestamp="2026-01-01",
+    )
+    registry = ActorRegistry()
+    registry.register(
+        Actor("alice", roles={Role.CONTRIBUTOR}, public_key_hex=public.hex())
+    )
+
+    def bad_generator():
+        yield event
+        raise RuntimeError("boom")
+
+    report = verify_chain(bad_generator(), registry)
+    assert report.ok is False
+    assert report.checked == 0
+    assert report.failures == ["malformed events container"]
+
+    class BadIterable:
+        def __iter__(self):
+            raise RuntimeError("boom")
+
+    report = verify_chain(BadIterable(), registry)
+    assert report.ok is False
+    assert report.failures == ["malformed events container"]
