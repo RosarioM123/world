@@ -1667,6 +1667,12 @@ class World:
             state_text = _canonical(state)
         except TypeError as e:
             raise ValueError(f"state is not JSON-serializable: {e}") from e
+        # Judge a detached copy of the document that will commit.
+        # Judging the caller's dict let an invariant mutate it
+        # through a closure alias mid-judgment, so later invariants
+        # judged a different document than the canonical text
+        # being appended.
+        judged_state = _deepcopy_unshared(state)
         while True:
             with closing(self._connect()) as cx:
                 cur = self._latest_committed(cx)
@@ -1682,7 +1688,7 @@ class World:
                 # on, every retry: a gated registry change landing
                 # between attempts must not let a stale plain
                 # proposal roll it back.
-                _check_reserved_unchanged(old, state, allowed_reserved)
+                _check_reserved_unchanged(old, judged_state, allowed_reserved)
                 # Judgment stays lock-free (the deterministic simulator
                 # yields there, outside the atomic section), but a
                 # verdict is only appended if the committed state it
@@ -1694,7 +1700,7 @@ class World:
                 # check against the same old value and commit a
                 # decrease. With expected_version the move is a
                 # ConflictError, as before.
-                reason = self._judge(old, state)
+                reason = self._judge(old, judged_state)
                 status = "REJECTED" if reason is not None else "COMMITTED"
                 if reason is not None:
                     final_note = (
@@ -1819,9 +1825,15 @@ class World:
             if not isinstance(state, dict):
                 raise TypeError(f"state must be a dict, got {type(state).__name__}")
             try:
-                validated.append((state, _canonical(state)))
+                state_text = _canonical(state)
             except TypeError as e:
                 raise ValueError(f"state is not JSON-serializable: {e}") from e
+            # Detached copy per item: the batch canonicalizes every
+            # item up front, so judging the caller's dicts let an
+            # invariant mutate a later item through a closure alias
+            # and have it judged as a different document than the
+            # text committed for it.
+            validated.append((_deepcopy_unshared(state), state_text))
         if not validated:
             if expected_version is not None:
                 current = self.version
