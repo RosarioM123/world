@@ -28,6 +28,13 @@ flowchart TB
         MERKLE["Merkle root and inclusion proofs, verifiable without the database"]
         CRYPT["Per-field encryption and crypto-shredding redaction (src/world/fieldcrypto.py)"]
     end
+    subgraph layers["Layers on the primitive (reserved document keys)"]
+        TX["Transactions, sagas, receipts: external-action lifecycle, compensation, reconciliation (transactions.py, sagas.py, receipts.py)"]
+        ACT["Actors and signed events: registry, per-actor RBAC, Ed25519-signed event chain bound to a world id (actors.py, signed_events.py)"]
+        EV["Evidence layer: provenance, impact, freshness, research pilot (provenance.py, impact.py, freshness.py, research.py)"]
+        ADP["Framework adapters: LangGraph-style checkpointer, Letta-style blocks, duck-typed, not conformance-tested against the real frameworks (adapters.py)"]
+        BENCH["Benchmark design: Handoff, Recovery, Evidence, Drift seed tasks, preregistered, no live model runs yet (benchmarks.py)"]
+    end
     subgraph offline["Offline verification, not part of runtime"]
         MC["Model checker (spec/model_check.py): P1 to P6 over 1,220,255 explored states"]
     end
@@ -50,3 +57,8 @@ flowchart TB
     VER --> MERKLE
     VER -.->|"tip is the signed (name, seq, hash)"| TIPS
     MC -.->|"checks the protocol the core implements"| core
+    TX --> PYAPI
+    ACT --> PYAPI
+    EV --> HANDOFF
+    ADP --> PYAPI
+    BENCH -.->|"scores handoff and recovery behavior"| HANDOFF

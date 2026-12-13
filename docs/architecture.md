@@ -1,8 +1,11 @@
 # WORLD architecture
 
 This document describes the architecture as implemented in
-`src/world/` at version 0.1.0 plus the Prompt 3 changes (committed
-locally 2026-11-11 as `8288dd4`, pushed to remote main as `db5b477`).
+`src/world/` at version 0.1.0 plus the Prompt 3, Prompt 9, and
+super hard mode layers (updated 2026-12-12). Guarantees and
+limitations, each claim with its evidence, live in
+`docs/GUARANTEES_AND_LIMITATIONS.md`; the security findings log is
+`docs/SECURITY_FINDINGS.md`.
 Every component named here exists in the code; the legacy
 `world_engine` package is a separate frozen prototype and is not
 part of this diagram. The editable diagram source is
@@ -39,6 +42,13 @@ flowchart TB
         MERKLE["Merkle root and inclusion proofs, verifiable without the database"]
         CRYPT["Per-field encryption and crypto-shredding redaction (src/world/fieldcrypto.py)"]
     end
+    subgraph layers["Layers on the primitive (reserved document keys)"]
+        TX["Transactions, sagas, receipts: external-action lifecycle, compensation, reconciliation (transactions.py, sagas.py, receipts.py)"]
+        ACT["Actors and signed events: registry, per-actor RBAC, Ed25519-signed event chain bound to a world id (actors.py, signed_events.py)"]
+        EV["Evidence layer: provenance, impact, freshness, research pilot (provenance.py, impact.py, freshness.py, research.py)"]
+        ADP["Framework adapters: LangGraph-style checkpointer, Letta-style blocks, duck-typed, not conformance-tested against the real frameworks (adapters.py)"]
+        BENCH["Benchmark design: Handoff, Recovery, Evidence, Drift seed tasks, preregistered, no live model runs yet (benchmarks.py)"]
+    end
     subgraph offline["Offline verification, not part of runtime"]
         MC["Model checker (spec/model_check.py): P1 to P6 over 1,220,255 explored states"]
     end
@@ -61,6 +71,11 @@ flowchart TB
     VER --> MERKLE
     VER -.->|"tip is the signed (name, seq, hash)"| TIPS
     MC -.->|"checks the protocol the core implements"| core
+    TX --> PYAPI
+    ACT --> PYAPI
+    EV --> HANDOFF
+    ADP --> PYAPI
+    BENCH -.->|"scores handoff and recovery behavior"| HANDOFF
 ```
 
 ## Component inventory
@@ -74,6 +89,15 @@ flowchart TB
 | HTTP server | `src/world/server.py` | Optional FastAPI surface (`pip install -e ".[server]"`); one handle with invariants declared once; write routes gated by an API key and fail closed when no key is configured unless `--allow-unauthenticated` is explicit |
 | Field crypto | `src/world/fieldcrypto.py` | Per-field authenticated encryption (custom HMAC-CTR, encrypt-then-MAC) and redaction by crypto-shredding the wrapped field key |
 | Ed25519 | `src/world/ed25519.py` | Vendored pure-Python Ed25519 for signed tips and rotation certificates; RFC 8032 validated; not constant-time |
+| Transactions | `src/world/transactions.py` | Durable lifecycle for external actions (proposed, authorized, executed, observed, verified, reconciled) under the reserved `transactions` key; receipts and reconciliation close the duplicate-action gap when the external system honors idempotency keys |
+| Sagas | `src/world/sagas.py` | Multi-step external actions as ordered transactions with reverse-order compensation planning under the reserved `sagas` key |
+| Receipts | `src/world/receipts.py` | Durable receipt store (in-memory and SQLite): first receipt for an idempotency key wins, identical replay is idempotent, a different receipt for the same key is a conflict |
+| Actors | `src/world/actors.py` | Actor registry with roles and optional Ed25519 public keys; per-actor RBAC gates transaction transitions and signed-event appends when a registry is persisted |
+| Signed events | `src/world/signed_events.py` | Ed25519-signed, hash-linked event chain under reserved keys, bound to a persistent world id so events cannot replay across worlds |
+| Evidence layer | `src/world/provenance.py`, `impact.py`, `freshness.py`, `research.py` | Derived views over committed snapshots: provenance queries, challenge impact propagation, evidence freshness classification, and the scripted research pilot workflow |
+| Adapters | `src/world/adapters.py` | LangGraph-style checkpointer and Letta-style memory blocks over a `World`, duck-typed against the documented interface shapes; neither framework is installed here, so this is not real-framework conformance evidence |
+| Benchmarks | `src/world/benchmarks.py` | Preregistered benchmark design (24 seed tasks across four benches, fair-baseline arms, deterministic scoring, confidence intervals); no live model has run these tasks |
+| Producers | `src/world/producers/` | Fold outside data (transcript import) into a world as versioned document updates |
 | Model checker | `spec/model_check.py` | Explicit-state checker for the commit protocol; not a runtime component |
 
 ## Data flow
@@ -107,12 +131,17 @@ detect rollback and full rewrite, which `verify()` alone cannot.
 
 ## Trust boundaries
 
-- **Writers to core.** There is no per-actor authentication in the
-  core. The `actor` string is self-asserted; the hash chain makes
-  it tamper-evident after the fact, not authenticated at write
-  time. The HTTP server's API key authenticates the deployment,
-  not the individual writer; an optional server-side actor override
-  (F4) pins one actor label for single-purpose deployments.
+- **Writers to core.** On a plain `update()` the `actor` string is
+  self-asserted; the hash chain makes it tamper-evident after the
+  fact, not authenticated at write time. Authentication exists
+  where it is opted into: a persisted actor registry gates
+  transaction transitions and signed-event appends by role, signed
+  events carry an Ed25519 signature verifiable against the
+  registry, and the reserved registry and signed-event keys cannot
+  be changed through a plain update. The HTTP server's API key
+  authenticates the deployment, not the individual writer; an
+  optional server-side actor override (F4) pins one actor label
+  for single-purpose deployments.
 - **Core to database file.** Anyone who can read the file sees
   every document not explicitly field-encrypted, including
   rejected proposals. Anyone who can write the file can recompute
