@@ -373,3 +373,83 @@ def test_evil_payload_scalars_use_underlying_values():
     record["payload"] = {"x": EvilPayloadStr(), "n": EvilInt()}
     with pytest.raises(ValueError):
         SignedEvent.from_dict(record)
+
+
+# Bug 11: append_event must not extend logs verify_chain rejects.
+def _plant(world, record):
+    doc, version = world.read()
+    doc = dict(doc)
+    doc["signed_events"] = [*doc.get("signed_events", []), record]
+    world.update(doc, actor="alice", note="plant", expected_version=version,
+                 _allow_reserved={"signed_events"})
+
+
+def test_append_refuses_epoch_regression_log(tmp_path):
+    world = World("append-epoch", dir=tmp_path)
+    registry = ActorRegistry()
+    registry.register(Actor("alice", roles={Role.ADMIN, Role.CONTRIBUTOR},
+                            public_key_hex=PK1.hex()))
+    save_registry(world, registry, actor="alice")
+    append_event(world, actor_id="alice", secret_key=SK1, event_type="t",
+                 payload={"n": 1}, timestamp="t1")
+    registry.rotate_key("alice", PK2.hex())
+    save_registry(world, registry, actor="alice")
+    e2 = append_event(world, actor_id="alice", secret_key=SK2, event_type="t",
+                      payload={"n": 2}, timestamp="t2")
+    retired = sign_event(actor_id="alice", secret_key=SK1, event_type="t",
+                         payload={"n": 3}, prev_hash=e2.event_hash,
+                         timestamp="t3", world_id=world.world_id)
+    _plant(world, retired.to_dict())
+    assert not verify_chain(load_events(world), load_registry(world)).ok
+    with pytest.raises(ValueError, match="corrupt|retired|epoch"):
+        append_event(world, actor_id="alice", secret_key=SK2, event_type="t",
+                     payload={"n": 4}, timestamp="t4")
+
+
+def test_append_refuses_previous_only_signer_log(tmp_path):
+    world = World("append-prev-only", dir=tmp_path)
+    registry = ActorRegistry()
+    registry.register(Actor("alice", roles={Role.ADMIN, Role.CONTRIBUTOR},
+                            public_key_hex=PK2.hex()))
+    registry.register(Actor("bob", roles={Role.CONTRIBUTOR},
+                            public_key_hex=None,
+                            previous_public_key_hexes=(PK1.hex(),)))
+    save_registry(world, registry, actor="alice")
+    bob_event = sign_event(actor_id="bob", secret_key=SK1, event_type="t",
+                           payload={"n": 1}, prev_hash=GENESIS_PREV_HASH,
+                           timestamp="t1", world_id=world.world_id)
+    _plant(world, bob_event.to_dict())
+    assert not verify_chain(load_events(world), load_registry(world)).ok
+    with pytest.raises(ValueError, match="corrupt|current"):
+        append_event(world, actor_id="alice", secret_key=SK2, event_type="t",
+                     payload={"n": 2}, timestamp="t2")
+
+
+def test_append_epoch_check_survives_prefix_cache(tmp_path):
+    # Warm the verified-prefix cache, then plant a retired-key
+    # event past the cached prefix: suffix validation must still
+    # know the prefix reached the current-key epoch.
+    world = World("append-cache-epoch", dir=tmp_path)
+    registry = ActorRegistry()
+    registry.register(Actor("alice", roles={Role.ADMIN, Role.CONTRIBUTOR},
+                            public_key_hex=PK1.hex()))
+    save_registry(world, registry, actor="alice")
+    append_event(world, actor_id="alice", secret_key=SK1, event_type="t",
+                 payload={"n": 1}, timestamp="t1")
+    registry.rotate_key("alice", PK2.hex())
+    save_registry(world, registry, actor="alice")
+    e2 = append_event(world, actor_id="alice", secret_key=SK2, event_type="t",
+                      payload={"n": 2}, timestamp="t2")
+    append_event(world, actor_id="alice", secret_key=SK2, event_type="t",
+                 payload={"n": 3}, timestamp="t3")
+    tip = load_events(world)[-1]
+    retired = sign_event(actor_id="alice", secret_key=SK1, event_type="t",
+                         payload={"n": 4}, prev_hash=tip.event_hash,
+                         timestamp="t4", world_id=world.world_id)
+    _plant(world, retired.to_dict())
+    with pytest.raises(ValueError, match="corrupt|retired|epoch"):
+        append_event(world, actor_id="alice", secret_key=SK2, event_type="t",
+                     payload={"n": 5}, timestamp="t5")
+    assert e2.payload["n"] == 2
+
+

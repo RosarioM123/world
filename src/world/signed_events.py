@@ -919,29 +919,58 @@ def _prefix_fingerprint(raw_prefix: list[Any], raw_registry: Any) -> str | None:
     return hashlib.sha256(body).hexdigest()
 
 
-def _cached_prefix(world: Any) -> tuple[int, str, str] | None:
+def _cached_prefix(
+    world: Any,
+) -> tuple[int, str, str, tuple[tuple[str, int], ...]] | None:
+    """Cached prefix plus per-actor max key epoch in that prefix.
+
+    The epoch state must ride along: suffix validation needs to
+    know the prefix already reached a newer key, or a retired-key
+    event planted past the cache would look like history.
+    """
     cached = getattr(world, _VERIFIED_PREFIX_ATTR, None)
     if (
         isinstance(cached, tuple)
-        and len(cached) == 3
+        and len(cached) == 4
         and isinstance(cached[0], int)
         and not isinstance(cached[0], bool)
         and cached[0] >= 0
         and isinstance(cached[1], str)
         and isinstance(cached[2], str)
+        and isinstance(cached[3], tuple)
+        and all(
+            isinstance(pair, tuple)
+            and len(pair) == 2
+            and isinstance(pair[0], str)
+            and isinstance(pair[1], int)
+            and not isinstance(pair[1], bool)
+            and pair[1] >= 0
+            for pair in cached[3]
+        )
     ):
-        return cached
+        return (
+            cached[0],
+            _plain_str(cached[1]),
+            _plain_str(cached[2]),
+            tuple((_plain_str(actor), epoch) for actor, epoch in cached[3]),
+        )
     return None
 
 
 def _store_cached_prefix(
-    world: Any, length: int, fingerprint: str | None, tip_hash: str
+    world: Any,
+    length: int,
+    fingerprint: str | None,
+    tip_hash: str,
+    epochs: dict[str, int],
 ) -> None:
     try:
         setattr(
             world,
             _VERIFIED_PREFIX_ATTR,
-            (length, fingerprint, tip_hash) if fingerprint is not None else None,
+            (length, fingerprint, tip_hash, tuple(sorted(epochs.items())))
+            if fingerprint is not None
+            else None,
         )
     except (AttributeError, TypeError):
         # A world-like object that refuses attributes simply
@@ -1005,6 +1034,7 @@ def append_event(
         if not isinstance(raw, list):
             raise TypeError(f"document key {EVENTS_KEY!r} is not a list")
         raw_registry = doc.get(REGISTRY_KEY)
+        actor_record = None
         if raw_registry is not None:
             registry = ActorRegistry.from_dict(raw_registry)
             actor_record = registry.get(actor_id)
@@ -1041,12 +1071,14 @@ def append_event(
         # with valid signatures do not freeze the log for others.
         prev_hash = GENESIS_PREV_HASH
         start_index = 0
+        max_epoch: dict[str, int] = {}
         cached = _cached_prefix(world)
         if cached is not None and len(raw) >= cached[0]:
             fingerprint = _prefix_fingerprint(raw[: cached[0]], raw_registry)
             if fingerprint is not None and fingerprint == cached[1]:
                 start_index = cached[0]
                 prev_hash = cached[2]
+                max_epoch = dict(cached[3])
         for index in range(start_index, len(raw)):
             entry = raw[index]
             try:
@@ -1082,14 +1114,43 @@ def append_event(
                 )
             if raw_registry is not None:
                 existing_actor = registry.get(existing.actor_id)
-                if existing_actor is None or not any(
-                    verify_event(existing, bytes.fromhex(key))
-                    for key in existing_actor.all_public_key_hexes
-                ):
+                if existing_actor is None:
                     raise ValueError(
                         f"signed event log is corrupt at index {index}: "
                         "signature does not verify for its actor"
                     )
+                if existing_actor.public_key_hex is None:
+                    # Previous-only signer: verify_chain rejects
+                    # its events, so append must not extend them.
+                    raise ValueError(
+                        f"signed event log is corrupt at index {index}: "
+                        "actor has no current key"
+                    )
+                chronological = list(existing_actor.previous_public_key_hexes)
+                chronological.append(existing_actor.public_key_hex)
+                verified_with = next(
+                    (
+                        key
+                        for key in chronological
+                        if verify_event(existing, bytes.fromhex(key))
+                    ),
+                    None,
+                )
+                if verified_with is None:
+                    raise ValueError(
+                        f"signed event log is corrupt at index {index}: "
+                        "signature does not verify for its actor"
+                    )
+                epoch = chronological.index(verified_with)
+                if epoch < max_epoch.get(existing.actor_id, -1):
+                    raise ValueError(
+                        f"signed event log is corrupt at index {index}: "
+                        "retired key used after a newer key "
+                        "(key epoch regression)"
+                    )
+                max_epoch[existing.actor_id] = max(
+                    epoch, max_epoch.get(existing.actor_id, -1)
+                )
             prev_hash = existing.event_hash
         event = sign_event(
             actor_id=actor_id,
@@ -1117,11 +1178,17 @@ def append_event(
         # fingerprint, suffix by direct verification) plus the
         # new event, whose secret key was matched to the current
         # registered key above when a registry exists.
+        if raw_registry is not None and actor_record is not None:
+            max_epoch[actor_id] = max(
+                len(actor_record.previous_public_key_hexes),
+                max_epoch.get(actor_id, -1),
+            )
         _store_cached_prefix(
             world,
             len(raw) + 1,
             _prefix_fingerprint(new_doc[EVENTS_KEY], raw_registry),
             event.event_hash,
+            max_epoch,
         )
         return event
     raise ConflictError("signed event log stayed contended") from last_error
