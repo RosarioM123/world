@@ -7,6 +7,41 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Day 31 22:00 super hard session (2026-12-12, T1 formal
+  verification, suite 1912 to 2182): `spec/tx_model_check.py`
+  exhaustively explores the transaction lifecycle (status, receipt,
+  attempts, cap, ever-verified) over every public action for caps
+  None/1/2/3, asserting T1 to T9 (committed implies receipt plus
+  prior verification, no re-execution of a receipted action,
+  executing returns to authorized only via reconcile with proof of
+  absence, terminal reachable from every state), with inject-bug
+  teeth and a conformance test binding the model to the real API
+  from every status; a Hypothesis stateful machine differentially
+  tests random valid and invalid action sequences against the
+  model. Writeup: `docs/spec/transaction-lifecycle.md`.
+
+### Fixed
+- Authorize accepted an executing transaction and returned it to
+  authorized with no reconciliation lookup, returning a
+  possibly-completed action to the retry pool; authorize is now
+  proposed/needs_review only. A forged verified record with no
+  receipt could be flagged and aborted; stored receipt and status
+  must now agree.
+- Reconcile did not pin the executing attempt it checked, so a
+  stale absence verdict cancelled a newer in-flight attempt; a
+  valid receipt found during a flag race could not land and the
+  transaction re-executed. Receipts for a begun attempt now land
+  from needs_review, and verify pins transitions and review reason.
+- Aborted compensation revived rollback of a fully completed saga;
+  save_registry allowed key-epoch rollback and previous-only
+  demotion; revoke/rotate race resurrected revoked actors;
+  evil-subclass identities bypassed signed-event attribution;
+  subclass receipts poisoned the SQLite receipt store; export was
+  not a snapshot under a concurrent writer; continuation packets
+  could pin content to the wrong version. Three adversarial probes
+  confirmed 70 bugs in total this session, all fixed test-first.
+
+### Added
 - Day 31 19:00 super hard session (2026-12-12, T9 showcase and
   adoption, suite 1847 to 1912): README python blocks executed by
   tests exactly as printed (caught and fixed quickstart print

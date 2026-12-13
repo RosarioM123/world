@@ -2762,3 +2762,25 @@ invariants weaker than unscoped, server content-type blind
 write, redaction blocked by malformed envelopes, envelope
 transplant, export dropping checkpoints, provenance removal
 blindness, and packet text section spoofing. Suite 1847 to 1912.
+
+## Day 31 22:00 super hard session - 2026-12-12
+
+T1 formal verification plus standing adversarial probe, closing
+the day. Built spec/tx_model_check.py: exhaustive BFS over the
+transaction lifecycle abstract state for caps None/1/2/3,
+properties T1-T9, inject-bug teeth, 105-test model-to-code
+conformance, Hypothesis stateful differential machine, spec
+writeup, guarantees evidence updated. Modeling found
+authorize-from-executing bypassing reconciliation; fixed.
+Three probes confirmed 70 bugs (9 core/cli/server/fieldcrypto,
+27 transactions/sagas/receipts/actors/signed-events, 34
+handoff/provenance/freshness/benchmarks/adapters), all fixed
+test-first in parallel worktrees and merged linearly, including
+reconcile stale-attempt race, receipt lost on flag race, aborted
+compensation reviving completed-saga rollback, save_registry
+epoch rollback, revoke/rotate race, receipt-store poisoning,
+export snapshot race. Suite 1912 to 2182. Daily total: 186
+before this session plus this session, over the 200 target.
+Track state: T1, T2, T5, T7, T8, T9 touched; T3, T4, T6 at
+zero. Next: T6 real framework conformance or T3 fuzzing, saga
+compensation model check.
