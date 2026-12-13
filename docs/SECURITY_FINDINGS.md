@@ -55,3 +55,20 @@ mostly did not survive verification against the current tree
 (nonexistent routes, already-fixed strictness, defaults already
 safe). Only verified findings were acted on. Unverified probe
 output is never landed as fact; each fix above names its test.
+
+## Supply-chain hardening (2026-12-13, T7)
+
+- `ci.yml` had no top-level `permissions` block, so CI jobs ran
+  with the repository default `GITHUB_TOKEN` scope. Now
+  `contents: read`; no CI job writes to the repository.
+  `pages.yml` keeps its deployment scopes (`pages: write`,
+  `id-token: write`). Guarded by `tests/test_ci_hardening.py`:
+  every workflow declares permissions, no `write-all`, write
+  scopes only in `pages.yml`, actions pinned to version tags or
+  SHAs, never floating branches.
+- Remaining gap, stated plainly: actions are pinned to major
+  version tags (`actions/checkout@v4`), not full commit SHAs.
+  A compromised tag could still move. Dependabot already watches
+  the github-actions ecosystem weekly. SHA pinning is the next
+  step and needs the upstream SHAs verified at pin time, not
+  copied from memory.
