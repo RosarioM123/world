@@ -480,3 +480,46 @@ def test_prefix_cache_does_not_survive_world_id_change():
     with pytest.raises(ValueError, match="foreign|different world"):
         append_event(world, actor_id="alice", secret_key=SK1, event_type="t",
                      payload={"n": 2}, timestamp="t2")
+
+
+# Bug 24: released memoryviews and element-vs-byte length checks.
+def _released(data: bytes) -> memoryview:
+    view = memoryview(bytearray(data))
+    view.release()
+    return view
+
+
+def test_ed25519_released_memoryviews_never_raise():
+    message = b"hello"
+    signature = ed25519.signature(message, SK1, PK1)
+    assert ed25519.checkvalid(_released(signature), message, PK1) is False
+    assert ed25519.checkvalid(signature, _released(message), PK1) is False
+    assert ed25519.checkvalid(signature, message, _released(PK1)) is False
+    assert ed25519.is_valid_public_key(_released(PK1)) is False
+    event = sign_event(actor_id="alice", secret_key=SK1, event_type="t",
+                       payload={}, prev_hash=GENESIS_PREV_HASH, timestamp="t1")
+    assert verify_event(event, _released(PK1)) is False
+    with pytest.raises(ValueError):
+        ed25519.publickey(_released(SK1))
+    with pytest.raises(ValueError):
+        ed25519.create_keypair(_released(SK1))
+    with pytest.raises((TypeError, ValueError)):
+        ed25519.signature(message, _released(SK1), PK1)
+
+
+def test_ed25519_byte_length_not_element_count():
+    from array import array
+
+    seed16 = memoryview(array("H", [0x4242] * 32))  # 32 elements, 64 bytes
+    assert len(seed16) == 32 and seed16.nbytes == 64
+    with pytest.raises(ValueError):
+        ed25519.publickey(seed16)
+    with pytest.raises(ValueError):
+        ed25519.create_keypair(seed16)
+    assert ed25519.is_valid_public_key(seed16) is False
+    signature = ed25519.signature(b"m", SK1, PK1)
+    assert ed25519.checkvalid(memoryview(array("H", [0] * 32)), b"m", PK1) is False
+    assert ed25519.checkvalid(signature, b"m", seed16) is False
+    # A genuine 32-byte memoryview still works.
+    assert ed25519.publickey(memoryview(SK1)) == PK1
+    assert ed25519.checkvalid(memoryview(signature), b"m", memoryview(PK1))

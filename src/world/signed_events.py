@@ -91,6 +91,14 @@ def _safe_repr(value: Any) -> str:
         return f"<{type(value).__name__}>"
 
 
+def _bytes32(value: Any) -> bytes | None:
+    """32 plain bytes or None; released/wrong-element views fail."""
+    raw = ed25519._as_bytes(value)
+    if raw is None or len(raw) != 32:
+        return None
+    return raw
+
+
 def _require_str(name: str, value: Any) -> str:
     if not isinstance(value, str):
         raise TypeError(f"{name} must be a string")
@@ -511,11 +519,10 @@ def sign_event(
     timestamp: str,
     world_id: str | None = None,
 ) -> SignedEvent:
-    if (
-        not isinstance(secret_key, (bytes, bytearray, memoryview))
-        or len(secret_key) != 32
-    ):
+    raw_secret = _bytes32(secret_key)
+    if raw_secret is None:
         raise ValueError("secret_key must be 32 bytes")
+    secret_key = raw_secret
     # Normalize before signing: SignedEvent lowercases prev_hash,
     # so signing the raw uppercase form produced an event that
     # could never verify.
@@ -566,11 +573,10 @@ def verify_event(event: SignedEvent, public_key: bytes) -> bool:
     if plain_event is None:
         return False
     event = plain_event
-    if (
-        not isinstance(public_key, (bytes, bytearray, memoryview))
-        or len(public_key) != 32
-    ):
+    raw_public = _bytes32(public_key)
+    if raw_public is None:
         return False
+    public_key = raw_public
     if not _is_canonical_signature(event.signature_hex):
         return False
     try:
@@ -585,7 +591,7 @@ def verify_event(event: SignedEvent, public_key: bytes) -> bool:
         )
     except (TypeError, ValueError):
         return False
-    return ed25519.checkvalid(signature, message, bytes(public_key))
+    return ed25519.checkvalid(signature, message, public_key)
 
 
 @dataclass(frozen=True)
@@ -781,11 +787,10 @@ def make_rotation_certificate(
     """
     actor_id = _require_str("actor_id", actor_id)
     timestamp = _require_str("timestamp", timestamp)
-    if (
-        not isinstance(old_secret_key, (bytes, bytearray, memoryview))
-        or len(old_secret_key) != 32
-    ):
+    raw_old_secret = _bytes32(old_secret_key)
+    if raw_old_secret is None:
         raise ValueError("old_secret_key must be 32 bytes")
+    old_secret_key = raw_old_secret
     if not isinstance(new_public_key_hex, str):
         raise TypeError("new_public_key_hex must be a string")
     new_public_key_hex = _plain_str(new_public_key_hex)
@@ -800,11 +805,11 @@ def make_rotation_certificate(
         raise ValueError("new_public_key_hex must encode 32 bytes")
     if not ed25519.is_valid_public_key(bytes.fromhex(new_key)):
         raise ValueError("new_public_key_hex is not a valid Ed25519 public key")
-    old_public = ed25519.publickey(bytes(old_secret_key))
+    old_public = ed25519.publickey(old_secret_key)
     if new_key == old_public.hex():
         raise ValueError("new key is the old key; that is not a rotation")
     message = _rotation_bytes(actor_id, old_public.hex(), new_key, timestamp)
-    signature = ed25519.signature(message, bytes(old_secret_key), old_public)
+    signature = ed25519.signature(message, old_secret_key, old_public)
     return {
         "actor_id": actor_id,
         "old_public_key_hex": old_public.hex(),
@@ -1055,13 +1060,11 @@ def append_event(
             # Appending is a write: a VIEWER (or zero-role) actor
             # must not mint signed events, however valid the key.
             registry.require(actor_id, Permission.PROPOSE)
-            if (
-                not isinstance(secret_key, (bytes, bytearray, memoryview))
-                or len(secret_key) != 32
-            ):
+            raw_secret = _bytes32(secret_key)
+            if raw_secret is None:
                 raise ValueError("secret_key must be 32 bytes")
             if actor_record.public_key_hex is None or (
-                ed25519.publickey(bytes(secret_key)).hex()
+                ed25519.publickey(raw_secret).hex()
                 != actor_record.public_key_hex
             ):
                 raise ValueError(

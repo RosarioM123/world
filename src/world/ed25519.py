@@ -34,6 +34,26 @@ _I = pow(2, (_Q - 1) // 4, _Q)
 _MASK255 = (1 << 255) - 1
 
 
+def _as_bytes(value: object) -> bytes | None:
+    """Plain bytes for byte-like input, else None. Never raises.
+
+    Released memoryviews raise on any access, and len() on a
+    memoryview counts elements, not bytes: 32 uint16 elements
+    passed a 32-byte length check while carrying 64 bytes.
+    Only single-byte element views are byte strings here.
+    """
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value)
+    if isinstance(value, memoryview):
+        try:
+            if value.ndim != 1 or value.itemsize != 1:
+                return None
+            return value.tobytes()
+        except ValueError:
+            return None
+    return None
+
+
 def _sha512(data: bytes) -> bytes:
     return hashlib.sha512(data).digest()
 
@@ -198,10 +218,8 @@ def is_valid_public_key(public_key: bytes) -> bool:
     too: their discrete log is public, so signatures under them
     are forgeable by anyone.
     """
-    if not isinstance(public_key, (bytes, bytearray, memoryview)):
-        return False
-    raw = bytes(public_key)
-    if len(raw) != 32:
+    raw = _as_bytes(public_key)
+    if raw is None or len(raw) != 32:
         return False
     if _is_small_scalar_key(raw):
         return False
@@ -229,32 +247,27 @@ _BASE_EXT = _to_extended((_Bx, _By))
 
 def publickey(secret_key: bytes) -> bytes:
     """Derive the 32-byte public key from a 32-byte secret seed."""
-    if (
-        not isinstance(secret_key, (bytes, bytearray, memoryview))
-        or len(secret_key) != 32
-    ):
+    raw_secret = _as_bytes(secret_key)
+    if raw_secret is None or len(raw_secret) != 32:
         raise ValueError("secret key must be 32 bytes")
-    a = _clamp(_sha512(bytes(secret_key)))
+    a = _clamp(_sha512(raw_secret))
     return _encodepoint(_scalarmult(_BASE_EXT, a))
 
 
 def signature(message: bytes, secret_key: bytes, public_key: bytes) -> bytes:
     """Sign ``message``; returns the 64-byte signature R || S."""
-    if (
-        not isinstance(secret_key, (bytes, bytearray, memoryview))
-        or len(secret_key) != 32
-    ):
+    raw_secret = _as_bytes(secret_key)
+    if raw_secret is None or len(raw_secret) != 32:
         raise ValueError("secret key must be 32 bytes")
-    if not isinstance(message, (bytes, bytearray, memoryview)):
+    raw_message = _as_bytes(message)
+    if raw_message is None:
         raise TypeError("message must be bytes")
-    if (
-        not isinstance(public_key, (bytes, bytearray, memoryview))
-        or len(public_key) != 32
-    ):
+    raw_public = _as_bytes(public_key)
+    if raw_public is None or len(raw_public) != 32:
         raise ValueError("public key must be 32 bytes")
-    secret_key = bytes(secret_key)
-    message = bytes(message)
-    public_key = bytes(public_key)
+    secret_key = raw_secret
+    message = raw_message
+    public_key = raw_public
     if public_key != publickey(secret_key):
         # Signing under a foreign or small-order public key would
         # mint a signature that misattributes or never verifies.
@@ -269,15 +282,14 @@ def signature(message: bytes, secret_key: bytes, public_key: bytes) -> bytes:
 
 def checkvalid(sig: bytes, message: bytes, public_key: bytes) -> bool:
     """Verify a signature. Returns True/False, never raises on bad input."""
-    if not isinstance(sig, (bytes, bytearray, memoryview)):
+    raw_sig = _as_bytes(sig)
+    raw_message = _as_bytes(message)
+    raw_public = _as_bytes(public_key)
+    if raw_sig is None or raw_message is None or raw_public is None:
         return False
-    if not isinstance(message, (bytes, bytearray, memoryview)):
-        return False
-    if not isinstance(public_key, (bytes, bytearray, memoryview)):
-        return False
-    sig = bytes(sig)
-    message = bytes(message)
-    public_key = bytes(public_key)
+    sig = raw_sig
+    message = raw_message
+    public_key = raw_public
     try:
         if len(sig) != 64 or len(public_key) != 32:
             return False
@@ -312,7 +324,8 @@ def create_keypair(seed: bytes | None = None) -> tuple[bytes, bytes]:
     """Generate a (secret_key, public_key) pair from an optional 32-byte seed."""
     if seed is None:
         seed = os.urandom(32)
-    if not isinstance(seed, (bytes, bytearray, memoryview)) or len(seed) != 32:
+    raw_seed = _as_bytes(seed)
+    if raw_seed is None or len(raw_seed) != 32:
         raise ValueError("seed must be 32 bytes")
-    sk = bytes(seed)
+    sk = raw_seed
     return sk, publickey(sk)
