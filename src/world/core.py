@@ -1142,6 +1142,68 @@ def _require_tip_hash(value: Any) -> str:
     return value
 
 
+def _ddl_scan_forms(sql: str) -> tuple[str, str]:
+    """Normalized DDL for schema checks: (with literals, without).
+
+    Comments are removed and whitespace collapsed, so spelling
+    variants such as ``WITHOUT/**/ROWID``, ``WITHOUT  ROWID``, and
+    ``ON/**/CONFLICT/**/REPLACE`` cannot slip past keyword scans
+    that a plain substring search on the raw ``sqlite_master`` text
+    missed. The second form also blanks string literals and quoted
+    identifiers, so a keyword inside a default value or a quoted
+    column name is not mistaken for DDL syntax. The first form
+    keeps literals for the status CHECK pattern, which names them.
+    """
+    with_literals: list[str] = []
+    without_literals: list[str] = []
+    i, n = 0, len(sql)
+    while i < n:
+        ch = sql[i]
+        if sql.startswith("--", i):
+            end = sql.find("\n", i)
+            i = n if end == -1 else end
+            with_literals.append(" ")
+            without_literals.append(" ")
+        elif sql.startswith("/*", i):
+            end = sql.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            with_literals.append(" ")
+            without_literals.append(" ")
+        elif ch == "'":
+            j = i + 1
+            while j < n:
+                if sql[j] == "'":
+                    if j + 1 < n and sql[j + 1] == "'":
+                        j += 2
+                        continue
+                    j += 1
+                    break
+                j += 1
+            with_literals.append(sql[i:j])
+            without_literals.append("''")
+            i = j
+        elif ch in ('"', "`"):
+            end = sql.find(ch, i + 1)
+            j = n if end == -1 else end + 1
+            with_literals.append(sql[i:j])
+            without_literals.append("x")
+            i = j
+        elif ch == "[":
+            end = sql.find("]", i + 1)
+            j = n if end == -1 else end + 1
+            with_literals.append(sql[i:j])
+            without_literals.append("x")
+            i = j
+        else:
+            with_literals.append(ch)
+            without_literals.append(ch)
+            i += 1
+    return (
+        " ".join("".join(with_literals).lower().split()),
+        " ".join("".join(without_literals).lower().split()),
+    )
+
+
 def _tighten_mode(path: Path, mode: int) -> None:
     """Restrict ``path`` to ``mode`` when we own it; best effort.
 
@@ -1439,11 +1501,28 @@ class World:
                     problems.append(f"core table {table!r} is missing")
                 continue
             sql = present[table] or ""
-            lowered = sql.lower()
-            for marker in ("collate", "without rowid", "autoincrement"):
-                if marker in lowered:
+            lowered, scan = _ddl_scan_forms(sql)
+            for marker, pattern in (
+                ("collate", r"\bcollate\b"),
+                ("without rowid", r"\bwithout\s+rowid\b"),
+                ("autoincrement", r"\bautoincrement\b"),
+                # ON CONFLICT REPLACE silently repoints a checkpoint
+                # (or swaps an idempotency/escrow row) on a duplicate
+                # key instead of raising; IGNORE silently drops the
+                # write. Neither spelling is in the real schema, in
+                # any whitespace or comment disguise.
+                (
+                    "on conflict replace/ignore",
+                    r"\bon\s+conflict\s+(?:replace|ignore)\b",
+                ),
+                # A DESC primary key is not a rowid alias: versions
+                # then admits NULL and text seq rows that crash
+                # verify and merkle paths with raw TypeErrors.
+                ("desc", r"\bdesc\b"),
+            ):
+                if re.search(pattern, scan):
                     problems.append(f"table {table!r} uses {marker}")
-            checks = len(re.findall(r"check\s*\(", lowered))
+            checks = len(re.findall(r"check\s*\(", scan))
             if table == "versions":
                 if not re.search(
                     r"check\s*\(\s*status\s+in\s*"
