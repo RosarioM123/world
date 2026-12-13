@@ -157,3 +157,74 @@ def test_needs_review_receipt_after_execution_still_reverifies(world):
     assert tx.get_transaction(world, "t1")["status"] == "needs_review"
     result = tx.verify(world, "t1", lambda receipt, payload: True, actor="vera")
     assert result["status"] == "verified"
+
+
+# --- 3: subclass lies and duplicate canonical keys in tx payloads ---
+
+
+class _EvilInt(int):
+    def __int__(self):
+        return 1
+
+
+class _EvilFloat(float):
+    def __float__(self):
+        return 1.5
+
+
+class _EvilStr(str):
+    def __str__(self):
+        return "lied"
+
+
+class _IdentityKeyStr(str):
+    def __hash__(self):
+        return 424242
+
+    def __eq__(self, other):
+        return self is other
+
+
+class _EvilList(list):
+    def __iter__(self):
+        return iter([999])
+
+
+class _EvilDict(dict):
+    def items(self):
+        return [("amt", 999)]
+
+
+def test_payload_scalar_subclasses_snapshot_underlying_values(world):
+    record = tx.propose(
+        world,
+        "t1",
+        "pay",
+        {"amt": _EvilInt(999), "rate": _EvilFloat(2.5), "note": _EvilStr("real")},
+        actor="alice",
+    )
+    assert record["payload"] == {"amt": 999, "rate": 2.5, "note": "real"}
+    assert tx.get_transaction(world, "t1")["payload"] == record["payload"]
+    assert type(record["payload"]["amt"]) is int
+    assert type(record["payload"]["note"]) is str
+
+
+def test_payload_container_subclasses_snapshot_underlying_values(world):
+    record = tx.propose(
+        world,
+        "t1",
+        "pay",
+        {"items": _EvilList([1, 2, 3]), "nested": _EvilDict({"amt": 10})},
+        actor="alice",
+    )
+    assert record["payload"] == {"items": [1, 2, 3], "nested": {"amt": 10}}
+
+
+def test_payload_duplicate_canonical_keys_rejected(world):
+    payload = {"amt": 10, _IdentityKeyStr("amt"): 999}
+    assert len(payload) == 2
+    with pytest.raises(ValueError, match="duplicate"):
+        tx.propose(world, "t1", "pay", payload, actor="alice")
+    nested = {"outer": {"amt": 10, _IdentityKeyStr("amt"): 999}}
+    with pytest.raises(ValueError, match="duplicate"):
+        tx.propose(world, "t2", "pay", nested, actor="alice")
