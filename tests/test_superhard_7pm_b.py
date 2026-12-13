@@ -14,7 +14,13 @@ from world.actors import Actor, ActorRegistry, PermissionDenied, Role, save_regi
 from world.core import World
 from world.receipts import InMemoryReceiptStore
 from world.sagas import SagaError, _validate_steps, create_saga, saga_status
-from world.signed_events import GENESIS_PREV_HASH, SignedEvent, append_event
+from world.signed_events import (
+    GENESIS_PREV_HASH,
+    SignedEvent,
+    append_event,
+    make_rotation_certificate,
+    verify_rotation_certificate,
+)
 
 
 def _scalar_point(k: int) -> bytes:
@@ -404,4 +410,30 @@ def test_mixed_type_unknown_keys_raise_value_error():
                     "compensation": {"kind": "k", "payload": {}, 1: 2, "x": 3},
                 }
             ]
+        )
+
+
+# --- 7. Rotation certificate canonical lowercase hex -------------------
+
+
+def test_rotation_certificate_rejects_uppercase_key_fields():
+    secret_old, public_old = ed25519.create_keypair(b"\x21" * 32)
+    _secret_new, public_new = ed25519.create_keypair(b"\x22" * 32)
+    cert = make_rotation_certificate(
+        actor_id="alice",
+        old_secret_key=secret_old,
+        new_public_key_hex=public_new.hex(),
+        timestamp="t1",
+    )
+    assert verify_rotation_certificate(cert, public_old.hex())
+    for field in ("old_public_key_hex", "new_public_key_hex", "signature_hex"):
+        tampered = dict(cert)
+        tampered[field] = tampered[field].upper()
+        assert not verify_rotation_certificate(tampered, public_old.hex()), field
+    with pytest.raises(ValueError, match="canonical"):
+        make_rotation_certificate(
+            actor_id="alice",
+            old_secret_key=secret_old,
+            new_public_key_hex=public_new.hex().upper(),
+            timestamp="t1",
         )

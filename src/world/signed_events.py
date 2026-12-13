@@ -696,6 +696,10 @@ def make_rotation_certificate(
         raise TypeError("new_public_key_hex must be a string")
     if any(c.isspace() for c in new_public_key_hex):
         raise ValueError("new_public_key_hex must not contain whitespace")
+    if new_public_key_hex != new_public_key_hex.lower():
+        # Canonical lowercase hex, matching the signature field:
+        # one key must not have two spellings in a certificate.
+        raise ValueError("new_public_key_hex is not in canonical form")
     new_key = bytes.fromhex(new_public_key_hex).hex()
     if len(bytes.fromhex(new_key)) != 32:
         raise ValueError("new_public_key_hex must encode 32 bytes")
@@ -759,6 +763,12 @@ def verify_rotation_certificate(
         if not isinstance(new_key_raw, str):
             return False
         if any(c.isspace() for c in new_key_raw):
+            return False
+        # Canonical lowercase hex for both key fields, matching
+        # the signature field. The old field is already pinned by
+        # comparison with old_key.hex() above; the new field was
+        # silently normalized, so an uppercase spelling verified.
+        if new_key_raw != new_key_raw.lower():
             return False
         new_key = bytes.fromhex(new_key_raw).hex()
         if len(bytes.fromhex(new_key)) != 32 or new_key == old_key.hex():
