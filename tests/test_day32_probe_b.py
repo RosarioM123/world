@@ -150,9 +150,7 @@ def test_needs_review_receipt_after_execution_still_reverifies(world):
     tx.propose(world, "t1", "pay", {"amt": 10}, actor="alice")
     tx.authorize(world, "t1", actor="bob")
     key = tx.begin_execution(world, "t1", actor="bob")
-    tx.record_observation(
-        world, "t1", {"idempotency_key": key, "amt": 10}, actor="bob"
-    )
+    tx.record_observation(world, "t1", {"idempotency_key": key, "amt": 10}, actor="bob")
     tx.verify(world, "t1", lambda receipt, payload: False, actor="vera")
     assert tx.get_transaction(world, "t1")["status"] == "needs_review"
     result = tx.verify(world, "t1", lambda receipt, payload: True, actor="vera")

@@ -162,12 +162,20 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
             seen.add(id(node))
         if isinstance(node, dict):
             # dict.items bypasses a subclass items() override.
+            # Plain key text decides duplicates: a key subclass
+            # with identity equality can hold two entries that
+            # canonicalize to one signed key, dropping a value.
+            plain_keys: set[str] = set()
             for key, value in dict.items(node):
                 if not isinstance(key, str):
                     raise TypeError(
                         f"payload keys must be strings, got {type(key).__name__}"
                     )
-                if any(0xD800 <= ord(char) <= 0xDFFF for char in _plain_str(key)):
+                plain_key = _plain_str(key)
+                if plain_key in plain_keys:
+                    raise ValueError(f"payload has duplicate key {plain_key!r}")
+                plain_keys.add(plain_key)
+                if any(0xD800 <= ord(char) <= 0xDFFF for char in plain_key):
                     raise ValueError("payload key must not contain lone surrogates")
                 stack.append(value)
         elif isinstance(node, list):
