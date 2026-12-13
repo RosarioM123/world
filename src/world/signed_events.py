@@ -115,6 +115,11 @@ def _require_str(name: str, value: Any) -> str:
             raise ValueError(f"{name} must not contain lone surrogates")
         if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
             raise ValueError(f"{name} must not contain control or format characters")
+    if value != unicodedata.normalize("NFC", value):
+        # Same identity policy as actors/transactions: a
+        # decomposed actor_id displays as the composed registry
+        # identity but compares unequal to it.
+        raise ValueError(f"{name} must be in NFC normalized form")
     return value
 
 
