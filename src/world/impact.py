@@ -149,8 +149,22 @@ def dependency_graph(state: AgentState) -> dict[str, list[str]]:
     return dependents
 
 
-def _typed_graph(state: AgentState) -> dict[tuple[str, str], list[tuple[str, str]]]:
-    """Dependency edges keyed by (section, id).
+def _node(section: str, item: Any, index: int) -> tuple[str, str | int]:
+    """Graph node for one entity: its id, or its position when anonymous.
+
+    An anonymous dependent (a claim, decision, task, artifact, or
+    verification with no id resting on a named entity) still belongs
+    in the blast radius; keying nodes by id alone dropped it, so the
+    report read as nothing affected. Position cannot collide with a
+    real id, which is always a string.
+    """
+    return (section, item.id if item.id else index)
+
+
+def _typed_graph(
+    state: AgentState,
+) -> dict[tuple[str, str | int], list[tuple[str, str | int]]]:
+    """Dependency edges keyed by (section, id-or-position).
 
     Ids are only unique within a section, so a bare-id graph merges
     an evidence item and a claim that share an id into one node and
@@ -159,34 +173,36 @@ def _typed_graph(state: AgentState) -> dict[tuple[str, str], list[tuple[str, str
     bare-id adjacency view for display.
     """
     _require_unique_ids(state)
-    dependents: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    dependents: dict[tuple[str, str | int], list[tuple[str, str | int]]] = {}
 
     def add(
-        dependency: tuple[str, str | None], dependent: tuple[str, str | None]
+        dependency: tuple[str, str | None], dependent: tuple[str, str | int]
     ) -> None:
-        if dependency[1] and dependent[1]:
+        if dependency[1]:
             bucket = dependents.setdefault((dependency[0], dependency[1]), [])
             if dependent not in bucket:
-                bucket.append((dependent[0], dependent[1]))
+                bucket.append(dependent)
 
-    for e in state.evidence:
-        add(("source", e.source_id), ("evidence", e.id))
+    for index, e in enumerate(state.evidence):
+        add(("source", e.source_id), _node("evidence", e, index))
         # A challenger puts everything resting on the challenged
-        # item in its blast radius, not just the item itself.
-        add(("evidence", e.id), ("evidence", e.challenges))
-    for c in state.claims:
+        # item in its blast radius, not just the item itself. The
+        # challenged item is named by id, so it is a named node.
+        if e.challenges:
+            add(("evidence", e.id), ("evidence", e.challenges))
+    for index, c in enumerate(state.claims):
         for eid in c.evidence_ids:
-            add(("evidence", eid), ("claim", c.id))
-        add(("claim", c.supersedes), ("claim", c.id))
-    for d in state.decisions:
+            add(("evidence", eid), _node("claim", c, index))
+        add(("claim", c.supersedes), _node("claim", c, index))
+    for index, d in enumerate(state.decisions):
         for eid in d.evidence_ids:
-            add(("evidence", eid), ("decision", d.id))
+            add(("evidence", eid), _node("decision", d, index))
         for cid in d.claim_ids:
-            add(("claim", cid), ("decision", d.id))
-        add(("decision", d.supersedes), ("decision", d.id))
-    for a in state.assumptions:
-        add(("evidence", a.validated_by), ("assumption", a.id))
-    for task in state.tasks:
+            add(("claim", cid), _node("decision", d, index))
+        add(("decision", d.supersedes), _node("decision", d, index))
+    for index, a in enumerate(state.assumptions):
+        add(("evidence", a.validated_by), _node("assumption", a, index))
+    for index, task in enumerate(state.tasks):
         # serves names claims, decisions, and assumptions; the
         # section is resolved by which section actually holds the
         # id. validate_state rejects a served id held by more than
@@ -199,24 +215,24 @@ def _typed_graph(state: AgentState) -> dict[tuple[str, str], list[tuple[str, str
                 ("assumption", state.assumptions),
             ):
                 if any(item.id == served for item in items):
-                    add((section, served), ("task", task.id))
+                    add((section, served), _node("task", task, index))
         for dep in task.depends_on:
-            add(("task", dep), ("task", task.id))
-        add(("task", task.parent_id), ("task", task.id))
-    for art in state.artifacts:
-        add(("task", art.produced_by), ("artifact", art.id))
-    for v in state.verifications:
+            add(("task", dep), _node("task", task, index))
+        add(("task", task.parent_id), _node("task", task, index))
+    for index, art in enumerate(state.artifacts):
+        add(("task", art.produced_by), _node("artifact", art, index))
+    for index, v in enumerate(state.verifications):
         # subject_kind names the section, so a verification of an
         # evidence item is not confused with a same-id claim.
-        add((v.subject_kind, v.subject_id), ("verification", v.id))
+        add((v.subject_kind, v.subject_id), _node("verification", v, index))
     return dependents
 
 
 def _impact_from(state: AgentState, start: tuple[str, str]) -> dict[str, list[Any]]:
     """Transitive dependents of one entity, partitioned by section."""
     graph = _typed_graph(state)
-    reached: set[tuple[str, str]] = set()
-    stack = [start]
+    reached: set[tuple[str, str | int]] = set()
+    stack: list[tuple[str, str | int]] = [start]
     while stack:
         current = stack.pop()
         for dependent in graph.get(current, []):
@@ -227,25 +243,39 @@ def _impact_from(state: AgentState, start: tuple[str, str]) -> dict[str, list[An
     # rewrite the state the report was derived from.
     return {
         "evidence": [
-            deepcopy(e) for e in state.evidence if ("evidence", e.id) in reached
+            deepcopy(e)
+            for index, e in enumerate(state.evidence)
+            if _node("evidence", e, index) in reached
         ],
-        "claims": [deepcopy(c) for c in state.claims if ("claim", c.id) in reached],
+        "claims": [
+            deepcopy(c)
+            for index, c in enumerate(state.claims)
+            if _node("claim", c, index) in reached
+        ],
         "decisions": [
-            deepcopy(d) for d in state.decisions if ("decision", d.id) in reached
+            deepcopy(d)
+            for index, d in enumerate(state.decisions)
+            if _node("decision", d, index) in reached
         ],
         "assumptions": [
-            deepcopy(a) for a in state.assumptions if ("assumption", a.id) in reached
+            deepcopy(a)
+            for index, a in enumerate(state.assumptions)
+            if _node("assumption", a, index) in reached
         ],
         "tasks": [
-            deepcopy(task) for task in state.tasks if ("task", task.id) in reached
+            deepcopy(task)
+            for index, task in enumerate(state.tasks)
+            if _node("task", task, index) in reached
         ],
         "artifacts": [
-            deepcopy(a) for a in state.artifacts if ("artifact", a.id) in reached
+            deepcopy(a)
+            for index, a in enumerate(state.artifacts)
+            if _node("artifact", a, index) in reached
         ],
         "verifications": [
             deepcopy(v)
-            for v in state.verifications
-            if ("verification", v.id) in reached
+            for index, v in enumerate(state.verifications)
+            if _node("verification", v, index) in reached
         ],
     }
 

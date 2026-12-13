@@ -227,3 +227,45 @@ def test_context_evidence_does_not_unsettle_supported_decision(world):
     for index, state in enumerate(variants):
         save_state(world, state, note=f"variant {index}")
         assert unsupported_conclusions(world) == [], index
+
+
+# Bug 6: impact omitted anonymous dependents (a claim, decision,
+# assumption, task, artifact, or verification with no id resting on
+# the queried entity), so the blast radius read as nothing affected.
+def test_impact_includes_anonymous_dependents():
+    from world.handoff import Artifact, Assumption, Task
+    from world.impact import impact_of_claim, impact_of_evidence
+
+    state = AgentState(
+        objective="o",
+        evidence=[Evidence(claim="sup", id="e1")],
+        claims=[Claim(text="anon claim", evidence_ids=["e1"])],
+        decisions=[Decision(text="anon decision", evidence_ids=["e1"])],
+        assumptions=[Assumption(text="anon assumption", validated_by="e1")],
+        verifications=[
+            VerificationResult(
+                subject_id="e1",
+                subject_kind="evidence",
+                check="hash",
+                outcome="passed",
+            )
+        ],
+    )
+    impact = impact_of_evidence(state, "e1")
+    assert [c.text for c in impact["claims"]] == ["anon claim"]
+    assert [d.text for d in impact["decisions"]] == ["anon decision"]
+    assert [a.text for a in impact["assumptions"]] == ["anon assumption"]
+    assert [v.check for v in impact["verifications"]] == ["hash"]
+
+    state = AgentState(
+        objective="o",
+        claims=[Claim(text="c", id="c1")],
+        tasks=[
+            Task(title="anon task", serves=["c1"]),
+            Task(title="named task", id="t1", serves=["c1"]),
+        ],
+        artifacts=[Artifact(location="anon artifact", produced_by="t1")],
+    )
+    impact = impact_of_claim(state, "c1")
+    assert [t.title for t in impact["tasks"]] == ["anon task", "named task"]
+    assert [a.location for a in impact["artifacts"]] == ["anon artifact"]
