@@ -111,3 +111,24 @@ def test_packet_rejects_duplicate_entity_ids(tmp_path):
     world.update({"handoff": dupes[0].to_dict()}, actor="writer", note="raw")
     with pytest.raises(ValueError, match="duplicate source id"):
         continuation_packet(world)
+
+
+def test_render_escapes_invisible_format_characters():
+    from world.handoff import Claim, packet_from_state, render_packet_text
+
+    state = AgentState(
+        objective="o",
+        evidence=[
+            Evidence("audited", id="e1", source="audit", observed_at=FRESH),
+            Evidence("unaudited", id="e1\u200b", source="blog", observed_at=FRESH),
+            Evidence("joined", id="e2\u2060", source="blog", observed_at=FRESH),
+            Evidence("bom", id="e3\ufeff", source="blog", observed_at=FRESH),
+        ],
+        claims=[Claim("x", id="c1", evidence_ids=["e1\u200b"])],
+    )
+    text = render_packet_text(packet_from_state(state, state_version=1, now=NOW))
+    for raw in ("\u200b", "\u2060", "\ufeff"):
+        assert raw not in text
+    assert "e1\\u200b" in text
+    assert "e2\\u2060" in text
+    assert "e3\\ufeff" in text
