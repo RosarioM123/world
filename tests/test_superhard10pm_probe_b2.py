@@ -175,3 +175,75 @@ def test_concurrent_register_same_key_only_one_wins():
     for t in threads:
         t.join(5)
     assert sorted(outcomes) == ["denied", "ok"]
+
+
+# Bug 4: save_registry key-epoch rollback and previous-only demotion.
+def test_save_registry_rejects_epoch_rollback_and_demotion(tmp_path):
+    world = World("rollback", dir=tmp_path)
+    save_registry(world, _reg(_alice(PK1.hex())), actor="admin")
+    append_event(world, actor_id="alice", secret_key=SK1, event_type="e",
+                 payload={}, timestamp="t1")
+    save_registry(world, _reg(_alice(PK2.hex(), (PK1.hex(),))), actor="admin")
+    append_event(world, actor_id="alice", secret_key=SK2, event_type="e",
+                 payload={}, timestamp="t2")
+    # Rollback: retired key current again, current demoted to previous.
+    with pytest.raises(PermissionDenied):
+        save_registry(world, _reg(_alice(PK1.hex(), (PK2.hex(),))), actor="admin")
+    # Previous-only demotion: no current key.
+    with pytest.raises(PermissionDenied):
+        save_registry(
+            world, _reg(_alice(None, (PK1.hex(), PK2.hex()))), actor="admin"
+        )
+    # Reordering previous keys.
+    save_registry(world, _reg(_alice(PK3.hex(), (PK1.hex(), PK2.hex()))),
+                  actor="admin")
+    with pytest.raises(PermissionDenied):
+        save_registry(
+            world, _reg(_alice(PK3.hex(), (PK2.hex(), PK1.hex()))), actor="admin"
+        )
+    assert verify_chain(load_events(world), load_registry(world)).ok
+
+
+def test_save_registry_epoch_prefix_applies_without_signed_events(tmp_path):
+    world = World("rollback-unsigned", dir=tmp_path)
+    save_registry(world, _reg(_alice(PK2.hex(), (PK1.hex(),))), actor="admin")
+    with pytest.raises(PermissionDenied):
+        save_registry(world, _reg(_alice(PK1.hex(), (PK2.hex(),))), actor="admin")
+    with pytest.raises(PermissionDenied):
+        save_registry(world, _reg(_alice(None, (PK1.hex(), PK2.hex()))),
+                      actor="admin")
+    # A genuine rotation extending the sequence still works.
+    save_registry(world, _reg(_alice(PK3.hex(), (PK1.hex(), PK2.hex()))),
+                  actor="admin")
+
+
+def test_bootstrap_save_beside_legacy_log_rejects_reversed_epochs(tmp_path):
+    world = World("bootstrap-reversed", dir=tmp_path)
+    append_event(world, actor_id="alice", secret_key=SK1, event_type="e",
+                 payload={}, timestamp="t1")
+    append_event(world, actor_id="alice", secret_key=SK2, event_type="e",
+                 payload={}, timestamp="t2")
+    reversed_reg = ActorRegistry()
+    reversed_reg.register(
+        Actor("alice", roles={Role.ADMIN, Role.CONTRIBUTOR},
+              public_key_hex=PK1.hex(), previous_public_key_hexes=(PK2.hex(),))
+    )
+    with pytest.raises(PermissionDenied):
+        save_registry(world, reversed_reg, actor="mallory")
+    previous_only = ActorRegistry()
+    previous_only.register(
+        Actor("alice", roles={Role.ADMIN, Role.CONTRIBUTOR},
+              public_key_hex=None,
+              previous_public_key_hexes=(PK1.hex(), PK2.hex()))
+    )
+    with pytest.raises(PermissionDenied):
+        save_registry(world, previous_only, actor="mallory")
+    good = ActorRegistry()
+    good.register(
+        Actor("alice", roles={Role.ADMIN, Role.CONTRIBUTOR},
+              public_key_hex=PK2.hex(), previous_public_key_hexes=(PK1.hex(),))
+    )
+    save_registry(world, good, actor="mallory")
+    assert verify_chain(load_events(world), load_registry(world)).ok
+
+

@@ -547,61 +547,127 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
     # log beside no registry is exactly where a first save could
     # silently orphan the signer. The events key is read by name
     # to avoid a circular import with signed_events.
+    #
+    # A malformed log fails closed: a non-list log, a non-dict
+    # entry, or a non-string actor_id cannot establish who
+    # signed what, so no replacement is saved beside it. Every
+    # event must verify under a key the replacement keeps, in
+    # nondecreasing key-epoch order (oldest retired key first,
+    # current key last), and a signer must keep a current key:
+    # demoting the signing key to previous-only, or claiming a
+    # reversed epoch order on bootstrap, would resurrect a
+    # retired key as the live one.
     raw_events = doc.get("signed_events")
-    if isinstance(raw_events, list) and raw_events:
-        signed_actor_ids = {
-            entry["actor_id"]
-            for entry in raw_events
-            if isinstance(entry, dict) and isinstance(entry.get("actor_id"), str)
-        }
-        for signed_id in signed_actor_ids:
-            replacement = registry.get(signed_id)
-            if replacement is None or not replacement.all_public_key_hexes:
-                raise PermissionDenied(
-                    f"replacement registry would erase signed "
-                    f"event attribution for actor {signed_id!r}; "
-                    "its keys must stay on record"
-                )
-            existing_actor = existing.get(signed_id) if existing is not None else None
-            if existing_actor is not None:
-                if not set(existing_actor.all_public_key_hexes) <= set(
-                    replacement.all_public_key_hexes
+    if raw_events is not None:
+        if not isinstance(raw_events, list):
+            entries = []
+        else:
+            entries = [
+                list.__getitem__(raw_events, index)
+                for index in range(list.__len__(raw_events))
+            ]
+        entries = [e for e in entries if isinstance(e, dict) and isinstance(dict.get(e, "actor_id"), str)]
+        if entries:
+            from .signed_events import SignedEvent, verify_event
+
+            max_epoch: dict[str, int] = {}
+            for entry in entries:
+                signed_id = _plain_str(dict.get(entry, "actor_id"))
+                replacement = registry.get(signed_id)
+                if (
+                    replacement is None
+                    or replacement.public_key_hex is None
+                    or not _actor_keys(replacement)
                 ):
+                    raise PermissionDenied(
+                        f"replacement registry would erase signed "
+                        f"event attribution for actor {signed_id!r}; "
+                        "its keys, including a current key, must "
+                        "stay on record"
+                    )
+                existing_actor = (
+                    existing.get(signed_id) if existing is not None else None
+                )
+                if existing_actor is not None and not set(
+                    _actor_keys(existing_actor)
+                ) <= set(_actor_keys(replacement)):
                     raise PermissionDenied(
                         f"replacement registry would erase signed "
                         f"event attribution for actor {signed_id!r}; "
                         "its keys must stay on record"
                     )
-            else:
-                # No stored record names the signing key, so prove
-                # attribution directly: every event by this actor
-                # must verify under a key the replacement keeps.
-                # A malformed event cannot establish attribution
-                # and fails closed.
-                from .signed_events import SignedEvent, verify_event
-
-                for entry in raw_events:
-                    if (
-                        not isinstance(entry, dict)
-                        or entry.get("actor_id") != signed_id
-                    ):
-                        continue
-                    try:
-                        event = SignedEvent.from_dict(entry)
-                    except (TypeError, ValueError) as exc:
-                        raise PermissionDenied(
-                            f"signed event attribution for actor "
-                            f"{signed_id!r} cannot be established: {exc}"
-                        ) from exc
-                    if not any(
-                        verify_event(event, bytes.fromhex(key))
-                        for key in replacement.all_public_key_hexes
-                    ):
-                        raise PermissionDenied(
-                            f"replacement registry would erase signed "
-                            f"event attribution for actor {signed_id!r}; "
-                            "its keys must stay on record"
-                        )
+                try:
+                    event = SignedEvent.from_dict(entry)
+                except (TypeError, ValueError) as exc:
+                    raise PermissionDenied(
+                        f"signed event attribution for actor "
+                        f"{signed_id!r} cannot be established: {exc}"
+                    ) from exc
+                chronological = list(replacement.previous_public_key_hexes)
+                chronological.append(replacement.public_key_hex)
+                verified_with = next(
+                    (
+                        key
+                        for key in chronological
+                        if verify_event(event, bytes.fromhex(key))
+                    ),
+                    None,
+                )
+                if verified_with is None:
+                    raise PermissionDenied(
+                        f"replacement registry would erase signed "
+                        f"event attribution for actor {signed_id!r}; "
+                        "its keys must stay on record"
+                    )
+                epoch = chronological.index(verified_with)
+                if epoch < max_epoch.get(signed_id, -1):
+                    raise PermissionDenied(
+                        f"replacement registry reverses the key "
+                        f"epochs of signed actor {signed_id!r}; a "
+                        "retired key cannot become current again"
+                    )
+                max_epoch[signed_id] = max(epoch, max_epoch.get(signed_id, -1))
+    # Key-epoch monotonicity for every existing actor, signed or
+    # not: the replacement key sequence (previous keys in order,
+    # then the current key) must extend the existing sequence as
+    # a prefix. Rollback, reordering, dropping a keyed actor, and
+    # previous-only demotion of an actor who had a current key
+    # all resurrect retired keys or erase their history.
+    if existing is not None:
+        for existing_id in existing.actor_ids():
+            existing_actor = existing.get(existing_id)
+            if existing_actor is None:
+                continue
+            existing_seq = list(existing_actor.previous_public_key_hexes)
+            if existing_actor.public_key_hex is not None:
+                existing_seq.append(existing_actor.public_key_hex)
+            if not existing_seq:
+                continue
+            replacement = registry.get(existing_id)
+            if replacement is None:
+                raise PermissionDenied(
+                    f"replacement registry would drop keyed actor "
+                    f"{existing_id!r} and erase its key history; "
+                    "revoke the actor instead"
+                )
+            replacement_seq = list(replacement.previous_public_key_hexes)
+            if replacement.public_key_hex is not None:
+                replacement_seq.append(replacement.public_key_hex)
+            if replacement_seq[: len(existing_seq)] != existing_seq:
+                raise PermissionDenied(
+                    f"replacement registry would roll back the key "
+                    f"epochs of actor {existing_id!r}; the key "
+                    "sequence must extend the existing sequence"
+                )
+            if (
+                existing_actor.public_key_hex is not None
+                and replacement.public_key_hex is None
+            ):
+                raise PermissionDenied(
+                    f"replacement registry would demote actor "
+                    f"{existing_id!r} to previous-only with no "
+                    "current key"
+                )
     new_doc = dict(doc)
     new_doc[REGISTRY_KEY] = registry.to_dict()
     return world.update(
