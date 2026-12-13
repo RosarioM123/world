@@ -705,3 +705,22 @@ def test_c6_revision_chain_rejects_malformed_decision_records(tmp_path):
         world.update({"handoff": {"objective": "o", "decisions": [record]}})
         with pytest.raises((TypeError, ValueError), match=needle):
             revision_chain(world, "d1")
+
+
+def test_c7_packet_rejects_duplicate_task_ids():
+    from world.handoff import AgentState, Task, packet_from_state
+
+    state = AgentState(
+        objective="o",
+        tasks=[
+            Task("child", id="t-child", depends_on=["t1"]),
+            Task("first t1 done", id="t1", status="done"),
+            Task("second t1 blocked", id="t1", status="blocked"),
+        ],
+    )
+    with pytest.raises(ValueError, match="duplicate task id"):
+        packet_from_state(state, state_version=1)
+    # Anonymous tasks share the empty id legitimately.
+    anonymous = AgentState(objective="o", tasks=[Task("a"), Task("b")])
+    packet = packet_from_state(anonymous, state_version=1)
+    assert len(packet["remaining_tasks"]) == 2

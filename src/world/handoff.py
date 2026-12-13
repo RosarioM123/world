@@ -1814,6 +1814,18 @@ def packet_from_state(
     # a bare string, which list(...) then char-splits into
     # fabricated one-character entries instead of failing.
     _require_str_list_fields(state)
+    # Duplicate task ids collapse in the done/by-id maps below: a
+    # blocked t1 next to a done t1 read as done, so a dependent was
+    # named next_action while its dependency was blocked.
+    seen_task_ids: set[str] = set()
+    for t in state.tasks:
+        if not isinstance(t.id, str):
+            raise TypeError(
+                f"task id must be a string, got {type(t.id).__name__}"
+            )
+        if t.id and t.id in seen_task_ids:
+            raise ValueError(f"duplicate task id {t.id!r}")
+        seen_task_ids.add(t.id)
     if isinstance(state_version, bool) or not isinstance(state_version, int):
         raise TypeError(
             f"state_version must be an int, got {type(state_version).__name__}"
