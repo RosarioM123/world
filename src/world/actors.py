@@ -109,6 +109,11 @@ def _validate_actor_id(value: Any) -> str:
             raise ValueError("actor_id must not contain lone surrogates")
         if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
             raise ValueError("actor_id must not contain control or format characters")
+    if plain != unicodedata.normalize("NFC", plain):
+        # Canonically equivalent spellings display identically
+        # but compare unequal, so a decomposed id would be a
+        # second identity beside the composed one.
+        raise ValueError("actor_id must be in NFC normalized form")
     return plain
 
 
