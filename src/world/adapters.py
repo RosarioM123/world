@@ -1022,6 +1022,74 @@ class LangGraphCheckpointer:
         )
 
 
+# Real Letta block fields beyond label/value/limit, from
+# letta-client 1.12.1 BlockResponse (inspected 2026-12-13).
+# Values are preserved verbatim so a block can round-trip
+# between Letta and WORLD; unknown fields are still refused.
+_LETTA_STR_FIELDS = {
+    "id",
+    "base_template_id",
+    "created_by_id",
+    "deployment_id",
+    "description",
+    "entity_id",
+    "last_updated_by_id",
+    "project_id",
+    "template_id",
+    "template_name",
+}
+_LETTA_BOOL_FIELDS = {"hidden", "is_template", "preserve_on_migration", "read_only"}
+_LETTA_EXTRA_FIELDS = _LETTA_STR_FIELDS | _LETTA_BOOL_FIELDS | {"metadata", "tags"}
+
+
+def _validate_letta_extra(extra: Any) -> dict[str, Any]:
+    if extra is None:
+        return {}
+    if not isinstance(extra, dict):
+        raise TypeError("block extra fields must be a dict or None")
+    unknown = set(extra) - _LETTA_EXTRA_FIELDS
+    if unknown:
+        names = sorted(str(key) for key in unknown)
+        raise ValueError(f"block record has unknown keys {names}")
+    validated: dict[str, Any] = {}
+    for key, value in extra.items():
+        if key in _LETTA_STR_FIELDS:
+            if value is not None and not isinstance(value, str):
+                raise TypeError(f"block field {key!r} must be a string or None")
+            if isinstance(value, str):
+                try:
+                    value.encode("utf-8")
+                except UnicodeEncodeError:
+                    raise ValueError(
+                        f"block field {key!r} must not contain lone surrogates"
+                    ) from None
+            validated[key] = value
+        elif key in _LETTA_BOOL_FIELDS:
+            if value is not None and not isinstance(value, bool):
+                raise TypeError(f"block field {key!r} must be a bool or None")
+            validated[key] = value
+        elif key == "tags":
+            if value is not None and (
+                not isinstance(value, list)
+                or not all(isinstance(tag, str) for tag in value)
+            ):
+                raise TypeError("block field 'tags' must be a list of strings or None")
+            validated[key] = list(value) if value is not None else None
+        elif key == "metadata":
+            validated[key] = (
+                _strict_json_copy(value, "block metadata")
+                if value is not None
+                else None
+            )
+    return validated
+
+
+def _flatten_block(block: dict[str, Any]) -> dict[str, Any]:
+    flat = {"label": block["label"], "value": block["value"], "limit": block["limit"]}
+    flat.update(_deepcopy_state(block.get("extra", {})))
+    return flat
+
+
 class LettaMemoryAdapter:
     """Letta-style core-memory blocks backed by WORLD state."""
 
@@ -1030,7 +1098,9 @@ class LettaMemoryAdapter:
         self._actor = _require_actor(actor)
 
     @staticmethod
-    def _validate_block(label: Any, value: Any, limit: Any) -> dict[str, Any]:
+    def _validate_block(
+        label: Any, value: Any, limit: Any, extra: Any = None
+    ) -> dict[str, Any]:
         # Same id rules as delete_block: a NUL label used to be
         # creatable and importable but never deletable.
         _require_id(label, "block label")
@@ -1050,12 +1120,20 @@ class LettaMemoryAdapter:
                 raise ValueError(
                     f"block {label!r} value length {len(value)} exceeds limit {limit}"
                 )
-        return {"label": label, "value": value, "limit": limit}
+        block: dict[str, Any] = {"label": label, "value": value, "limit": limit}
+        validated_extra = _validate_letta_extra(extra)
+        if validated_extra:
+            block["extra"] = validated_extra
+        return block
 
     def put_block(
-        self, label: str, value: str, limit: int | None = None
+        self,
+        label: str,
+        value: str,
+        limit: int | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        block = self._validate_block(label, value, limit)
+        block = self._validate_block(label, value, limit, extra)
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
             # Refuse to build on a malformed existing section:
@@ -1063,7 +1141,7 @@ class LettaMemoryAdapter:
             # it as fact for every later list/export.
             self._validate_section(section)
             section[label] = block
-            return section, dict(block)
+            return section, _flatten_block(block)
 
         return _mutate_section(
             self._world,
@@ -1083,10 +1161,25 @@ class LettaMemoryAdapter:
             # a value longer than its limit used to be listed and
             # exported as-is, so corrupt state round-tripped as
             # fact even though put/import would reject it.
-            if set(block) != {"label", "value", "limit"} or block["label"] != label:
+            if (
+                not {"label", "value", "limit"}
+                <= set(block)
+                <= {
+                    "label",
+                    "value",
+                    "limit",
+                    "extra",
+                }
+                or block["label"] != label
+            ):
                 raise TypeError(f"malformed memory block {label!r}")
             try:
-                cls._validate_block(block["label"], block["value"], block["limit"])
+                cls._validate_block(
+                    block["label"],
+                    block["value"],
+                    block["limit"],
+                    block.get("extra"),
+                )
             except (TypeError, ValueError) as exc:
                 raise type(exc)(f"malformed memory block {label!r}: {exc}") from None
         return section
@@ -1102,11 +1195,11 @@ class LettaMemoryAdapter:
         # as absent here even though it can never exist.
         _require_id(label, "block label")
         block = self._section().get(label)
-        return dict(block) if block is not None else None
+        return _flatten_block(block) if block is not None else None
 
     def list_blocks(self) -> list[dict[str, Any]]:
         section = self._section()
-        return [dict(section[label]) for label in sorted(section)]
+        return [_flatten_block(section[label]) for label in sorted(section)]
 
     def delete_block(self, label: str) -> None:
         _require_id(label, "block label")
@@ -1133,7 +1226,7 @@ class LettaMemoryAdapter:
             if not isinstance(block, dict):
                 raise TypeError("each block must be a dict")
         for block in blocks:
-            unknown = set(block) - {"label", "value", "limit"}
+            unknown = set(block) - {"label", "value", "limit"} - _LETTA_EXTRA_FIELDS
             if unknown:
                 # sorted() on mixed-type keys crashed with a raw
                 # TypeError instead of naming the unknown keys.
@@ -1145,7 +1238,10 @@ class LettaMemoryAdapter:
         validated = [
             (
                 self._validate_block(
-                    block.get("label"), block.get("value"), block.get("limit")
+                    block.get("label"),
+                    block.get("value"),
+                    block.get("limit"),
+                    {k: block[k] for k in block if k in _LETTA_EXTRA_FIELDS} or None,
                 ),
                 "limit" in block,
             )
@@ -1161,12 +1257,29 @@ class LettaMemoryAdapter:
             # even though put_block refuses to build on it.
             self._validate_section(section)
             for block, limit_present in validated:
-                if not limit_present:
-                    existing = section.get(block["label"])
-                    if isinstance(existing, dict) and existing.get("limit") is not None:
-                        block = self._validate_block(
-                            block["label"], block["value"], existing["limit"]
-                        )
+                existing = section.get(block["label"])
+                if (
+                    not limit_present
+                    and isinstance(existing, dict)
+                    and existing.get("limit") is not None
+                ):
+                    block = self._validate_block(
+                        block["label"],
+                        block["value"],
+                        existing["limit"],
+                        block.get("extra"),
+                    )
+                # Letta identity fields merge: an import carrying
+                # none preserves the stored extra, a partial one
+                # updates the fields it names. Stripping id/tags
+                # on a plain re-import would orphan the block
+                # from its Letta identity silently.
+                if isinstance(existing, dict) and existing.get("extra"):
+                    merged = dict(existing["extra"])
+                    merged.update(block.get("extra", {}))
+                    block = self._validate_block(
+                        block["label"], block["value"], block["limit"], merged
+                    )
                 section[block["label"]] = block
             return section, None
 
