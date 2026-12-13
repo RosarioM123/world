@@ -435,3 +435,35 @@ def test_sign_tip_rejects_short_hmac_key(tmp_path):
     ).hexdigest()
     forged["kid"] = hashlib.sha256(b"x").hexdigest()[:16]
     assert w.verify_tip(b"x", forged) is False
+
+
+def test_store_field_keys_explicit_seq_linkage_validated(tmp_path):
+    master = b"m" * 32
+    w = World("wk", dir=str(tmp_path))
+    state, records = w.encrypt_fields(master, {"secret": "s"}, ["secret"])
+    # Bogus linkage: seq that does not exist, field that does not
+    # hold this envelope. Escrow must refuse, not store a record
+    # claiming a version/field relationship that is false.
+    bogus = [dict(records[0], field="other.field")]
+    with pytest.raises(ValueError, match="seq|field|envelope"):
+        w.store_field_keys(bogus, seq=999999)
+    assert w.field_keys() == []
+    seq = w.update(state)
+    with pytest.raises(ValueError, match="seq|field|envelope"):
+        w.store_field_keys(bogus, seq=seq)
+    with pytest.raises(ValueError, match="seq|field|envelope"):
+        w.store_field_keys(records, seq=999999)
+    assert w.field_keys() == []
+    # Correct linkage stores and decrypts.
+    w.store_field_keys(records, seq=seq)
+    assert w.decrypt_fields(master, w.state()) == {"secret": "s"}
+    # Record-carried seq is provenance from the source world when
+    # copying escrow: a seq that does not exist here is a foreign
+    # tag, but one that exists here must actually link.
+    other = World("other", dir=str(tmp_path))
+    other.update({"n": 1})
+    with pytest.raises(ValueError, match="seq|field|envelope"):
+        other.store_field_keys(w.field_keys())
+    empty = World("empty", dir=str(tmp_path))
+    empty.store_field_keys(w.field_keys())
+    assert len(empty.field_keys()) == 1
