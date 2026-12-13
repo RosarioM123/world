@@ -75,6 +75,75 @@ class PermissionDenied(Exception):
     """Raised when an actor lacks a required permission."""
 
 
+def _plain_str(value: Any) -> str:
+    """Underlying text of a str, bypassing subclass overrides."""
+    return str.__str__(value)
+
+
+def _safe_repr(value: Any) -> str:
+    try:
+        return repr(value)
+    except Exception:  # noqa: BLE001 - hostile repr must not mask errors
+        return f"<{type(value).__name__}>"
+
+
+def _validate_actor_id(value: Any) -> str:
+    """Plain, unambiguous actor id or raise.
+
+    Subclass identity is stripped so equality and hash are the
+    plain text ones. Control and format characters (zero-width,
+    bidi controls, BOM) are rejected: "alice" plus a zero-width
+    space must not be a second identity that displays as alice.
+    """
+    if not isinstance(value, str):
+        raise TypeError("actor_id must be a string")
+    plain = _plain_str(value)
+    if not plain.strip():
+        raise ValueError("actor_id must be nonempty")
+    if plain != plain.strip():
+        raise ValueError("actor_id must not have surrounding whitespace")
+    for char in plain:
+        if 0xD800 <= ord(char) <= 0xDFFF:
+            raise ValueError("actor_id must not contain lone surrogates")
+    return plain
+
+
+def _actor_keys(actor: Actor) -> tuple[str, ...]:
+    """Keys from the stored fields, never a subclass property."""
+    fields = vars(actor)
+    current = fields.get("public_key_hex")
+    previous = fields.get("previous_public_key_hexes") or ()
+    keys = (current,) if current else ()
+    return keys + tuple(previous)
+
+
+def _plain_actor(actor: Actor) -> Actor:
+    """Rebuild a plain Actor from stored fields, revalidating."""
+    fields = vars(actor)
+    return Actor(
+        actor_id=fields.get("actor_id"),
+        roles=fields.get("roles") or frozenset(),
+        public_key_hex=fields.get("public_key_hex"),
+        revoked=fields.get("revoked", False),
+        previous_public_key_hexes=tuple(
+            fields.get("previous_public_key_hexes") or ()
+        ),
+    )
+
+
+def _plain_registry(registry: ActorRegistry) -> ActorRegistry:
+    """Snapshot a registry as plain Actors, ignoring subclass lies."""
+    actors = vars(registry).get("_actors")
+    if not isinstance(actors, dict):
+        raise TypeError("registry must be an ActorRegistry")
+    plain = ActorRegistry()
+    for actor in dict.values(actors):
+        if not isinstance(actor, Actor):
+            raise TypeError("registry must contain only Actor records")
+        plain.register(_plain_actor(actor))
+    return plain
+
+
 def _unknown_keys_text(unknown: set[Any]) -> str:
     """Sorted unknown-key labels for an error message.
 
@@ -95,6 +164,7 @@ def _unknown_keys_text(unknown: set[Any]) -> str:
 def _normalize_key(value: Any) -> str:
     if not isinstance(value, str):
         raise TypeError("public key hex must be a string")
+    value = _plain_str(value)
     if any(char.isspace() for char in value):
         # bytes.fromhex silently ignores whitespace, so a spaced
         # key and the canonical key were two spellings of one
@@ -129,15 +199,7 @@ class Actor:
     previous_public_key_hexes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if not isinstance(self.actor_id, str):
-            raise TypeError("actor_id must be a string")
-        if not self.actor_id.strip():
-            raise ValueError("actor_id must be nonempty")
-        if self.actor_id != self.actor_id.strip():
-            # " alice" and "alice" must not be two identities.
-            raise ValueError("actor_id must not have surrounding whitespace")
-        if any(0xD800 <= ord(char) <= 0xDFFF for char in self.actor_id):
-            raise ValueError("actor_id must not contain lone surrogates")
+        object.__setattr__(self, "actor_id", _validate_actor_id(self.actor_id))
         if isinstance(self.roles, (str, bytes)) or self.roles is None:
             raise TypeError("roles must be an iterable of Role values")
         try:
@@ -146,7 +208,7 @@ class Actor:
             raise TypeError("roles must be an iterable of Role values") from None
         for role in roles:
             if not isinstance(role, Role):
-                raise TypeError(f"roles must be Role values, got {role!r}")
+                raise TypeError(f"roles must be Role values, got {_safe_repr(role)}")
         object.__setattr__(self, "roles", roles)
         if not isinstance(self.revoked, bool):
             raise TypeError("revoked must be a bool")
@@ -199,6 +261,7 @@ class Actor:
     def from_dict(cls, data: dict[str, Any]) -> Actor:
         if not isinstance(data, dict):
             raise TypeError("actor record must be a dict")
+        data = dict(dict.items(data))
         if "actor_id" not in data:
             raise ValueError("actor record is missing actor_id")
         unknown = set(data) - {
@@ -227,7 +290,7 @@ class Actor:
         # instead of silently changing who is trusted.
         return cls(
             actor_id=data["actor_id"],
-            roles=frozenset(Role(value) for value in roles_raw),
+            roles=frozenset(Role(_plain_str(value)) for value in roles_raw),
             public_key_hex=data.get("public_key_hex"),
             revoked=data.get("revoked", False),
             previous_public_key_hexes=tuple(previous_raw),
@@ -244,19 +307,23 @@ class ActorRegistry:
         for other in self._actors.values():
             if other.actor_id == excluding:
                 continue
-            if key in other.all_public_key_hexes:
-                return other.actor_id
+            if key in _actor_keys(other):
+                return vars(other).get("actor_id")
         return None
 
     def register(self, actor: Actor) -> Actor:
         if not isinstance(actor, Actor):
             raise TypeError("register expects an Actor")
+        # Store a plain copy: a subclass overriding properties
+        # such as all_public_key_hexes must not bypass checks or
+        # change identity after registration.
+        actor = _plain_actor(actor)
         if actor.actor_id in self._actors:
             raise ValueError(f"actor {actor.actor_id!r} already registered")
         # One key, one actor: a key bound to two identities makes
         # attribution ambiguous and revocation meaningless, since
         # the same key stays valid under the other name.
-        for key in actor.all_public_key_hexes:
+        for key in _actor_keys(actor):
             owner = self._key_owner(key)
             if owner is not None:
                 raise ValueError(
@@ -271,12 +338,13 @@ class ActorRegistry:
         # on an unhashable id leaked a raw TypeError instead.
         if not isinstance(actor_id, str):
             return None
-        return self._actors.get(actor_id)
+        return self._actors.get(_plain_str(actor_id))
 
     def revoke(self, actor_id: str) -> Actor:
         actor = self.get(actor_id)
         if actor is None:
-            raise ValueError(f"unknown actor {actor_id!r}")
+            raise ValueError(f"unknown actor {_safe_repr(actor_id)}")
+        actor_id = actor.actor_id
         revoked = Actor(
             actor_id=actor.actor_id,
             roles=actor.roles,
@@ -301,7 +369,8 @@ class ActorRegistry:
         """
         actor = self.get(actor_id)
         if actor is None:
-            raise ValueError(f"unknown actor {actor_id!r}")
+            raise ValueError(f"unknown actor {_safe_repr(actor_id)}")
+        actor_id = actor.actor_id
         if actor.revoked:
             raise ValueError(f"actor {actor_id!r} is revoked; cannot rotate")
         new_key = _normalize_key(new_public_key_hex)
@@ -342,7 +411,7 @@ class ActorRegistry:
         actor = self.get(actor_id)
         if actor is None:
             raise PermissionDenied(
-                f"actor {actor_id!r} is not registered; "
+                f"actor {_safe_repr(actor_id)} is not registered; "
                 f"permission {permission.value!r} denied"
             )
         if actor.revoked:
@@ -367,7 +436,10 @@ class ActorRegistry:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ActorRegistry:
-        if not isinstance(data, dict) or not isinstance(data.get("actors"), list):
+        if not isinstance(data, dict):
+            raise TypeError("registry record must be {'actors': [...]}")
+        data = dict(dict.items(data))
+        if not isinstance(data.get("actors"), list):
             raise TypeError("registry record must be {'actors': [...]}")
         unknown = set(data) - {"actors"}
         if unknown:
@@ -407,12 +479,14 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
     """
     if not isinstance(registry, ActorRegistry):
         raise TypeError("registry must be an ActorRegistry")
-    if not isinstance(actor, str) or not actor.strip() or actor != actor.strip():
+    registry = _plain_registry(registry)
+    try:
+        actor = _validate_actor_id(actor)
+    except (TypeError, ValueError) as exc:
         raise TypeError(
-            "actor must be a nonempty string without surrounding whitespace"
-        )
-    if any(0xD800 <= ord(char) <= 0xDFFF for char in actor):
-        raise ValueError("actor must not contain lone surrogates")
+            "actor must be a nonempty string without surrounding "
+            "whitespace or control/format characters"
+        ) from exc
     doc, version = world.read()
     raw_existing = doc.get(REGISTRY_KEY)
     existing = (

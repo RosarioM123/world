@@ -73,15 +73,31 @@ def _unknown_keys_text(unknown: set[Any]) -> str:
     return "[" + ", ".join(sorted(labels)) + "]"
 
 
+def _plain_str(value: Any) -> str:
+    return str.__str__(value)
+
+
+def _safe_repr(value: Any) -> str:
+    try:
+        return repr(value)
+    except Exception:  # noqa: BLE001 - hostile repr must not mask errors
+        return f"<{type(value).__name__}>"
+
+
 def _require_str(name: str, value: Any) -> str:
     if not isinstance(value, str):
         raise TypeError(f"{name} must be a string")
+    # Plain text only: a str subclass can lie in __eq__/__hash__
+    # and claim to be another actor or world while its signed
+    # bytes name a different one.
+    value = _plain_str(value)
     if not value.strip():
         raise ValueError(f"{name} must be nonempty")
     if value != value.strip():
         raise ValueError(f"{name} must not have surrounding whitespace")
-    if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
-        raise ValueError(f"{name} must not contain lone surrogates")
+    for char in value:
+        if 0xD800 <= ord(char) <= 0xDFFF:
+            raise ValueError(f"{name} must not contain lone surrogates")
     return value
 
 
@@ -102,7 +118,7 @@ def _is_canonical_signature(value: Any) -> bool:
 def _require_hash(name: str, value: Any) -> str:
     if not isinstance(value, str):
         raise TypeError(f"{name} must be a string")
-    lowered = value.lower()
+    lowered = _plain_str(value).lower()
     if len(lowered) != 64 or any(c not in _HEX for c in lowered):
         raise ValueError(f"{name} must be 64 hex characters")
     return lowered
