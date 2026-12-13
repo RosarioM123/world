@@ -1109,13 +1109,25 @@ def _leaf_bytes(value: Any, seq: int) -> bytes:
 
 def _parse_tip_fields(
     tip: dict[str, Any],
+    *,
+    sig_hex_len: int,
+    allow_alg: bool,
 ) -> tuple[str, int, str, str, str | None] | None:
     """Strictly parse a signed tip: no int()/str() coercion.
 
     ``seq`` 1.9, True, and "1" used to coerce to 1 and verify; a
     signed tip is machine-produced JSON, so mistyped fields are
-    forged or corrupt, not alternate spellings.
+    forged or corrupt, not alternate spellings. Unknown keys are
+    unauthenticated claims riding on an authenticated tip and are
+    rejected, matching verify_inclusion; hash and sig must be
+    canonical lowercase hex of the issued length, since accepting
+    uppercase spellings gives one tip many byte representations.
     """
+    allowed = {"name", "seq", "hash", "sig", "kid"}
+    if allow_alg:
+        allowed.add("alg")
+    if set(tip) - allowed:
+        return None
     name, seq, tip_hash, sig = (
         tip.get("name"),
         tip.get("seq"),
@@ -1131,7 +1143,9 @@ def _parse_tip_fields(
         return None
     if seq < 1 or seq > _SQLITE_INT_MAX:
         return None
-    if not _is_hex_hash(tip_hash):
+    if not _is_canonical_hex_hash(tip_hash):
+        return None
+    if re.fullmatch(r"[0-9a-f]{%d}" % sig_hex_len, sig) is None:
         return None
     # Surrogate fields crashed the message encoding in verify
     # instead of returning False for a malformed tip.
@@ -2758,7 +2772,7 @@ class World:
             # key before this floor no longer verify and must be
             # re-signed with a real key.
             return False
-        parsed = _parse_tip_fields(signed_tip)
+        parsed = _parse_tip_fields(signed_tip, sig_hex_len=64, allow_alg=False)
         if parsed is None:
             return False
         name, seq, tip_hash, sig, tip_kid = parsed
@@ -2856,7 +2870,7 @@ class World:
             return False
         if signed_tip.get("alg") != "ed25519":
             return False
-        parsed = _parse_tip_fields(signed_tip)
+        parsed = _parse_tip_fields(signed_tip, sig_hex_len=128, allow_alg=True)
         if parsed is None:
             return False
         name, seq, tip_hash, sig_hex, tip_kid = parsed
@@ -2994,6 +3008,20 @@ class World:
             return False
         if cert.get("alg") != "ed25519-rotation":
             return False
+        if set(cert) - {
+            "name",
+            "seq",
+            "hash",
+            "old_kid",
+            "new_kid",
+            "new_pub",
+            "sig",
+            "alg",
+        }:
+            # Unknown keys are unauthenticated claims riding on an
+            # authenticated certificate; reject, as verify_inclusion
+            # and the tip parsers do.
+            return False
         if (
             not all(
                 isinstance(cert.get(k), str)
@@ -3021,7 +3049,14 @@ class World:
             for v in (name, tip_hash, old_kid, new_kid, cert["new_pub"], cert["sig"])
         ):
             return False
-        if not _is_hex_hash(tip_hash):
+        if not _is_canonical_hex_hash(tip_hash):
+            return False
+        # Canonical lowercase hex only: certs are issued lowercase,
+        # and bytes.fromhex accepting uppercase gave one cert many
+        # byte representations.
+        if not _is_canonical_hex_hash(cert["new_pub"]):
+            return False
+        if re.fullmatch(r"[0-9a-f]{128}", cert["sig"]) is None:
             return False
         if len(new_pub) != 32 or len(sig) != 64:
             return False
