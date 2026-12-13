@@ -66,3 +66,23 @@ def test_run_simulated_ci_independent_of_task_order():
             report["mean_score_ci95"]
             == reversed_run["arms"]["world"]["per_bench"][bench]["mean_score_ci95"]
         )
+
+
+def test_run_simulated_coverage_prefix_task_id_cannot_bypass_validation():
+    from world.benchmarks import Bench, BenchTask, run_simulated
+
+    first = BenchTask(
+        "a1", Bench.HANDOFF, "research", "Continue.", ("a",), {"decisions": ["d1"]}
+    )
+    spoof = BenchTask(
+        "no tasks for bench z",
+        Bench.HANDOFF,
+        "other",
+        "Continue.",
+        ("a",),
+        {"decisions": ["d1"]},
+    )
+    with pytest.raises(ValueError, match="duplicate scenario"):
+        run_simulated([first, spoof], arms=("world",))
+    # A partial dataset is still a legitimate instrument check.
+    assert run_simulated([first], arms=("world",))["arms"]["world"]["tasks"] == 1

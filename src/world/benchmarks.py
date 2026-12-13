@@ -171,6 +171,12 @@ class BenchTask:
 
 
 def validate_dataset(tasks: list[BenchTask]) -> list[str]:
+    return _validate_dataset(tasks, require_coverage=True)
+
+
+def _validate_dataset(
+    tasks: list[BenchTask], *, require_coverage: bool
+) -> list[str]:
     """Problems with a dataset, as strings; never crashes on shape.
 
     Non-BenchTask entries and duplicate ground-truth ids are
@@ -279,10 +285,11 @@ def validate_dataset(tasks: list[BenchTask]) -> list[str]:
                 problems.append(
                     f"{task.task_id}: duplicate ground-truth id {item!r} under {key!r}"
                 )
-    covered = {task.bench for task in tasks if isinstance(task, BenchTask)}
-    for bench in Bench:
-        if bench not in covered:
-            problems.append(f"no tasks for bench {bench.value!r}")
+    if require_coverage:
+        covered = {task.bench for task in tasks if isinstance(task, BenchTask)}
+        for bench in Bench:
+            if bench not in covered:
+                problems.append(f"no tasks for bench {bench.value!r}")
     return problems
 
 
@@ -794,11 +801,10 @@ def run_simulated(
     # Validate the dataset (bench coverage excluded: a partial
     # dataset is a legitimate instrument check). Duplicate task
     # ids used to collapse in per_task while tasks counted both.
-    problems = [
-        problem
-        for problem in validate_dataset(tasks)
-        if not problem.startswith("no tasks for bench")
-    ]
+    # Coverage is excluded structurally, not by filtering problem
+    # strings: a task_id starting with the coverage prefix used to
+    # make its own per-task problems vanish from this check.
+    problems = _validate_dataset(tasks, require_coverage=False)
     if problems:
         raise ValueError(f"invalid dataset: {problems}")
     unknown = [arm for arm in arms if arm not in ARMS]
