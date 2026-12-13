@@ -210,12 +210,21 @@ def test_record_observation_cannot_erase_failed_verification(world):
 # Bug 13: undeclared policy fields injected into a step payload.
 
 
-@pytest.mark.parametrize("field,value", [("requires_approval", True), ("max_attempts", 1)])
+@pytest.mark.parametrize(
+    "field,value", [("requires_approval", True), ("max_attempts", 1)]
+)
 def test_saga_step_undeclared_policy_field_is_malformed(world, field, value):
     sagas.create_saga(
         world,
         "sg",
-        [{"tx_id": "s0", "kind": "pay", "payload": {"amount": 1}, "compensation": None}],
+        [
+            {
+                "tx_id": "s0",
+                "kind": "pay",
+                "payload": {"amount": 1},
+                "compensation": None,
+            }
+        ],
         actor="a",
     )
     doc, _version = world.read()
@@ -365,9 +374,7 @@ def test_begin_compensation_concurrent_winner_is_already_begun(world, monkeypatc
     def racing_plan(w, saga_id):
         plan = real_plan(w, saga_id)
         monkeypatch.setattr(sagas, "plan_compensation", real_plan)
-        assert sagas.begin_compensation(w, saga_id, actor="winner") == [
-            "s0:compensate"
-        ]
+        assert sagas.begin_compensation(w, saga_id, actor="winner") == ["s0:compensate"]
         return plan
 
     monkeypatch.setattr(sagas, "plan_compensation", racing_plan)
@@ -405,7 +412,9 @@ def test_begin_compensation_flag_write_conflict_raises(world, monkeypatch):
     tx.abort(world, "s1", actor="a")
     real_update = world.update
 
-    def conflicting(doc, actor=None, note="", expected_version=None, idempotency_key=None):
+    def conflicting(
+        doc, actor=None, note="", expected_version=None, idempotency_key=None
+    ):
         if note.startswith("begin compensation"):
             raise ConflictError("forced conflict")
         return real_update(

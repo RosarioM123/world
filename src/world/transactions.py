@@ -993,6 +993,24 @@ def record_observation(
     _record_receipt_store(receipt, receipt_store)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
+        # Pin the attempt, allowing only a flag raised during
+        # the call (receipt store callbacks can reenter): the
+        # receipt resolves that flag's uncertainty, and the
+        # review reason stays on the observed record until a
+        # passing verification clears it.
+        if (
+            record["status"],
+            record["transitions"],
+            record["attempts"],
+        ) != pinned and not (
+            pinned[0] == EXECUTING and _is_flag_only_move(record, *pinned)
+        ):
+            raise TransactionError(
+                f"transaction {tx_id!r} changed during observation; "
+                "re-record against the current attempt"
+            )
+        if record.get("receipt") is not None and pinned[0] == NEEDS_REVIEW:
+            raise TransactionError(f"transaction {tx_id!r} already carries a receipt")
         if receipt.get("idempotency_key") != record["idempotency_key"]:
             raise TransactionError(
                 "receipt idempotency key does not match the transaction"

@@ -1088,9 +1088,7 @@ def begin_compensation(
                 if existing and existing[0].get("status") != tx.ABORTED:
                     break
                 if existing:
-                    compensation_tx_id = _fresh_compensation_id(
-                        w, entry["for_tx_id"]
-                    )
+                    compensation_tx_id = _fresh_compensation_id(w, entry["for_tx_id"])
                     continue
                 raise SagaError(
                     f"saga {saga_id!r} compensation transaction "
@@ -1157,7 +1155,6 @@ def begin_compensation(
             # compensations stay; a retry lands the flag without
             # proposing duplicates.
             raise SagaError(
-                f"saga {saga_id!r} compensating flag stayed "
-                "contended after 8 attempts"
+                f"saga {saga_id!r} compensating flag stayed contended after 8 attempts"
             ) from last_conflict
     return created
