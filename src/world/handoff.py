@@ -1698,52 +1698,29 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
                 last_key = None
             continue
         present = True
-
-        def _field(
-            name: str,
-            default: str,
-            _match: dict[str, Any] = match,
-            _seq: Any = row["seq"],
-        ) -> str:
-            value = _match.get(name, default)
-            if not isinstance(value, str):
-                raise TypeError(
-                    f"malformed decision {decision_id!r} at version "
-                    f"{_seq}: {name} must be a string, "
-                    f"got {type(value).__name__}"
-                )
-            return value
-
-        def _id_list(
-            name: str, _match: dict[str, Any] = match, _seq: Any = row["seq"]
-        ) -> list[str]:
-            value = _match.get(name, [])
-            if not isinstance(value, list) or not all(
-                isinstance(v, str) for v in value
-            ):
-                raise TypeError(
-                    f"malformed decision {decision_id!r} at version "
-                    f"{_seq}: {name} must be a list of strings"
-                )
-            return list(value)
-
-        supersedes = match.get("supersedes")
-        if supersedes is not None and not isinstance(supersedes, str):
-            raise TypeError(
+        # Full record validation, not field-by-field defaults: a
+        # missing text used to fabricate "", a bogus status was
+        # served as-is, and an unknown key (evidence_id for
+        # evidence_ids) was silently dropped. Decision.from_dict
+        # already rejects all three.
+        try:
+            decision = Decision.from_dict(match)
+        except (TypeError, ValueError) as exc:
+            raise type(exc)(
                 f"malformed decision {decision_id!r} at version "
-                f"{row['seq']}: supersedes must be a string or None"
-            )
+                f"{row['seq']}: {exc}"
+            ) from None
         entry = {
             "seq": int(row["seq"]),
             "timestamp": row["timestamp"],
             "actor": row["actor"],
             "note": row["note"],
-            "status": _field("status", "accepted"),
-            "text": _field("text", ""),
-            "rationale": _field("rationale", ""),
-            "supersedes": supersedes,
-            "evidence_ids": _id_list("evidence_ids"),
-            "claim_ids": _id_list("claim_ids"),
+            "status": decision.status,
+            "text": decision.text,
+            "rationale": decision.rationale,
+            "supersedes": decision.supersedes,
+            "evidence_ids": list(decision.evidence_ids),
+            "claim_ids": list(decision.claim_ids),
         }
         key = (
             entry["status"],

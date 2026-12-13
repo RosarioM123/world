@@ -687,3 +687,21 @@ def test_c5_save_state_preserves_concurrent_other_keys(tmp_path):
     assert doc["keep"] == 1
     assert doc["concurrent"] == 2
     assert load_state(world).objective == "o"
+
+
+def test_c6_revision_chain_rejects_malformed_decision_records(tmp_path):
+    from world.handoff import revision_chain
+
+    cases = [
+        ({"id": "d1", "status": "accepted"}, "text"),
+        ({"id": "d1", "status": "bogus", "text": "x"}, "status"),
+        (
+            {"id": "d1", "status": "accepted", "text": "x", "evidence_id": ["e1"]},
+            "evidence_id",
+        ),
+    ]
+    for i, (record, needle) in enumerate(cases):
+        world = World(f"probe-c6-{i}", dir=tmp_path)
+        world.update({"handoff": {"objective": "o", "decisions": [record]}})
+        with pytest.raises((TypeError, ValueError), match=needle):
+            revision_chain(world, "d1")
