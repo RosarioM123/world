@@ -301,3 +301,24 @@ def test_langgraph_occ_retry_does_not_record_ghost_parent(world):
     assert got["checkpoint"]["id"] == "c2"
     assert got["parent_config"] is None
     assert [x["checkpoint"]["id"] for x in cp.list(cfg)] == ["c2"]
+
+
+@pytest.mark.parametrize("bad_id", [123, "", "a\x00b"])
+def test_adapter_read_paths_validate_ids_consistently(world, bad_id):
+    from world.adapters import LangGraphCheckpointer, LettaMemoryAdapter
+
+    cp = LangGraphCheckpointer(world)
+    cfg = {"configurable": {"thread_id": "t", "checkpoint_id": bad_id}}
+    # Empty thread and nonempty thread reject the same way.
+    with pytest.raises((TypeError, ValueError), match="checkpoint_id"):
+        cp.get_tuple(cfg)
+    with pytest.raises((TypeError, ValueError), match="checkpoint_id"):
+        list(cp.list(cfg))
+    cp.put({"configurable": {"thread_id": "t"}}, {"id": "c1"})
+    with pytest.raises((TypeError, ValueError), match="checkpoint_id"):
+        cp.get_tuple(cfg)
+    with pytest.raises((TypeError, ValueError), match="checkpoint_id"):
+        list(cp.list(cfg))
+    mem = LettaMemoryAdapter(world)
+    with pytest.raises((TypeError, ValueError), match="block label"):
+        mem.get_block(bad_id)

@@ -439,12 +439,15 @@ class LangGraphCheckpointer:
     def get_tuple(self, config: dict[str, Any]) -> dict[str, Any] | None:
         thread_id = _thread_id(config)
         checkpoint_ns = _checkpoint_ns(config)
+        wanted = _configurable(config).get("checkpoint_id")
+        if wanted is not None:
+            # Validate before the empty-thread return: an invalid
+            # id read as absent on an empty thread and raised on a
+            # nonempty one.
+            _require_id(wanted, "config checkpoint_id")
         records = self._records(thread_id, checkpoint_ns)
         if not records:
             return None
-        wanted = _configurable(config).get("checkpoint_id")
-        if wanted is not None:
-            _require_id(wanted, "config checkpoint_id")
         if wanted is None:
             return self._tuple(thread_id, records, len(records) - 1, checkpoint_ns)
         for index, record in enumerate(records):
@@ -487,6 +490,11 @@ class LangGraphCheckpointer:
                     _require_id(checkpoint_ns, "checkpoint_ns")
                 lineages.append((thread_id, checkpoint_ns))
         else:
+            # list does not filter by checkpoint_id, but an invalid
+            # one must not read as a valid listing either.
+            wanted = _configurable(config).get("checkpoint_id")
+            if wanted is not None:
+                _require_id(wanted, "config checkpoint_id")
             lineages = [(_thread_id(config), _checkpoint_ns(config))]
 
         def generate() -> Iterator[dict[str, Any]]:
@@ -597,10 +605,9 @@ class LettaMemoryAdapter:
         return self._validate_section(section)
 
     def get_block(self, label: str) -> dict[str, Any] | None:
-        if not isinstance(label, str):
-            # An unhashable label crashed with a raw TypeError from
-            # dict.get, and an int label silently read as absent.
-            raise TypeError(f"block label must be a string, got {type(label).__name__}")
+        # Same id rules as put/delete: an empty or NUL label read
+        # as absent here even though it can never exist.
+        _require_id(label, "block label")
         block = self._section().get(label)
         return dict(block) if block is not None else None
 
