@@ -17,12 +17,16 @@ A completed step with no declared compensation is reported as
 uncompensatable, never silently skipped: some actions cannot be
 undone, and the record says so.
 
-Limits: steps are proposed sequentially, not atomically; a crash
-mid-creation can leave some step transactions proposed without a
-saga record. Step tx_ids are checked for collisions before any
-proposal, and the saga record is written last, so a partial creation
-is detectable (step payloads carry the saga_id) and safe to retry
-under a new saga_id after aborting the orphaned steps.
+Limits: steps are proposed sequentially, not atomically. If
+creation fails after proposing steps (a concurrent create_saga
+with the same saga_id won, or a step id collided midway), the
+steps this call created and that are still proposed are aborted
+before the error propagates, so no orphan is left executable. A
+crash mid-creation can still leave proposed steps without a saga
+record; they are detectable (step payloads carry the saga_id).
+Recovery is aborting the orphaned steps and retrying under a new
+saga_id with new step tx_ids: transaction ids are never reused,
+so an aborted orphan id collides forever.
 """
 
 from __future__ import annotations
@@ -213,52 +217,91 @@ def create_saga(
     existing = _existing_tx_ids(w)
     collisions = [s["tx_id"] for s in clean if s["tx_id"] in existing]
     if collisions:
-        raise SagaError(f"step transactions already exist: {collisions}")
-    for i, step in enumerate(clean):
-        payload = dict(step["payload"])
-        payload["saga_id"] = saga_id
-        payload["step_index"] = i
-        tx.propose(
-            w, step["tx_id"], step["kind"], payload, actor=actor, registry=registry
+        raise SagaError(
+            f"step transactions already exist: {collisions}; "
+            "transaction ids are never reused (aborted orphans "
+            "included), retry with new step tx_ids"
         )
-    record: dict[str, Any] = {
-        "saga_id": saga_id,
-        "actor": actor,
-        "steps": clean,
-        "created_at": time.time(),
-        "compensating": False,
-    }
-    key_override: str | None = None
-    for _ in range(8):
-        doc, version = w.read()
-        records = _records(doc)
-        if saga_id in records:
-            raise SagaError(f"saga {saga_id!r} already exists")
-        new_doc = dict(doc)
-        new_doc[SAGA_KEY] = {**records, saga_id: record}
-        try:
-            seq = w.update(
-                new_doc,
-                actor=actor,
-                note=f"create saga {saga_id}",
-                expected_version=version,
-                idempotency_key=key_override or f"saga:{saga_id}:created",
+    created_steps: list[str] = []
+
+    def abort_created_steps() -> list[str]:
+        """Abort steps this call proposed; return ids it could not."""
+        unaborted: list[str] = []
+        for step_tx_id in created_steps:
+            try:
+                current = tx.get_transaction(w, step_tx_id)
+                if current.get("status") == tx.PROPOSED:
+                    tx.abort(
+                        w,
+                        step_tx_id,
+                        actor=actor,
+                        reason="saga creation failed; orphan cleanup",
+                        registry=registry,
+                    )
+                elif current.get("status") != tx.ABORTED:
+                    unaborted.append(step_tx_id)
+            except Exception:  # noqa: BLE001 - cleanup failure is reported
+                unaborted.append(step_tx_id)
+        return unaborted
+
+    try:
+        for i, step in enumerate(clean):
+            payload = dict(step["payload"])
+            payload["saga_id"] = saga_id
+            payload["step_index"] = i
+            tx.propose(
+                w, step["tx_id"], step["kind"], payload, actor=actor, registry=registry
             )
-        except IdempotencyConflictError:
-            key_override = f"saga:{saga_id}:created:retry:{uuid.uuid4().hex}"
-            continue
-        except ConflictError:
-            continue
-        if seq <= version:
-            # Deterministic-key replay whose record is not in the
-            # document (wipe or squat): retry incarnation-unique
-            # instead of reporting a creation that never landed.
-            if _records(w.state()).get(saga_id) == record:
-                return _deepcopy_state(record)
-            key_override = f"saga:{saga_id}:created:retry:{uuid.uuid4().hex}"
-            continue
-        return _deepcopy_state(record)
-    raise SagaError(f"saga {saga_id!r} stayed contended")
+            created_steps.append(step["tx_id"])
+        record: dict[str, Any] = {
+            "saga_id": saga_id,
+            "actor": actor,
+            "steps": clean,
+            "created_at": time.time(),
+            "compensating": False,
+        }
+        key_override: str | None = None
+        for _ in range(8):
+            doc, version = w.read()
+            records = _records(doc)
+            if saga_id in records:
+                raise SagaError(f"saga {saga_id!r} already exists")
+            new_doc = dict(doc)
+            new_doc[SAGA_KEY] = {**records, saga_id: record}
+            try:
+                seq = w.update(
+                    new_doc,
+                    actor=actor,
+                    note=f"create saga {saga_id}",
+                    expected_version=version,
+                    idempotency_key=key_override or f"saga:{saga_id}:created",
+                )
+            except IdempotencyConflictError:
+                key_override = f"saga:{saga_id}:created:retry:{uuid.uuid4().hex}"
+                continue
+            except ConflictError:
+                continue
+            if seq <= version:
+                # Deterministic-key replay whose record is not in the
+                # document (wipe or squat): retry incarnation-unique
+                # instead of reporting a creation that never landed.
+                if _records(w.state()).get(saga_id) == record:
+                    return _deepcopy_state(record)
+                key_override = f"saga:{saga_id}:created:retry:{uuid.uuid4().hex}"
+                continue
+            return _deepcopy_state(record)
+        raise SagaError(f"saga {saga_id!r} stayed contended")
+    except Exception as exc:
+        # A concurrent create with the same saga_id, or a step id
+        # collision midway, must not orphan this call's steps in
+        # proposed, where someone could execute work no saga
+        # record governs.
+        unaborted = abort_created_steps()
+        if unaborted and isinstance(exc, (SagaError, tx.TransactionError)):
+            raise type(exc)(
+                f"{exc}; orphan cleanup could not abort {unaborted}"
+            ) from exc
+        raise
 
 
 def _validate_saga_record(record: Any, saga_id: str) -> dict[str, Any]:

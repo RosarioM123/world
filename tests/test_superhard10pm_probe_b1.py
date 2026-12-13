@@ -424,3 +424,69 @@ def test_begin_compensation_flag_write_conflict_raises(world, monkeypatch):
     monkeypatch.setattr(world, "update", real_update)
     assert sagas.begin_compensation(world, "sg", actor="a") == []
     assert sagas.get_saga(world, "sg")["compensating"] is True
+
+
+# Bug 15: concurrent create_saga must not orphan loser steps, and
+# the documented recovery must work.
+
+
+def test_concurrent_create_saga_loser_steps_aborted_not_orphaned(world, monkeypatch):
+    real_propose = tx.propose
+    state = {"raced": False}
+
+    def racing_propose(w, tx_id, kind, payload, actor=None, registry=None):
+        result = real_propose(w, tx_id, kind, payload, actor=actor, registry=registry)
+        if not state["raced"] and payload.get("saga_id") == "sg":
+            state["raced"] = True
+            sagas.create_saga(
+                world,
+                "sg",
+                [{"tx_id": "w0", "kind": "pay", "payload": {}, "compensation": None}],
+                actor="winner",
+            )
+        return result
+
+    monkeypatch.setattr(sagas.tx, "propose", racing_propose)
+    loser_steps = [
+        {"tx_id": "l0", "kind": "pay", "payload": {}, "compensation": None},
+        {"tx_id": "l1", "kind": "ship", "payload": {}, "compensation": None},
+    ]
+    with pytest.raises(sagas.SagaError, match="already exists"):
+        sagas.create_saga(world, "sg", loser_steps, actor="loser")
+    monkeypatch.setattr(sagas.tx, "propose", real_propose)
+    # Loser steps are aborted by cleanup, never left proposed
+    # where someone could execute them; winner saga is intact.
+    assert tx.get_transaction(world, "l0")["status"] == tx.ABORTED
+    assert tx.get_transaction(world, "l1")["status"] == tx.ABORTED
+    assert sagas.saga_status(world, "sg")["overall"] == "active"
+    # Aborted step ids can never be reused, and the error says so.
+    with pytest.raises(sagas.SagaError, match="new step tx_ids"):
+        sagas.create_saga(world, "sg2", loser_steps, actor="a")
+    # Documented recovery: new saga_id and new step tx_ids.
+    retry_steps = [
+        {"tx_id": "l0-retry", "kind": "pay", "payload": {}, "compensation": None},
+        {"tx_id": "l1-retry", "kind": "ship", "payload": {}, "compensation": None},
+    ]
+    assert sagas.create_saga(world, "sg2", retry_steps, actor="a")["saga_id"] == "sg2"
+
+
+def test_create_saga_midway_collision_aborts_created_steps(world, monkeypatch):
+    real_propose = tx.propose
+    state = {"raced": False}
+
+    def racing_propose(w, tx_id, kind, payload, actor=None, registry=None):
+        result = real_propose(w, tx_id, kind, payload, actor=actor, registry=registry)
+        if not state["raced"] and tx_id == "l0":
+            state["raced"] = True
+            real_propose(w, "l1", "other", {}, actor="mallory")
+        return result
+
+    monkeypatch.setattr(sagas.tx, "propose", racing_propose)
+    steps = [
+        {"tx_id": "l0", "kind": "pay", "payload": {}, "compensation": None},
+        {"tx_id": "l1", "kind": "ship", "payload": {}, "compensation": None},
+    ]
+    with pytest.raises(tx.TransactionError):
+        sagas.create_saga(world, "sg", steps, actor="a")
+    monkeypatch.setattr(sagas.tx, "propose", real_propose)
+    assert tx.get_transaction(world, "l0")["status"] == tx.ABORTED

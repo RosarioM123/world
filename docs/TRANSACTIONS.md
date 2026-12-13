@@ -93,6 +93,9 @@ may repeat it.
   n executing transactions in a world with many records is O(n^2) in
   record count (measured in `experiments/perf/RESULTS.md`). A
   per-transaction row store is the known scaling limit.
-- Saga step creation is sequential, not atomic; a crash mid-creation
-  can leave proposed step transactions without a saga record. Their
-  payloads carry the saga_id, so orphans are detectable.
+- Saga step creation is sequential, not atomic; a failed creation
+  aborts the steps it proposed, but a crash mid-creation can leave
+  proposed step transactions without a saga record. Their payloads
+  carry the saga_id, so orphans are detectable. Recovery is
+  aborting the orphans and retrying under a new saga_id with new
+  step tx_ids, because transaction ids are never reused.
