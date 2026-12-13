@@ -30,10 +30,10 @@ from world.producers.transcript import import_transcript
 
 
 def _verified_state(**overrides):
-    base = dict(
-        objective="o",
-        evidence=[Evidence(claim="sup", id="e1")],
-        claims=[
+    base = {
+        "objective": "o",
+        "evidence": [Evidence(claim="sup", id="e1")],
+        "claims": [
             Claim(
                 text="c",
                 id="c1",
@@ -42,7 +42,7 @@ def _verified_state(**overrides):
                 evidence_ids=["e1"],
             )
         ],
-    )
+    }
     base.update(overrides)
     return AgentState(**base)
 
@@ -221,14 +221,14 @@ def test_score_evidence_nfc_equivalents_match():
     ],
 )
 def test_benchtask_rejects_surrogate_text_fields(overrides):
-    base = dict(
-        task_id="t1",
-        bench=Bench.HANDOFF,
-        domain="d",
-        prompt="p",
-        stages=("s",),
-        ground_truth={"decisions": ["d1"]},
-    )
+    base = {
+        "task_id": "t1",
+        "bench": Bench.HANDOFF,
+        "domain": "d",
+        "prompt": "p",
+        "stages": ("s",),
+        "ground_truth": {"decisions": ["d1"]},
+    }
     base.update(overrides)
     with pytest.raises(ValueError, match="surrogate"):
         BenchTask(**base)
