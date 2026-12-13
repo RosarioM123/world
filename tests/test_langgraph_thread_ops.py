@@ -70,7 +70,9 @@ def test_list_filter_before_limit_compose(saver):
     _seed(saver)
     listed = list(
         saver.list(
-            _cfg(), filter={"source": "loop"}, before=_cfg(checkpoint_id="cp3"),
+            _cfg(),
+            filter={"source": "loop"},
+            before=_cfg(checkpoint_id="cp3"),
             limit=1,
         )
     )
