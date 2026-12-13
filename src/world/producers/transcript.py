@@ -116,6 +116,66 @@ def _missing_items(
     return missing
 
 
+def _order_preserving_match(
+    desired: list[tuple[Any, Any]],
+    existing_markers: list[tuple[Any, Any] | None],
+) -> tuple[dict[int, int], list[int]] | None:
+    """Match desired occurrences to existing positions in order.
+
+    Greedy first-occurrence matching misassigns duplicated lines:
+    desired [ship, hire, ship] against surviving [hire, ship]
+    matched the first ship to the surviving copy and restored
+    the second ship at the tail, yielding [hire, ship, ship]
+    instead of the original order. A longest-common-subsequence
+    match assigns hire and the second ship, so the first ship is
+    the missing one and is restored before hire.
+
+    Returns None when no order-preserving match covers every
+    present copy (the surviving entries were reordered by hand)
+    or the table would be unreasonably large; the caller then
+    falls back to greedy count matching, which still inserts
+    exactly the missing copies.
+    """
+    from collections import Counter
+
+    desired_counts = Counter(desired)
+    existing_counts = Counter(m for m in existing_markers if m is not None)
+    present_total = sum(
+        min(count, existing_counts.get(marker, 0))
+        for marker, count in desired_counts.items()
+    )
+    if len(desired) * max(len(existing_markers), 1) > 2_000_000:
+        return None
+    # dp[i][j]: LCS length of desired[:i] and existing[:j].
+    dp = [[0] * (len(existing_markers) + 1) for _ in range(len(desired) + 1)]
+    for i, marker in enumerate(desired, start=1):
+        row, previous = dp[i], dp[i - 1]
+        for j, existing_marker in enumerate(existing_markers, start=1):
+            if existing_marker is not None and marker == existing_marker:
+                row[j] = previous[j - 1] + 1
+            else:
+                row[j] = max(previous[j], row[j - 1])
+    if dp[-1][-1] < present_total:
+        return None
+    present_at: dict[int, int] = {}
+    i, j = len(desired), len(existing_markers)
+    while i > 0 and j > 0:
+        if (
+            existing_markers[j - 1] is not None
+            and desired[i - 1] == existing_markers[j - 1]
+            and dp[i][j] == dp[i - 1][j - 1] + 1
+        ):
+            present_at[i - 1] = j - 1
+            i -= 1
+            j -= 1
+        elif dp[i - 1][j] >= dp[i][j - 1]:
+            i -= 1
+        else:
+            j -= 1
+    missing = [index for index in range(len(desired)) if index not in present_at]
+    return present_at, missing
+
+
 def _merge_restoring_order(
     state: dict[str, Any], items: list[dict[str, Any]]
 ) -> dict[str, Any]:
@@ -146,14 +206,21 @@ def _merge_restoring_order(
             marker = (entry.get("speaker", ""), entry.get("text", ""))
             present_counts[marker] = present_counts.get(marker, 0) + 1
             existing_positions.setdefault(marker, []).append(position)
-        missing = []
-        present_at: dict[int, int] = {}
-        for index, marker in enumerate(desired):
-            if present_counts.get(marker, 0) > 0:
-                present_counts[marker] -= 1
-                present_at[index] = existing_positions[marker].pop(0)
-            else:
-                missing.append(index)
+        existing_markers: list[tuple[Any, Any] | None] = [
+            (entry.get("speaker", ""), entry.get("text", "")) for entry in existing
+        ]
+        matched = _order_preserving_match(desired, existing_markers)
+        if matched is not None:
+            present_at, missing = matched
+        else:
+            missing = []
+            present_at = {}
+            for index, marker in enumerate(desired):
+                if present_counts.get(marker, 0) > 0:
+                    present_counts[marker] -= 1
+                    present_at[index] = existing_positions[marker].pop(0)
+                else:
+                    missing.append(index)
         if not missing:
             continue
         before: dict[int, list[dict[str, Any]]] = {}
