@@ -2431,6 +2431,9 @@ def packet_from_state(
             t
             for t in state.tasks
             if t.status in ("proposed", "in_progress")
+            # A blank title names no action, like a blank
+            # next_actions entry above.
+            and t.title.strip()
             and all(dep in done_ids for dep in t.depends_on)
             and parent_settled(t)
         ]

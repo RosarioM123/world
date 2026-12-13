@@ -472,3 +472,18 @@ def test_render_triggers_carry_evidence_missing_and_decision_ids():
     }
     with pytest.raises(TypeError, match="evidence_ids"):
         render_packet_text(bad)
+
+
+# Bug 14: packet next_action named a blank-titled actionable task,
+# sending the successor at an empty instruction while real work sat
+# behind it (blank next_actions entries were already skipped).
+def test_packet_next_action_skips_blank_task_titles():
+    from world.handoff import Task
+
+    state = AgentState(
+        objective="o",
+        tasks=[Task(title="  ", id="t1"), Task(title="real work", id="t2")],
+    )
+    assert packet_from_state(state, state_version=1)["next_action"] == "real work"
+    only_blank = AgentState(objective="o", tasks=[Task(title=" ", id="t1")])
+    assert packet_from_state(only_blank, state_version=1)["next_action"] is None
