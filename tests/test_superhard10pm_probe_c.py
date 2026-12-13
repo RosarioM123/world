@@ -21,5 +21,5 @@ def test_content_hash_rejects_trailing_newline():
     with pytest.raises(ValueError, match="content_hash"):
         Source(reference="x", content_hash=digest + "\n")
     with pytest.raises(ValueError, match="content_hash"):
-        Artifact(reference="x", content_hash=digest + "\n")
+        Artifact(location="x", content_hash=digest + "\n")
     assert Source(reference="x", content_hash=digest).content_hash == digest
