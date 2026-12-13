@@ -158,3 +158,38 @@ def test_live_compensation_for_unexecuted_step_blocks_compensated(world):
     # A live compensation for a step that never executed may still
     # refund money that never moved; compensated must not hide it.
     assert sagas.saga_status(world, "sg")["overall"] == "compensating"
+
+
+def _executed_into_review(world, tx_id):
+    tx.authorize(world, tx_id, actor="agent-a")
+    key = tx.begin_execution(world, tx_id, actor="agent-a")
+    tx.record_observation(
+        world, tx_id, {"idempotency_key": key, "status": "done"}, actor="agent-a"
+    )
+    tx.verify(world, tx_id, lambda r, p: False, actor="agent-a")
+
+
+def test_both_steps_recovered_after_compensation_is_compensated(world):
+    steps = _steps()
+    steps[1]["compensation"] = {"kind": "recall_item", "payload": {}}
+    sagas.create_saga(world, "sg", steps, actor="agent-a")
+    _executed_into_review(world, "pay")
+    _executed_into_review(world, "ship")
+    _manual_compensation(world)
+    _complete(world, "pay:compensate")
+    tx.propose(
+        world,
+        "ship:compensate",
+        "recall_item",
+        {"saga_id": "sg", "compensates": "ship"},
+        actor="agent-a",
+    )
+    _complete(world, "ship:compensate")
+    # Both steps then re-verify and commit, each after the other
+    # step's compensation committed: both recovered. Nothing is
+    # left to undo, so needs_compensation forever is wrong.
+    for tx_id in ("pay", "ship"):
+        tx.verify(world, tx_id, lambda r, p: True, actor="agent-a")
+        tx.commit(world, tx_id, actor="agent-a")
+    assert sagas.plan_compensation(world, "sg")["plan"] == []
+    assert sagas.saga_status(world, "sg")["overall"] == "compensated"
