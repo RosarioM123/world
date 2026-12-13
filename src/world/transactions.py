@@ -56,6 +56,7 @@ from __future__ import annotations
 import json
 import math
 import time
+import unicodedata
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -168,11 +169,18 @@ def _safe_exception_reason(exc: BaseException) -> str:
 def _require_str(value: Any, label: str) -> str:
     if not isinstance(value, str) or isinstance(value, bool):
         raise TypeError(f"{label} must be a string, got {type(value).__name__}")
+    # Plain text and the actor-id character policy: a zero-width
+    # or control character must not mint a second identity that
+    # displays as an existing actor, approver, or transaction.
+    value = str.__str__(value)
     if not value.strip():
         raise ValueError(f"{label} must not be empty")
     if value != value.strip():
         raise ValueError(f"{label} must not have surrounding whitespace")
     _reject_surrogates(value, label)
+    for char in value:
+        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
+            raise ValueError(f"{label} must not contain control or format characters")
     return value
 
 
