@@ -607,6 +607,11 @@ def bootstrap_mean_ci(
         # decimals produced an interval excluding the sample mean
         # for constants beyond that precision.
         return (clean[0], clean[0])
+    # Canonical order: the same multiset in a different list order
+    # is the same evidence and must give the same interval at the
+    # same seed (run_simulated already sorted; direct callers got
+    # order-dependent intervals).
+    clean.sort()
     rng = random.Random(seed)
     n = len(clean)
     means = sorted(
@@ -681,6 +686,9 @@ def paired_bootstrap_diff(
         raise ValueError("confidence must lie between 0 and 1")
     if all(d == diffs[0] for d in diffs):
         return (diffs[0], diffs[0])
+    # Same pairs, different order, same interval (see
+    # bootstrap_mean_ci).
+    diffs.sort()
     rng = random.Random(seed)
     n = len(diffs)
     means = sorted(
@@ -724,7 +732,10 @@ def sign_flip_permutation_p(
     # Compare sums, not means: the divisor n is common to every
     # assignment. The small epsilon keeps float summation order
     # from excluding the observed assignment itself.
-    eps = 1e-12 * max(1.0, observed)
+    # Relative epsilon only: an absolute 1e-12 floor swamped any
+    # consistent difference below it and reported p=1 for a
+    # perfectly consistent tiny effect.
+    eps = 1e-12 * observed
     n = len(diffs)
     if n <= 20:
         extreme = 0
@@ -766,6 +777,9 @@ def compare_arms(
     arms = report.get("arms")
     if not isinstance(arms, dict):
         raise TypeError("report must carry an arms dict")
+    for arm in (arm_a, arm_b):
+        if not isinstance(arm, str):
+            raise TypeError(f"arm names must be strings, got {type(arm).__name__}")
     if arm_a == arm_b:
         raise ValueError("arm_a and arm_b must differ")
     for arm in (arm_a, arm_b):
@@ -799,7 +813,9 @@ def compare_arms(
             if sum(1 for d in diffs if d != 0.0) <= 20
             else "sign-flip, seeded Monte Carlo, plus-one correction"
         ),
-        "simulated": bool(report.get("simulated", False)),
+        # A missing label must not shed the simulated warning:
+        # only an explicit False (a live-run report) clears it.
+        "simulated": report.get("simulated", True) is not False,
     }
 
 
@@ -840,9 +856,22 @@ def minimum_detectable_effect(
         raise ValueError("alpha must lie between 0 and 1")
     if not 0.0 < power < 1.0:
         raise ValueError("power must lie between 0 and 1")
+    if power <= 0.5:
+        # Below 50 percent power the formula returns a negative
+        # or meaningless detectable effect.
+        raise ValueError("power must exceed 0.5 for a detectable effect")
     dist = NormalDist()
-    z = dist.inv_cdf(1.0 - alpha / 2.0) + dist.inv_cdf(power)
-    return z * float(sd) / math.sqrt(n)
+    try:
+        z = dist.inv_cdf(1.0 - alpha / 2.0) + dist.inv_cdf(power)
+        result = z * float(sd) / math.sqrt(n)
+    except (OverflowError, ValueError) as exc:
+        # Huge n, huge sd, or a denormal alpha: out of range is a
+        # clean ValueError, not a raw Overflow/Statistics error
+        # or an infinite MDE.
+        raise ValueError("minimum detectable effect out of range") from exc
+    if not math.isfinite(result) or result <= 0:
+        raise ValueError("minimum detectable effect out of range")
+    return result
 
 
 def dataset_fingerprint(tasks: list[BenchTask]) -> str:
