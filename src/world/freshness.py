@@ -71,7 +71,10 @@ def evidence_freshness(
                 )
             seen_ids.add(item.id)
     moment = now or datetime.now(UTC)
-    if moment.tzinfo is None:
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        # A tzinfo whose utcoffset() is None is still naive per
+        # the datetime docs; it used to pass this check and crash
+        # with a raw TypeError on subtraction.
         raise ValueError("now must carry a UTC offset")
     report: list[dict[str, Any]] = []
     for item in state.evidence:

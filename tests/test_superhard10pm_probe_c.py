@@ -561,3 +561,30 @@ def test_explain_decision_rejects_branch_cycle_self(tmp_path, label, match):
     )
     with pytest.raises(ValueError, match=match):
         explain_decision(w, "d1")
+
+
+def test_freshness_now_with_none_utcoffset_is_naive_value_error():
+    from datetime import datetime, tzinfo
+
+    from world.freshness import evidence_freshness, reverification_triggers
+    from world.handoff import AgentState, Evidence
+
+    class BadTZ(tzinfo):
+        def utcoffset(self, dt):
+            return None
+
+        def tzname(self, dt):
+            return "X"
+
+        def dst(self, dt):
+            return None
+
+    state = AgentState(
+        objective="o",
+        evidence=[Evidence("x", id="e1", observed_at="2026-12-11T11:00:00+00:00")],
+    )
+    bad_now = datetime(2026, 12, 11, 12, tzinfo=BadTZ())
+    with pytest.raises(ValueError, match="UTC offset"):
+        evidence_freshness(state, now=bad_now)
+    with pytest.raises(ValueError, match="UTC offset"):
+        reverification_triggers(state, now=bad_now)
