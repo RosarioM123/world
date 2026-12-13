@@ -57,3 +57,30 @@ def test_every_invariants_mutant_applies_and_parses():
         mutated = apply_mutant(source, mutant)
         ast.parse(mutated)
         assert mutated != baseline, mutant
+
+
+def test_apply_mutant_nested_unary_counts_preorder():
+    # The operand of `not` contains its own sites. Enumeration
+    # counts the negation before its children (preorder); apply
+    # must count the same way or every later index lands on the
+    # wrong site and survivor labels lie.
+    source = "def f(a):\n    return not (a < 1) and a + 1\n"
+    mutants = enumerate_mutants(source)
+    assert [(m.kind, m.description) for m in mutants] == [
+        ("boolop", "And -> Or"),
+        ("negation", "drop Not"),
+        ("compare", "Lt -> LtE"),
+        ("constant", "1 -> 2"),
+        ("binop", "Add -> Sub"),
+        ("constant", "1 -> 2"),
+    ]
+    expected = [
+        "return not a < 1 or a + 1",
+        "return a < 1 and a + 1",
+        "return not a <= 1 and a + 1",
+        "return not a < 2 and a + 1",
+        "return not a < 1 and a - 1",
+        "return not a < 1 and a + 2",
+    ]
+    for mutant, fragment in zip(mutants, expected, strict=True):
+        assert fragment in apply_mutant(source, mutant), mutant
