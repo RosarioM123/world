@@ -193,3 +193,21 @@ def test_both_steps_recovered_after_compensation_is_compensated(world):
         tx.commit(world, tx_id, actor="agent-a")
     assert sagas.plan_compensation(world, "sg")["plan"] == []
     assert sagas.saga_status(world, "sg")["overall"] == "compensated"
+
+
+def test_double_committed_compensation_is_blocked_not_compensated(world):
+    sagas.create_saga(world, "sg", _steps(), actor="agent-a")
+    _complete(world, "pay")
+    tx.abort(world, "ship", actor="agent-a")
+    _manual_compensation(world)
+    _complete(world, "pay:compensate")
+    tx.propose(
+        world,
+        "pay:compensate:2",
+        "refund_card",
+        {"amount": 100, "saga_id": "sg", "compensates": "pay"},
+        actor="agent-a",
+    )
+    _complete(world, "pay:compensate:2")  # double refund
+    assert sagas.saga_status(world, "sg")["overall"] == "compensation_blocked"
+    assert "pay" in sagas.plan_compensation(world, "sg")["blocked"]
