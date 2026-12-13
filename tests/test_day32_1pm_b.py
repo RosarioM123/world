@@ -411,3 +411,29 @@ def test_saga_cleanup_aborts_orphans_for_propose_only_actor(world, monkeypatch):
             registry=registry,
         )
     assert tx.get_transaction(world, "s1")["status"] == tx.ABORTED
+
+
+from world.receipts import InMemoryReceiptStore
+
+
+def test_inmemory_receipt_store_rejects_planted_corrupt_entries():
+    store = InMemoryReceiptStore()
+    store.record({"idempotency_key": "k1", "amt": 1})
+    store._receipts["k1"] = ({"idempotency_key": "other", "amt": 999}, "notime")
+    with pytest.raises(ValueError, match="corrupt receipt"):
+        store.get("k1")
+    with pytest.raises(ValueError, match="corrupt receipt"):
+        store.prune_before(9999999999)
+    with pytest.raises(ValueError, match="corrupt receipt"):
+        len(store)
+    with pytest.raises(ValueError, match="corrupt receipt"):
+        store.record({"idempotency_key": "k2", "amt": 2})
+
+
+def test_inmemory_receipt_store_rejects_prune_immune_timestamp():
+    store = InMemoryReceiptStore()
+    store.record({"idempotency_key": "k1", "amt": 1})
+    receipt, _ts = store._receipts["k1"]
+    store._receipts["k1"] = (receipt, float("inf"))
+    with pytest.raises(ValueError, match="corrupt receipt"):
+        store.prune_before(9999999999)

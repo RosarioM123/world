@@ -439,12 +439,77 @@ class InMemoryReceiptStore:
         self._receipts: dict[str, tuple[dict[str, Any], float]] = {}
         self._lock = threading.Lock()
 
+    def _validate_entries(self) -> dict[str, tuple[dict[str, Any], float]]:
+        """Validated snapshot of every stored entry.
+
+        Parity with the SQLite store, which validates rows at
+        open and on read: a planted entry naming another key, or
+        carrying a text or infinite timestamp, was returned as
+        evidence, crashed pruning, or could never be pruned.
+        Caller holds the lock.
+        """
+        if not isinstance(self._receipts, dict):
+            raise ValueError(  # noqa: TRY004 - corrupt stored value
+                "corrupt receipt store: receipts is not a mapping"
+            )
+        validated: dict[str, tuple[dict[str, Any], float]] = {}
+        for raw_key, entry in dict.items(self._receipts):
+            if not isinstance(raw_key, str):
+                raise ValueError(  # noqa: TRY004 - corrupt stored value
+                    "corrupt receipt entry: key is not a string"
+                )
+            key = str.__str__(raw_key)
+            try:
+                _validate_lookup_key(key)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"corrupt receipt entry for key {key!r}: {exc}"
+                ) from exc
+            if key in validated:
+                raise ValueError(f"corrupt receipt entry: duplicate key {key!r}")
+            if not isinstance(entry, (tuple, list)) or len(entry) != 2:
+                raise ValueError(
+                    f"corrupt receipt entry for key {key!r}: not a receipt/timestamp pair"
+                )
+            receipt, recorded_at = entry[0], entry[1]
+            try:
+                embedded_key, _body, parsed = _prepare_receipt(receipt)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"corrupt receipt entry for key {key!r}: {exc}"
+                ) from exc
+            if embedded_key != key:
+                raise ValueError(
+                    f"corrupt receipt entry for key {key!r}: "
+                    f"embedded idempotency_key is {embedded_key!r}"
+                )
+            if (
+                isinstance(recorded_at, bool)
+                or not isinstance(recorded_at, (int, float))
+                or (
+                    isinstance(recorded_at, float)
+                    and not math.isfinite(float.__float__(recorded_at))
+                )
+            ):
+                raise ValueError(
+                    f"corrupt receipt entry for key {key!r}: "
+                    "recorded_at is not a finite number"
+                )
+            plain_ts = (
+                float.__float__(recorded_at)
+                if isinstance(recorded_at, float)
+                else int.__int__(recorded_at)
+            )
+            validated[key] = (parsed, float(plain_ts))
+        return validated
+
     def record(self, receipt: dict[str, Any]) -> dict[str, Any]:
         # One plain-copy snapshot, proven returnable before the
         # store is touched; see _prepare_receipt.
         key, body, stored = _prepare_receipt(receipt)
         with self._lock:
-            existing = self._receipts.get(key)
+            entries = self._validate_entries()
+            existing = entries.get(key)
             if existing is not None:
                 if _canonical(existing[0]) != body:
                     raise ReceiptConflictError(
@@ -458,7 +523,7 @@ class InMemoryReceiptStore:
     def get(self, idempotency_key: str) -> dict[str, Any] | None:
         idempotency_key = _validate_lookup_key(idempotency_key)
         with self._lock:
-            existing = self._receipts.get(idempotency_key)
+            existing = self._validate_entries().get(idempotency_key)
             return _deepcopy_state(existing[0]) if existing else None
 
     def lookup(self, idempotency_key: str) -> dict[str, Any] | None:
@@ -472,14 +537,15 @@ class InMemoryReceiptStore:
         """
         timestamp = _validate_prune_timestamp(timestamp)
         with self._lock:
-            stale = [k for k, (_, ts) in self._receipts.items() if ts < timestamp]
+            entries = self._validate_entries()
+            stale = [k for k, (_, ts) in entries.items() if ts < timestamp]
             for k in stale:
                 del self._receipts[k]
             return len(stale)
 
     def __len__(self) -> int:
         with self._lock:
-            return len(self._receipts)
+            return len(self._validate_entries())
 
 
 # Stored-row reads go through typeof() and CAST(... AS BLOB) so a
