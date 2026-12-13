@@ -430,7 +430,7 @@ def _canonical_bytes(
     return _json_bytes(body)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class SignedEvent:
     actor_id: str
     event_type: str
@@ -470,6 +470,41 @@ class SignedEvent:
             object.__setattr__(
                 self, "world_id", _require_str("world_id", self.world_id)
             )
+
+    def _identity(self) -> tuple[bytes, str] | None:
+        """Canonical signed bytes plus signature, or None if the
+        stored fields no longer form a valid event."""
+        plain = _plain_event(self)
+        if plain is None:
+            return None
+        fields = vars(plain)
+        return (
+            _canonical_bytes(
+                fields["actor_id"],
+                fields["event_type"],
+                fields["payload"],
+                fields["prev_hash"],
+                fields["timestamp"],
+                fields["world_id"],
+            ),
+            fields["signature_hex"],
+        )
+
+    def __eq__(self, other: Any) -> bool:
+        # Canonical-bytes equality: dataclass field equality
+        # conflated payload 1, True, and 1.0 (Python ==) while
+        # the hash distinguished them, so equal events could
+        # coexist in a set. The signed bytes keep them distinct.
+        if not isinstance(other, SignedEvent):
+            return NotImplemented
+        mine = self._identity()
+        return mine is not None and mine == other._identity()
+
+    def __hash__(self) -> int:
+        identity = self._identity()
+        if identity is None:
+            return object.__hash__(self)
+        return hash(identity)
 
     @property
     def event_hash(self) -> str:
