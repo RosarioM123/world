@@ -318,3 +318,24 @@ def test_empty_actor_rejected(tmp_path):
         w.update_many([{"a": 1}], actor="")
     assert w.history() == []
     assert w.update({"a": 1}, actor=None) == 1
+
+
+def test_server_checkpoint_version_matches_state_atomically(tmp_path, monkeypatch):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+
+    app = create_app("w", dir=str(tmp_path), allow_unauthenticated_writes=True)
+    client = TestClient(app, raise_server_exceptions=False)
+    assert client.post("/v1/update", json={"state": {"a": 1}}).status_code == 200
+    assert client.post("/v1/checkpoint", json={"name": "cp"}).status_code == 200
+    assert client.post("/v1/update", json={"state": {"a": 2}}).status_code == 200
+    # The route used to read state and seq in two separate calls;
+    # a repoint between them returned one checkpoint's state
+    # labeled with another seq. It must not consult the second
+    # read at all.
+    monkeypatch.setattr(World, "_checkpoint_seq", lambda self, name: 999)
+    response = client.get("/v1/state?checkpoint=cp")
+    assert response.status_code == 200
+    assert response.json() == {"version": 1, "state": {"a": 1}}

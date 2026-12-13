@@ -1722,27 +1722,8 @@ class World:
         if version is not None:
             version = _require_lookup_seq(version, "version")
         if checkpoint is not None:
-            _require_str(checkpoint, "checkpoint")
-            # Binding a surrogate name in sqlite raised a raw
-            # UnicodeEncodeError instead of the clean ValueError
-            # every other name check raises.
-            _reject_surrogates(checkpoint, "checkpoint")
+            return self._checkpoint_state(checkpoint)[0]
         with closing(self._connect()) as cx:
-            if checkpoint is not None:
-                hit = cx.execute(
-                    "SELECT seq, pinned_hash FROM checkpoints WHERE name = ?",
-                    (checkpoint,),
-                ).fetchone()
-                if hit is None:
-                    raise KeyError(f"unknown checkpoint: {checkpoint!r}")
-                if type(hit["seq"]) is not int:
-                    raise ValueError("stored checkpoint seq is not an integer")
-                if hit["pinned_hash"] is not None and not isinstance(
-                    hit["pinned_hash"], str
-                ):
-                    raise ValueError("stored pinned hash is not text")
-                version = int(hit["seq"])
-                self._verify_checkpoint_pin(cx, checkpoint, version, hit["pinned_hash"])
             if version is None:
                 row = self._latest_committed(cx)
             else:
@@ -1762,6 +1743,51 @@ class World:
                         )
                     raise KeyError(f"unknown version: {version}")
             return _loads_state(row["state"]) if row is not None else {}
+
+    def _checkpoint_state(self, checkpoint: str) -> tuple[dict[str, Any], int]:
+        """Checkpoint document and its seq from one connection.
+
+        The HTTP layer used to call state(checkpoint=...) and
+        then resolve the seq separately; a repoint between the
+        two reads returned one checkpoint's state labeled with
+        another seq. Pin verification is state()'s, unchanged.
+        """
+        _require_str(checkpoint, "checkpoint")
+        # Binding a surrogate name in sqlite raised a raw
+        # UnicodeEncodeError instead of the clean ValueError
+        # every other name check raises.
+        _reject_surrogates(checkpoint, "checkpoint")
+        with closing(self._connect()) as cx:
+            hit = cx.execute(
+                "SELECT seq, pinned_hash FROM checkpoints WHERE name = ?",
+                (checkpoint,),
+            ).fetchone()
+            if hit is None:
+                raise KeyError(f"unknown checkpoint: {checkpoint!r}")
+            if type(hit["seq"]) is not int:
+                raise ValueError("stored checkpoint seq is not an integer")
+            if hit["pinned_hash"] is not None and not isinstance(
+                hit["pinned_hash"], str
+            ):
+                raise ValueError("stored pinned hash is not text")
+            version = int(hit["seq"])
+            self._verify_checkpoint_pin(cx, checkpoint, version, hit["pinned_hash"])
+            row = cx.execute(
+                "SELECT state FROM versions WHERE seq = ? AND status = 'COMMITTED'",
+                (version,),
+            ).fetchone()
+            if row is None:
+                rejected = cx.execute(
+                    "SELECT 1 FROM versions WHERE seq = ? AND status = 'REJECTED'",
+                    (version,),
+                ).fetchone()
+                if rejected is not None:
+                    raise KeyError(
+                        f"version {version} was REJECTED and is not part of"
+                        " version history; use proposal() to audit it"
+                    )
+                raise KeyError(f"unknown version: {version}")
+            return _loads_state(row["state"]), version
 
     def read(self) -> tuple[dict[str, Any], int]:
         """Return ``(document, version)`` atomically.

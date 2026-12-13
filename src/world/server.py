@@ -554,7 +554,10 @@ def create_app(
             # runs: resolving the checkpoint to a seq here and reading
             # by version would serve a repointed checkpoint silently.
             try:
-                state = work.state(checkpoint=checkpoint)
+                # One read for state and seq: resolving the seq
+                # separately could label this state with a
+                # repointed checkpoint's seq.
+                state, seq = work._checkpoint_state(checkpoint)
             except KeyError as e:
                 return JSONResponse(
                     status_code=404,
@@ -571,15 +574,6 @@ def create_app(
                         "error": "checkpoint_pin_mismatch",
                         "detail": str(e),
                     },
-                )
-            try:
-                seq = work._checkpoint_seq(checkpoint)
-            except ValueError as e:
-                return _bad_request(str(e))
-            if seq is None:
-                return JSONResponse(
-                    status_code=404,
-                    content={"error": "not_found", "detail": "unknown checkpoint"},
                 )
             return JSONResponse(
                 status_code=200, content={"version": seq, "state": state}
