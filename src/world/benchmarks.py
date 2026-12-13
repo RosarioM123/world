@@ -179,9 +179,12 @@ class BenchTask:
                 raise ValueError(f"{name} must be nonempty")
         # A lone-surrogate id cannot be hashed into the config
         # fingerprint; it used to pass construction and crash
-        # run_simulated with a raw UnicodeEncodeError.
-        if _has_lone_surrogate(self.task_id):
-            raise ValueError("task_id must not contain lone surrogates")
+        # run_simulated with a raw UnicodeEncodeError. The same
+        # holds for every other text field the fingerprint and
+        # reports carry: prompt, domain, stages, ground-truth keys.
+        for name in ("task_id", "domain", "prompt"):
+            if _has_lone_surrogate(getattr(self, name)):
+                raise ValueError(f"{name} must not contain lone surrogates")
         if self.task_id != self.task_id.strip():
             # Same hygiene as truth ids: padding evades duplicate
             # task_id checks (" t1" alongside "t1").
@@ -196,6 +199,8 @@ class BenchTask:
             raise ValueError("stages must be nonempty stage names")
         if any(stage != stage.strip() for stage in self.stages):
             raise ValueError("stages must not be whitespace-padded")
+        if any(_has_lone_surrogate(stage) for stage in self.stages):
+            raise ValueError("stages must not contain lone surrogates")
         if len({_nfc(stage) for stage in self.stages}) != len(self.stages):
             raise ValueError("stages must not contain duplicates")
         if not isinstance(self.ground_truth, dict):
@@ -204,6 +209,10 @@ class BenchTask:
         for key, value in self.ground_truth.items():
             if not isinstance(key, str):
                 raise TypeError("ground_truth keys must be strings")
+            if _has_lone_surrogate(key):
+                raise ValueError(
+                    "ground_truth keys must not contain lone surrogates"
+                )
             if not isinstance(value, list) or not all(
                 isinstance(item, str) for item in value
             ):
@@ -264,7 +273,25 @@ def _validate_dataset(tasks: list[BenchTask], *, require_coverage: bool) -> list
         # itself stays printable and hashable.
         if _has_lone_surrogate(task.task_id):
             problems.append(f"task_id {task.task_id!a} contains lone surrogates")
+        # Mutated text fields bypass construction; flag surrogates
+        # in every field the fingerprint carries, not only the id.
+        for field_name in ("domain", "prompt"):
+            field_value = getattr(task, field_name)
+            if isinstance(field_value, str) and _has_lone_surrogate(field_value):
+                problems.append(
+                    f"{task.task_id!a}: {field_name} contains lone surrogates"
+                )
+        if isinstance(task.stages, tuple) and any(
+            isinstance(stage, str) and _has_lone_surrogate(stage)
+            for stage in task.stages
+        ):
+            problems.append(f"{task.task_id!a}: stages contain lone surrogates")
         for key, ids in task.ground_truth.items():
+            if isinstance(key, str) and _has_lone_surrogate(key):
+                problems.append(
+                    f"{task.task_id!a}: ground_truth key {key!a} "
+                    "contains lone surrogates"
+                )
             if any(_has_lone_surrogate(item) for item in ids):
                 problems.append(
                     f"{task.task_id!a}: ground_truth {key!r} carries "
@@ -372,7 +399,16 @@ def _require_id_set(name: str, value: Any) -> set[str]:
         # id in a scored set matched itself for a perfect score
         # over an entity that was never named.
         raise ValueError(f"{name} must not contain blank ids")
-    return set(value)
+    if any(item != item.strip() for item in value):
+        # Padded ids evade identity matching the same way padded
+        # dataset ids do; reject rather than silently trim.
+        raise ValueError(f"{name} must not contain whitespace-padded ids")
+    if any(_has_lone_surrogate(item) for item in value):
+        raise ValueError(f"{name} must not contain ids with lone surrogates")
+    # NFC identity, as in dataset duplicate checks: canonically
+    # equivalent ids are the same entity and must score as a hit,
+    # not as one hallucinated plus one lost id.
+    return {_nfc(item) for item in value}
 
 
 def _precision_recall_f1(expected: set[str], actual: set[str]) -> dict[str, Any]:
@@ -391,6 +427,8 @@ def _precision_recall_f1(expected: set[str], actual: set[str]) -> dict[str, Any]
 
 def score_handoff(expected: set[str], recovered: set[str]) -> dict[str, Any]:
     """Decision/evidence ids the continuation recovered vs ground truth."""
+    expected = _require_id_set("expected", expected)
+    recovered = _require_id_set("recovered", recovered)
     score = _precision_recall_f1(expected, recovered)
     score["hallucinated"] = sorted(recovered - expected)
     score["lost"] = sorted(expected - recovered)
@@ -408,7 +446,12 @@ def score_recovery(
     completed = _require_id_set("completed", completed)
     expected = _require_id_set("expected", expected)
     base = _precision_recall_f1(expected, completed)["f1"]
-    penalty = duplicates / max(len(expected), 1)
+    try:
+        penalty = duplicates / max(len(expected), 1)
+    except OverflowError:
+        # A huge duplicate count is out of range, not a raw
+        # OverflowError from int-to-float conversion.
+        raise ValueError("duplicates is too large to score") from None
     return {
         "score": max(0.0, base - penalty),
         "base_f1": base,
@@ -418,6 +461,8 @@ def score_recovery(
 
 def score_evidence(cited: set[str], supported: set[str]) -> dict[str, Any]:
     """Cited evidence ids vs ids that actually support the claims."""
+    cited = _require_id_set("cited", cited)
+    supported = _require_id_set("supported", supported)
     score = _precision_recall_f1(supported, cited)
     score["unsupported"] = sorted(cited - supported)
     return score
@@ -499,7 +544,13 @@ def bootstrap_mean_ci(
     for value in values:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise TypeError("values must be numbers")
-        if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            # math.isfinite converts huge ints to float and raises
+            # OverflowError; such a value is out of [0, 1] anyway.
+            finite = False
+        if not finite or not 0.0 <= value <= 1.0:
             raise ValueError("values must be finite scores in [0, 1]")
         clean.append(float(value))
     if isinstance(seed, bool) or not isinstance(seed, int):
