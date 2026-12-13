@@ -78,3 +78,82 @@ def test_transaction_lifecycle_still_writes_through_reserved_key(world):
     )
     tx.verify(world, "t1", lambda receipt, payload: True, actor="vera")
     assert tx.commit(world, "t1", actor="bob")["status"] == "committed"
+
+
+# --- 2: receipt without an executing attempt is malformed ---
+
+
+def _plant(world, mutate):
+    doc, version = world.read()
+    mutate(doc["transactions"]["t1"])
+    world.update(
+        doc,
+        actor="mallory",
+        note="plant",
+        expected_version=version,
+        _allow_reserved={"transactions"},
+    )
+
+
+def test_needs_review_receipt_without_execution_cannot_verify(world):
+    tx.propose(world, "t1", "pay", {"amt": 10}, actor="alice")
+    tx.authorize(world, "t1", actor="bob")
+    tx.flag_for_review(world, "t1", actor="vera")
+
+    def plant(record):
+        record["receipt"] = {
+            "idempotency_key": record["idempotency_key"],
+            "amt": 10,
+        }
+
+    _plant(world, plant)
+    record = tx.get_transaction(world, "t1")
+    assert record["attempts"] == 0
+    assert [entry["to"] for entry in record["history"]] == [
+        "proposed",
+        "authorized",
+        "needs_review",
+    ]
+    with pytest.raises(tx.TransactionError, match="malformed"):
+        tx.verify(world, "t1", lambda receipt, payload: True, actor="vera")
+    assert tx.get_transaction(world, "t1")["status"] == "needs_review"
+
+
+def test_verified_receipt_without_execution_cannot_commit(world):
+    tx.propose(world, "t1", "pay", {"amt": 10}, actor="alice")
+    tx.authorize(world, "t1", actor="bob")
+    tx.flag_for_review(world, "t1", actor="vera")
+
+    def plant(record):
+        record["receipt"] = {
+            "idempotency_key": record["idempotency_key"],
+            "amt": 10,
+        }
+        record["status"] = "verified"
+        record["transitions"] += 1
+        record["history"].append(
+            {
+                "from": "needs_review",
+                "to": "verified",
+                "actor": "vera",
+                "at": record["history"][-1]["at"],
+            }
+        )
+
+    _plant(world, plant)
+    with pytest.raises(tx.TransactionError, match="malformed"):
+        tx.commit(world, "t1", actor="bob")
+    assert tx.get_transaction(world, "t1")["status"] == "verified"
+
+
+def test_needs_review_receipt_after_execution_still_reverifies(world):
+    tx.propose(world, "t1", "pay", {"amt": 10}, actor="alice")
+    tx.authorize(world, "t1", actor="bob")
+    key = tx.begin_execution(world, "t1", actor="bob")
+    tx.record_observation(
+        world, "t1", {"idempotency_key": key, "amt": 10}, actor="bob"
+    )
+    tx.verify(world, "t1", lambda receipt, payload: False, actor="vera")
+    assert tx.get_transaction(world, "t1")["status"] == "needs_review"
+    result = tx.verify(world, "t1", lambda receipt, payload: True, actor="vera")
+    assert result["status"] == "verified"
