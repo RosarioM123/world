@@ -169,3 +169,38 @@ def test_root_envelope_is_not_silently_plaintext(world):
     with pytest.raises(ValueError, match="pre-encrypted envelope"):
         world.update_encrypted(MASTER, root_envelope, [])
     assert world.version == 0
+
+
+def test_fieldcrypto_rejects_noncanonical_encodings(world):
+    import base64
+    import json
+
+    from world import fieldcrypto as fc
+
+    key = b"k" * 32
+    envelope = fc.encrypt(key, b"A", b"aad")
+    # Flip unused trailing bits in the ct base64: same bytes,
+    # non-canonical text. Must not authenticate.
+    alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    ct = envelope["ct"]
+    malleable = next(
+        ct[:-3] + repl + ct[-2:]
+        for repl in alpha
+        if repl != ct[-3]
+        and base64.b64decode(ct[:-3] + repl + ct[-2:]) == base64.b64decode(ct)
+    )
+    with pytest.raises(fc.DecryptionError):
+        fc.decrypt(key, dict(envelope, ct=malleable), b"aad")
+    assert not fc.is_full_envelope(dict(envelope, ct=malleable))
+    # Unauthenticated extra keys are refused; the documented
+    # key_id/key_fp annotations remain allowed.
+    with pytest.raises(fc.DecryptionError):
+        fc.decrypt(key, dict(envelope, extra="unauthenticated"), b"aad")
+    assert fc.decrypt(key, dict(envelope, key_id="k1", key_fp="0" * 16), b"aad") == b"A"
+    # Escrow wrapped_key text with duplicate JSON keys is refused.
+    encrypted, records = world.encrypt_fields(MASTER, {"s": "x"}, ["s"])
+    record = dict(records[0])
+    wrapped = json.loads(record["wrapped_key"])
+    record["wrapped_key"] = '{"__enc":"bogus",' + json.dumps(wrapped)[1:]
+    with pytest.raises(ValueError, match="wrapped_key"):
+        world.store_field_keys([record], seq=1)

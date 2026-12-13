@@ -80,7 +80,14 @@ def _b64(b: bytes) -> str:
 
 def _unb64(s: str) -> bytes:
     # validate=True: junk suffixes are malformed, not silently ignored.
-    return base64.b64decode(s.encode("ascii"), validate=True)
+    # Canonical form only: flipping unused trailing bits in the last
+    # character decodes to the same bytes, so two different envelope
+    # texts authenticated identically. Re-encoding must reproduce
+    # the input exactly, as with the rotation-certificate hex rule.
+    raw = base64.b64decode(s.encode("ascii"), validate=True)
+    if _b64(raw) != s:
+        raise ValueError("non-canonical base64")
+    return raw
 
 
 def encrypt(master_key: bytes, plaintext: bytes, aad: bytes) -> dict:
@@ -125,6 +132,14 @@ def decrypt(master_key: bytes, envelope: dict, aad: bytes) -> bytes:
     version = envelope.get("__enc")
     if version not in ("world-enc-v1", "world-enc-v2"):
         raise DecryptionError("not a world-enc envelope")
+    unknown = set(envelope) - {"__enc", "nonce", "ct", "tag", "key_id", "key_fp"}
+    if unknown:
+        # Extra keys are unauthenticated metadata riding on an
+        # authenticated envelope; only the documented key_id/key_fp
+        # annotations may accompany the ciphertext fields.
+        raise DecryptionError(
+            f"malformed envelope: unknown keys {sorted(map(str, unknown))}"
+        )
     try:
         for name in ("nonce", "ct", "tag"):
             if type(envelope[name]) is not str:
@@ -170,6 +185,8 @@ def is_envelope(value) -> bool:
 def is_full_envelope(value) -> bool:
     """True only for a complete, well-formed envelope shape."""
     if not is_envelope(value):
+        return False
+    if set(value) - {"__enc", "nonce", "ct", "tag", "key_id", "key_fp"}:
         return False
     try:
         return (
