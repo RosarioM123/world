@@ -45,7 +45,7 @@ decision-relevant information across handoffs, and makes it more
 auditable, than summaries or transcripts. Full statement,
 sub-claims, and falsifiability conditions: `research/HYPOTHESIS.md`.
 
-[![CI](https://github.com/RosarioM123/world-workstate-infrastructure/actions/workflows/ci.yml/badge.svg)](https://github.com/RosarioM123/world-workstate-infrastructure/actions/workflows/ci.yml)
+[![CI](https://github.com/RosarioM123/world/actions/workflows/ci.yml/badge.svg)](https://github.com/RosarioM123/world/actions/workflows/ci.yml)
 ![Python 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)
 
 **Status:** v0.1.0 primitive. Working prototype, not deployed,
@@ -209,8 +209,8 @@ the legacy `world_engine` demo described at the end of this file.
 The `world` command is the primitive's CLI.
 
 ```bash
-git clone https://github.com/RosarioM123/world-workstate-infrastructure.git
-cd world-workstate-infrastructure
+git clone https://github.com/RosarioM123/world.git
+cd world
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e .            # the `world` primitive + `world` CLI
 pip install -e ".[server]"  # optional: `world serve` HTTP API
