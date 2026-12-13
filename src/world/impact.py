@@ -114,12 +114,17 @@ def dependency_graph(state: AgentState) -> dict[str, list[str]]:
     _require_state(state)
     _require_unique_ids(state)
     dependents: dict[str, list[str]] = {}
+    # Seen sets beside the ordered buckets: dedupe by linear
+    # scan made hub graphs quadratic (one evidence item cited
+    # by 5000 claims scanned a 5000-entry bucket per claim).
+    seen: dict[str, set[str]] = {}
 
     def add(dependency: str | None, dependent: str) -> None:
         if dependency and dependent:
-            bucket = dependents.setdefault(dependency, [])
-            if dependent not in bucket:
-                bucket.append(dependent)
+            bucket_seen = seen.setdefault(dependency, set())
+            if dependent not in bucket_seen:
+                bucket_seen.add(dependent)
+                dependents.setdefault(dependency, []).append(dependent)
 
     for e in state.evidence:
         add(e.source_id, e.id)
@@ -174,14 +179,17 @@ def _typed_graph(
     """
     _require_unique_ids(state)
     dependents: dict[tuple[str, str | int], list[tuple[str, str | int]]] = {}
+    seen: dict[tuple[str, str | int], set[tuple[str, str | int]]] = {}
 
     def add(
         dependency: tuple[str, str | None], dependent: tuple[str, str | int]
     ) -> None:
         if dependency[1]:
-            bucket = dependents.setdefault((dependency[0], dependency[1]), [])
-            if dependent not in bucket:
-                bucket.append(dependent)
+            key = (dependency[0], dependency[1])
+            bucket_seen = seen.setdefault(key, set())
+            if dependent not in bucket_seen:
+                bucket_seen.add(dependent)
+                dependents.setdefault(key, []).append(dependent)
 
     for index, e in enumerate(state.evidence):
         add(("source", e.source_id), _node("evidence", e, index))
@@ -202,6 +210,13 @@ def _typed_graph(
         add(("decision", d.supersedes), _node("decision", d, index))
     for index, a in enumerate(state.assumptions):
         add(("evidence", a.validated_by), _node("assumption", a, index))
+    # Precomputed id sets: resolving each served id by scanning
+    # three sections made task-heavy states quadratic.
+    serves_ids = {
+        "claim": {item.id for item in state.claims},
+        "decision": {item.id for item in state.decisions},
+        "assumption": {item.id for item in state.assumptions},
+    }
     for index, task in enumerate(state.tasks):
         # serves names claims, decisions, and assumptions; the
         # section is resolved by which section actually holds the
@@ -209,12 +224,8 @@ def _typed_graph(
         # one section as ambiguous; on an unvalidated state, link
         # every holder rather than silently resolving to the first.
         for served in task.serves:
-            for section, items in (
-                ("claim", state.claims),
-                ("decision", state.decisions),
-                ("assumption", state.assumptions),
-            ):
-                if any(item.id == served for item in items):
+            for section, ids in serves_ids.items():
+                if served in ids:
                     add((section, served), _node("task", task, index))
         for dep in task.depends_on:
             add(("task", dep), _node("task", task, index))

@@ -171,3 +171,10 @@ Concurrent OCC writers, 25 commits each: 2 writers 50 commits
 in 0.42 s; 8 writers 200 commits in 6.0 s, final version exact,
 chain verifies, no errors. Contention cost is retry churn on
 one document; correctness holds.
+
+Hub impact after the same-session fix (set-based edge dedupe
+in both graph builders, precomputed serves id sets; linear
+bucket scans made hub construction quadratic): 100 claims
+2.7 ms, 1000 claims 26 ms, 5000 claims 156 ms (was 488 ms).
+Remaining cost is deepcopy of reached entities, linear in
+blast radius, kept for copy independence.
