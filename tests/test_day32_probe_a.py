@@ -119,7 +119,21 @@ def test_import_refuses_tampered_export_actor_and_dropped_hash(tmp_path):
 def test_reimport_same_export_does_not_duplicate_history(tmp_path):
     from world import cli
 
+    import json
+
     exp = _export(tmp_path)
+    # No checkpoint line: checkpoints already refuse a second import,
+    # plain row exports duplicated history instead.
+    plain = tmp_path / "plain.jsonl"
+    plain.write_text(
+        "\n".join(
+            line
+            for line in exp.read_text().splitlines()
+            if json.loads(line).get("type") != "checkpoint"
+        )
+        + "\n"
+    )
+    exp = plain
     dst = tmp_path / "dst"
     assert cli.main(["--dir", str(dst), "import", "dstw", "--file", str(exp)]) == 0
     first = World("dstw", dir=str(dst)).history()
