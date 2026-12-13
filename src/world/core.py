@@ -1752,6 +1752,7 @@ class World:
         expected_version: int | None = None,
         idempotency_key: str | None = None,
         _allow_reserved: Iterable[str] | None = None,
+        _pre_append_guard: Callable[[sqlite3.Connection], None] | None = None,
     ) -> int:
         """Replace the document with ``state``; return the new version seq.
 
@@ -1857,6 +1858,14 @@ class World:
                                 f"current is {latest_seq}"
                             )
                         continue
+                    if _pre_append_guard is not None:
+                        # Internal guard rechecked under the write
+                        # lock, after judgment: update_encrypted uses
+                        # it to refuse landing an envelope whose
+                        # escrowed key was redacted while invariants
+                        # judged. Raising here rolls back, so nothing
+                        # appends.
+                        _pre_append_guard(cx)
                     seq, _ = self._append_guarded(
                         cx,
                         state_text=state_text,
@@ -3509,7 +3518,33 @@ class World:
                         "undecryptable field"
                     )
         self.store_field_keys(records)
-        seq = self.update(new_state, **kw)
+
+        def coverage_guard(cx: sqlite3.Connection) -> None:
+            # The coverage check above is lock-free: a concurrent
+            # redact_field landing during invariant judgment (which
+            # update() runs outside the write transaction) shredded
+            # the escrow after the check, and the carried envelope
+            # then committed undecryptable. Recheck every envelope
+            # key inside the append transaction, where redaction
+            # (also BEGIN IMMEDIATE) cannot interleave.
+            for path, envelope in envelopes:
+                key_id = str(envelope["key_id"])
+                row = cx.execute(
+                    "SELECT 1 FROM field_keys WHERE key_id = ?", (key_id,)
+                ).fetchone()
+                if row is None:
+                    raise ValueError(
+                        f"field {path!r} holds a pre-encrypted envelope "
+                        f"(key {key_id}) whose escrowed key is gone "
+                        "(redacted while this update was judged); "
+                        "refusing to commit an undecryptable field"
+                    )
+
+        seq = self.update(
+            new_state,
+            _pre_append_guard=coverage_guard if envelopes else None,
+            **kw,
+        )
         with closing(self._connect()) as cx:
             cx.executemany(
                 "UPDATE field_keys SET seq = ? WHERE key_id = ?",
