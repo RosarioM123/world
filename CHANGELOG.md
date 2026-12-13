@@ -7,6 +7,30 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Day 32 16:00 super hard session (2026-12-13, T8 benchmark
+  rigor plus T7 security, suite 2526 to 2583): seed tasks
+  expanded 24 to 48 (twelve per bench, truth sizes 1 to 5)
+  with preregistration v2 in
+  `docs/benchmarks/PREREGISTRATION.md` (fingerprint a61dfdb3;
+  v1 preserved); paired arm comparison (`compare_arms`,
+  `paired_bootstrap_diff`, `sign_flip_permutation_p`, exact to
+  n=20); `minimum_detectable_effect` and reproducible
+  `tools/bench_power.py` power table (48 tasks detect about a
+  0.10 mean-score gap at paired sd 0.25, per-bench n=12
+  descriptive only); CI least-privilege `permissions:
+  contents: read` with a workflow guard test. Mutation runner
+  bool double-count found and fixed; published scores
+  corrected (invariants 52/60, freshness 32/40, benchmarks
+  28/40). Three adversarial probes confirmed 20-plus bugs,
+  fixed test-first: lying str/int subclasses bypassing the
+  reserved-key gate and invariants (now judged as the parsed
+  canonical document), Merkle root/inclusion over tampered
+  rows, receipt-store poisoning on rejected
+  observation/reconcile, stale saga compensation plan,
+  receipt store file permissions, prune orphan-write
+  resurrection, serde-envelope collision, dangling source
+  provenance, projected packet without manifest, Letta
+  put_block identity stripping, CLI empty `--file` export.
 - Day 32 13:00 super hard session (2026-12-13, T6 real
   framework conformance plus T5 scale, suite 2429 to 2526):
   `world.langgraph_saver.WorldCheckpointSaver`, a real

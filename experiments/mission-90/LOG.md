@@ -2833,3 +2833,15 @@ claims, 8 OCC writers exact. Three probes confirmed 51 bugs,
 all fixed test-first. Suite 2429 to 2526, 61 commits, remote
 tip d2b2711, tree verified. Daily total 218 of 200. All nine
 tracks touched.
+
+Day 32 16:00 super hard session (2026-12-13, T8 benchmark rigor
+plus T7 security): seed tasks 24 to 48, preregistration v2
+(fingerprint a61dfdb3), paired arm comparison with sign-flip
+permutation, power table (48 tasks detect about 0.10 at paired
+sd 0.25), CI least-privilege permissions. Mutation runner bool
+double-count found; scores corrected to invariants 52/60,
+freshness 32/40, benchmarks 28/40. Three probes confirmed
+20-plus bugs fixed test-first (subclass bypass, Merkle tamper
+attestation, receipt poisoning, stale saga plan, prune orphan
+resurrection, serde collision, dangling source, and more).
+Suite 2526 to 2583.
