@@ -273,3 +273,11 @@ def test_missing_claim_supporting_list_excludes_context():
     )
     triggers = _triggers(state)
     assert triggers[0]["evidence_ids"] == ["e1"]
+
+
+def test_finite_float_max_age_passes():
+    # Kills max-age `isinstance float and not isfinite` -> `or`
+    # (line 61): the or-form rejects every finite float policy.
+    state = AgentState(objective="x", evidence=[_ev("e1")])
+    report = freshness.evidence_freshness(state, now=NOW, max_age_seconds=86400.0)
+    assert report[0]["status"] == "fresh"
