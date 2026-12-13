@@ -911,9 +911,14 @@ def state_diff(
     ``next_actions`` (before, after, changed), plus the
     committed versions in between with their actor, timestamp, and
     note. A changed entry carries the before and after dicts.
-    Id-less entities are compared by content. Raises ValueError
-    when ``from_version`` is after ``to_version``, and KeyError
-    for an unknown or non-committed version.
+    Id-less entities are compared by content. A version whose
+    document carries no handoff section diffs as the empty
+    state, so removing (or first adding) the whole handoff
+    reports every entity removed (or added) and the scalars
+    cleared (or set), matching reconstruct_provenance; a
+    present but malformed handoff still raises. Raises
+    ValueError when ``from_version`` is after ``to_version``,
+    and KeyError for an unknown or non-committed version.
     """
     _require_version_arg(from_version, "from_version")
     _require_version_arg(to_version, "to_version")
@@ -924,8 +929,17 @@ def state_diff(
             f"from_version {from_version} is after to_version {to_version}"
         )
     w = _coerce_world(world)
-    before = load_state(w, version=from_version)
-    after = load_state(w, version=to_version)
+
+    def state_at(version: int) -> AgentState:
+        # w.state raises KeyError for an unknown version, which
+        # must not be read as an absent handoff.
+        doc = w.state(version=version)
+        if "handoff" not in doc:
+            return AgentState(objective="")
+        return AgentState.from_dict(doc["handoff"])
+
+    before = state_at(from_version)
+    after = state_at(to_version)
     versions = [
         {
             "seq": int(row["seq"]),
