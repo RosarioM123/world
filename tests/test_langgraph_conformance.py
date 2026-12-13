@@ -16,14 +16,14 @@ import pytest
 
 pytest.importorskip("langgraph")
 
-from typing import TypedDict  # noqa: E402
+from typing import TypedDict
 
-from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple  # noqa: E402
-from langgraph.graph import END, START, StateGraph  # noqa: E402
-from langgraph.types import Command, interrupt  # noqa: E402
+from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
 
-from world import World  # noqa: E402
-from world.langgraph_saver import WorldCheckpointSaver  # noqa: E402
+from world import World
+from world.langgraph_saver import WorldCheckpointSaver
 
 
 class State(TypedDict):
