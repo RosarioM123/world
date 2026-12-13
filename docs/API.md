@@ -1,6 +1,8 @@
 # WORLD API reference (`world` package)
 
-Version 0.1.0, verified against the code 2026-11-30 (Prompt 7).
+Version 0.1.0 (`world.__version__`), verified against the code
+2026-12-12. A test pins that every name in `world.__all__`
+appears in this document.
 Every signature below was read from the shipped code, not typed
 from memory. The legacy `world_sdk` client has its own reference
 in `docs/SDK.md`; the legacy `world_engine` package is documented
@@ -10,7 +12,9 @@ Install: `pip install -e .` (core, stdlib only);
 `pip install -e ".[server]"` adds the HTTP API;
 `pip install -e ".[test]"` adds the test tools.
 Start here: `examples/quickstart.py` (primitive),
-`examples/handoff_quickstart.py` (agent handoff).
+`examples/handoff_quickstart.py` (agent handoff),
+`examples/demo_duplicate_and_tamper.py` (duplicate refusal and
+tamper detection).
 
 ## Configuration
 
@@ -43,8 +47,20 @@ it as a one-line `error:` with exit 1.
   input file, unwritable output path, unopenable storage) are
   reported as one-line `error:` messages with exit 1, never as
   tracebacks.
-- `actor` is self-asserted everywhere: no identity is verified.
-  See `docs/SECURITY.md`.
+- `world.core.IdempotencyConflictError`: an idempotency key was
+  reused for a different payload. The write is refused, never
+  silently applied or silently dropped.
+- `world.core.ReservedKeyError`: a plain update tried to change
+  a reserved trust-root key (`world.RESERVED_TRUST_KEYS`, the
+  `actors` registry and the `signed_events` log). Those keys
+  change only through their gated APIs.
+- `world.core.RedactedError`: a read touched a field whose key
+  was crypto-shredded by redaction.
+- `actor` on a plain update is self-asserted. Identity is
+  verified only where opted into: a persisted actor registry
+  (`world.actors`) gates transaction transitions and signed
+  events (`world.signed_events`) by role and Ed25519 key. See
+  `docs/SECURITY.md` and `docs/SECURITY_FINDINGS.md`.
 
 ## Primitive: `world.core.World`
 
@@ -109,11 +125,23 @@ document key `"handoff"`; other document keys are preserved.
 
 Types (all dataclasses with `to_dict` / `from_dict`):
 
-- `AgentState(objective: str, decisions: list[Decision] = [], evidence: list[Evidence] = [], open_questions: list[str] = [], next_actions: list[str] = [], assumptions: list[Assumption] = [], tasks: list[Task] = [])`
+- `AgentState(objective: str, decisions: list[Decision] = [], evidence: list[Evidence] = [], open_questions: list[str] = [], next_actions: list[str] = [], assumptions: list[Assumption] = [], tasks: list[Task] = [], sources: list[Source] = [], claims: list[Claim] = [], artifacts: list[Artifact] = [], verifications: list[VerificationResult] = [])`
 - `Decision(text: str, rationale: str = "", id: str = "", status: str = "accepted", supersedes: str | None = None, evidence_ids: list[str] = [])`
   Status is one of `("proposed", "accepted", "superseded",
   "reversed")`.
-- `Evidence(claim: str, source: str = "", id: str = "", kind: str = "")`
+- `Evidence(claim: str, source: str = "", id: str = "", kind: str = "", source_id: str | None = None, stance: str = "supports", observed_at: str = "", valid_until: str = "", challenges: str | None = None)`
+  `stance` is `"supports"` or `"contradicts"`; `challenges` names
+  the evidence id this item contradicts.
+- `Source(reference: str, id: str = "", title: str = "", kind: str = "", content_hash: str = "", retrieved_by: str = "", retrieved_at: str = "")`
+  A first-class source a claim or evidence item rests on.
+- `Claim(text: str, id: str = "", status: str = "asserted", confidence: str = "medium", verification: str = "unverified", evidence_ids: list[str] = [], supersedes: str | None = None, asserted_by: str = "", asserted_at: str = "")`
+  An assertion whose support can be inspected and challenged.
+- `Artifact(location: str, id: str = "", kind: str = "", title: str = "", produced_by: str | None = None, content_hash: str = "")`
+  A produced file or object the work refers to.
+- `VerificationResult(subject_id: str, check: str, outcome: str, id: str = "", subject_kind: str = "claim", detail: str = "", verified_by: str = "", verified_at: str = "")`
+  The recorded outcome of one deterministic verification check.
+- `content_hash_for(content: str | bytes) -> str`
+  SHA-256 hex digest of source or artifact content.
 - `Assumption(text: str, id: str = "", confidence: str = "medium", status: str = "active", validated_by: str | None = None)`
   Confidence is one of `("low", "medium", "high")`; status is
   one of `("active", "validated", "invalidated", "stale")`.
@@ -155,12 +183,35 @@ Functions:
   Deterministic plain-text rendering of a packet.
 
 Top-level exports: `world` exports `AgentState`, `Decision`,
-`Evidence`, `Task`, `save_state`, `load_state`,
-`continuation_packet`, `packet_from_state`, and
+`Evidence`, `Task`, `Source`, `Claim`, `Artifact`,
+`VerificationResult`, `content_hash_for`, `save_state`,
+`load_state`, `continuation_packet`, `packet_from_state`, and
 `render_packet_text`. `Assumption`, `project_state`,
 `revision_chain`, and `validate_state` are importable only from
 `world.handoff` today; closing that gap is open decision D-8
 (`TECHNICAL_DEBT.md`), which still waits for Rosario's call.
+`world.HUMAN_REVIEWER_ACTOR` is the `"human-reviewer"` actor
+convention recorded by `approve_decision`; it is a label, not
+verified identity.
+
+## Evidence impact: `world.impact`
+
+Deterministic dependency propagation over the handoff links.
+Challenging evidence preserves the original, records the
+challenge next to it, and flags everything downstream; nothing
+resting on contradicted evidence keeps reading as settled.
+
+- `dependency_graph(state: AgentState) -> dict[str, list[str]]`
+  Who depends on whom, as an adjacency map over entity ids.
+- `impact_of_evidence(state: AgentState, evidence_id: str) -> dict[str, list[Any]]`
+- `impact_of_claim(state: AgentState, claim_id: str) -> dict[str, list[Any]]`
+- `impact_of_source(state: AgentState, source_id: str) -> dict[str, list[Any]]`
+  Everything that rests on the named item, transitively.
+- `challenge_evidence(state: AgentState, evidence_id: str, *, challenge: Evidence) -> tuple[AgentState, dict[str, list[Any]]]`
+  Record a contradiction against one evidence item; returns the
+  new state and the impact report. Evidence freshness
+  classification and re-verification triggers live in
+  `world.freshness`.
 
 ## Provenance: `world.provenance`
 
@@ -212,6 +263,44 @@ Builders: `no_negative(*paths)`, `require_keys(*paths)`,
 `respect_locks(lock_key="_locks")`, `all_of(*invs)`.
 Paths are dot-separated field paths. Combine with
 `World(..., invariants=[...])`.
+
+## Modules exported at top level
+
+`world` re-exports five submodules for the layers on the
+primitive. Each module docstring states its limits; the short
+forms:
+
+- `world.actors`: actor registry (`Actor`, `ActorRegistry`,
+  `Role`, `Permission`, `load_registry`, `save_registry`) and
+  per-actor RBAC. When a registry is persisted, transaction
+  transitions and signed-event appends are gated by role;
+  revocations survive registry replacement.
+- `world.signed_events`: Ed25519-signed, hash-linked event
+  chain (`append_event`, `verify_chain` returning a
+  `ChainReport`) bound to a persistent world id, so events
+  cannot replay into another world. Legacy unbound events
+  verify unpinned and fail a world pin.
+- `world.fieldcrypto`: per-field authenticated encryption
+  envelopes and crypto-shredding redaction primitives behind
+  `World.encrypt_fields` / `redact_field`. Master keys are
+  caller-supplied and never stored.
+- `world.adapters`: `LangGraphCheckpointer` and
+  `LettaMemoryAdapter` over a `World`, duck-typed against the
+  documented interface shapes. Neither framework is installed
+  in this environment; this is not real-framework conformance
+  evidence.
+- `world.benchmarks`: preregistered benchmark design for
+  Handoff, Recovery, Evidence, and Drift benches (seed tasks,
+  fair-baseline arms, `dataset_fingerprint`, bootstrap and
+  Wilson confidence intervals). No live model has run these
+  tasks; simulated results are labeled simulated. Protocol:
+  `docs/benchmarks/PREREGISTRATION.md`.
+
+Transactional execution, sagas, and receipts
+(`world.transactions`, `world.sagas`, `world.receipts`) are
+documented in `docs/TRANSACTIONS.md`; guarantees and
+limitations with named evidence are in
+`docs/GUARANTEES_AND_LIMITATIONS.md`.
 
 ## CLI: `world`
 
