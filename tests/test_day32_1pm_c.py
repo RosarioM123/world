@@ -269,3 +269,33 @@ def test_impact_includes_anonymous_dependents():
     impact = impact_of_claim(state, "c1")
     assert [t.title for t in impact["tasks"]] == ["anon task", "named task"]
     assert [a.location for a in impact["artifacts"]] == ["anon artifact"]
+
+
+# Bug 7: validate_dataset promised to never crash on shape, but a
+# BenchTask mutated after construction (frozen dataclass, mutated
+# via object.__setattr__) crashed it raw; dataset_fingerprint also
+# fingerprinted such invalid datasets or crashed raw.
+def test_validate_dataset_reports_mutated_shapes_without_crashing():
+    from world.benchmarks import Bench, BenchTask, dataset_fingerprint, validate_dataset
+
+    mutations = [
+        ("bench", "handoff"),
+        ("bench", None),
+        ("task_id", 1),
+        ("domain", 1),
+        ("prompt", 1),
+        ("stages", "ab"),
+        ("stages", [1, 2]),
+        ("stages", ("a", 1)),
+        ("ground_truth", []),
+        ("ground_truth", {"decisions": [1]}),
+        ("ground_truth", {1: ["d1"]}),
+        ("failure_injection", 1),
+    ]
+    for field_name, value in mutations:
+        task = BenchTask("t1", Bench.HANDOFF, "d", "p", ("a",), {"decisions": ["d1"]})
+        object.__setattr__(task, field_name, value)
+        problems = validate_dataset([task])
+        assert problems, (field_name, value)
+        with pytest.raises((TypeError, ValueError)):
+            dataset_fingerprint([task])

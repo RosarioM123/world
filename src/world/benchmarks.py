@@ -210,9 +210,7 @@ class BenchTask:
             if not isinstance(key, str):
                 raise TypeError("ground_truth keys must be strings")
             if _has_lone_surrogate(key):
-                raise ValueError(
-                    "ground_truth keys must not contain lone surrogates"
-                )
+                raise ValueError("ground_truth keys must not contain lone surrogates")
             if not isinstance(value, list) or not all(
                 isinstance(item, str) for item in value
             ):
@@ -254,6 +252,41 @@ def _validate_dataset(tasks: list[BenchTask], *, require_coverage: bool) -> list
     for index, task in enumerate(tasks):
         if not isinstance(task, BenchTask):
             problems.append(f"entry {index} is not a BenchTask: {type(task).__name__}")
+            continue
+        # A frozen BenchTask mutated after construction bypasses
+        # __post_init__: wrong-typed fields crashed the checks below
+        # raw (normalize on an int prompt, .strip on an int domain,
+        # a string bench missing from the truth-key table) instead
+        # of being reported as problems.
+        shape_problems: list[str] = []
+        for field_name in ("task_id", "domain", "prompt", "failure_injection"):
+            if not isinstance(getattr(task, field_name), str):
+                shape_problems.append(
+                    f"entry {index}: {field_name} must be a string, "
+                    f"got {type(getattr(task, field_name)).__name__}"
+                )
+        if not isinstance(task.bench, Bench):
+            shape_problems.append(
+                f"entry {index}: bench must be a Bench, got {type(task.bench).__name__}"
+            )
+        if not isinstance(task.stages, tuple) or not all(
+            isinstance(stage, str) for stage in task.stages
+        ):
+            shape_problems.append(
+                f"entry {index}: stages must be a tuple of stage names"
+            )
+        if not isinstance(task.ground_truth, dict) or not all(
+            isinstance(key, str)
+            and isinstance(ids, list)
+            and all(isinstance(item, str) for item in ids)
+            for key, ids in task.ground_truth.items()
+        ):
+            shape_problems.append(
+                f"entry {index}: ground_truth must map string keys "
+                "to lists of id strings"
+            )
+        if shape_problems:
+            problems.extend(shape_problems)
             continue
         if _nfc(task.task_id) in seen:
             problems.append(f"duplicate task_id {task.task_id!r}")
@@ -594,6 +627,14 @@ def dataset_fingerprint(tasks: list[BenchTask]) -> str:
         raise TypeError("tasks must contain only BenchTask entries")
     if not tasks:
         raise ValueError("tasks must not be empty")
+    # A fingerprint pins a dataset for preregistration; pinning an
+    # invalid one (mutated fields, duplicate scenarios, surrogate
+    # text) read as a comparable config, and mutated shapes crashed
+    # the payload build raw. Coverage is not required: a partial
+    # dataset is a legitimate instrument check.
+    problems = _validate_dataset(list(tasks), require_coverage=False)
+    if problems:
+        raise ValueError(f"invalid dataset: {problems}")
     ids = [_nfc(task.task_id) for task in tasks]
     if len(set(ids)) != len(ids):
         raise ValueError("tasks must not contain duplicate task_id values")
