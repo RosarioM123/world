@@ -831,12 +831,12 @@ def cmd_import(args: argparse.Namespace) -> int:
             if not isinstance(row.get("timestamp"), str) or not isinstance(
                 row.get("note"), str
             ):
-                raise ValueError(
+                raise ValueError(  # noqa: TRY004 - malformed export, CLI value error
                     f"malformed export row seq {row['seq']}: 'timestamp' "
                     "and 'note' must be strings to verify the chain hash"
                 )
             if not isinstance(row.get("state"), dict):
-                raise ValueError(
+                raise ValueError(  # noqa: TRY004 - malformed export, CLI value error
                     f"malformed export row seq {row['seq']}: 'state' "
                     "must be an object to verify the chain hash"
                 )

@@ -271,7 +271,7 @@ class _FrozenDict(dict):
     # Immutable, so hashable by canonical content; copy and
     # pickle rebuild through _freeze instead of mutating a
     # sealed container, which deepcopy/pickle otherwise try.
-    def __hash__(self) -> int:
+    def __hash__(self) -> int:  # type: ignore[override]
         return hash(_json_bytes(self))
 
     def __copy__(self) -> _FrozenDict:
@@ -280,7 +280,9 @@ class _FrozenDict(dict):
     def __deepcopy__(self, memo: dict[int, Any]) -> _FrozenDict:
         return _freeze(_plain_container_copy(self))
 
-    def __reduce_ex__(self, protocol: int) -> tuple[Any, tuple[Any]]:
+    def __reduce_ex__(  # type: ignore[override]
+        self, protocol: int
+    ) -> tuple[Any, tuple[Any]]:
         return (_freeze, (_plain_container_copy(self),))
 
 
@@ -309,7 +311,7 @@ class _FrozenList(list):
     reverse = _refuse
     sort = _refuse
 
-    def __hash__(self) -> int:
+    def __hash__(self) -> int:  # type: ignore[override]
         return hash(_json_bytes(self))
 
     def __copy__(self) -> _FrozenList:
@@ -318,7 +320,9 @@ class _FrozenList(list):
     def __deepcopy__(self, memo: dict[int, Any]) -> _FrozenList:
         return _freeze(_plain_container_copy(self))
 
-    def __reduce_ex__(self, protocol: int) -> tuple[Any, tuple[Any]]:
+    def __reduce_ex__(  # type: ignore[override]
+        self, protocol: int
+    ) -> tuple[Any, tuple[Any]]:
         return (_freeze, (_plain_container_copy(self),))
 
 

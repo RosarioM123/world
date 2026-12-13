@@ -160,9 +160,7 @@ def _done(saga: Saga, bug: str | None = None) -> bool:
         return False
     if any(unknown(s) for s in saga):
         return False
-    if bug != "compensated_ignores_live_dup" and any(
-        s.live or s.review for s in saga
-    ):
+    if bug != "compensated_ignores_live_dup" and any(s.live or s.review for s in saga):
         # A live compensation anywhere, including one for a step
         # that never executed, may still execute.
         return False
@@ -258,9 +256,7 @@ def plan(saga: Saga, bug: str | None = None) -> tuple[list[int], list[int], list
     under_way = any(s.live or s.review or s.committed_c for s in saga)
     if not failed and not under_way:
         return [], [], []
-    executing = [
-        i for i, s in enumerate(saga) if s.status == EXECUTING or unknown(s)
-    ]
+    executing = [i for i, s in enumerate(saga) if s.status == EXECUTING or unknown(s)]
     if executing and bug != "plan_while_executing":
         return (
             [],
@@ -287,9 +283,12 @@ def plan(saga: Saga, bug: str | None = None) -> tuple[list[int], list[int], list
             continue
         if step.committed_c and not live_total:
             continue
-        if step.squat:
-            blocked.append(i)
-        elif step.review or live_total > 1 or (step.committed_c and live_total):
+        if (
+            step.squat
+            or step.review
+            or live_total > 1
+            or (step.committed_c and live_total)
+        ):
             blocked.append(i)
         if live_total or step.committed_c:
             continue
@@ -313,13 +312,18 @@ def check_configuration(saga: Saga, bug: str | None = None) -> None:
         if not any(executed(s) for s in saga):
             _fail("S1", "compensated with nothing executed", saga)
         for s in saga:
-            if executed(s) and not s.recovered:
-                if not s.declared or s.committed_c == 0:
-                    _fail("S1", "compensated with an executed step not undone", saga)
+            if (
+                executed(s)
+                and not s.recovered
+                and (not s.declared or s.committed_c == 0)
+            ):
+                _fail("S1", "compensated with an executed step not undone", saga)
             if s.live or s.review:
                 _fail("S1", "compensated with a live or review compensation", saga)
             if s.committed_c > 1:
-                _fail("S1", "compensated hiding a duplicate committed compensation", saga)
+                _fail(
+                    "S1", "compensated hiding a duplicate committed compensation", saga
+                )
             if unknown(s):
                 _fail("S1", "compensated with an unknown-outcome step", saga)
             if not executed(s) and (s.review or s.committed_c):
@@ -369,21 +373,26 @@ def check_configuration(saga: Saga, bug: str | None = None) -> None:
         s.status == EXECUTING or unknown(s) for s in saga
     ):
         for i, s in enumerate(saga):
-            if executed(s) and not s.declared and not s.recovered:
-                if i not in plan_uncomp:
-                    _fail("S8", "plan omits an uncompensatable step", saga)
+            if (
+                executed(s)
+                and not s.declared
+                and not s.recovered
+                and i not in plan_uncomp
+            ):
+                _fail("S8", "plan omits an uncompensatable step", saga)
     for i, s in enumerate(saga):
         if not executed(s) or s.recovered or not s.declared:
             continue
         if s.live + s.review > 1 or s.review:
             if claim == "compensated":
                 _fail("S9", "duplicate or review compensation compensated", saga)
-            if (failed or under_way) and not any(
-                t.status == EXECUTING or unknown(t) for t in saga
+            if (
+                (failed or under_way)
+                and not any(t.status == EXECUTING or unknown(t) for t in saga)
+                and not (s.committed_c and not (s.live + s.review))
+                and i not in plan_blocked
             ):
-                if not (s.committed_c and not (s.live + s.review)):
-                    if i not in plan_blocked:
-                        _fail("S9", "duplicate or review comp not named blocked", saga)
+                _fail("S9", "duplicate or review comp not named blocked", saga)
 
 
 # Compensation equivalence classes: (live, review, committed, aborted, squat)

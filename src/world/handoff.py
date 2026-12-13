@@ -2269,11 +2269,12 @@ def _projection_manifest(
     from collections import Counter
 
     compacted: dict[str, list[str]] = {}
-    for name, before_items, after_items in (
+    sections: tuple[tuple[str, list[Any], list[Any]], ...] = (
         ("decisions", full.decisions, projected_state.decisions),
         ("assumptions", full.assumptions, projected_state.assumptions),
         ("tasks", full.tasks, projected_state.tasks),
-    ):
+    )
+    for name, before_items, after_items in sections:
         compacted[name] = [
             before.id
             for before, after in zip(before_items, after_items, strict=True)

@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from world.core import World
+from world.core import InvariantViolation, World
 from world.ed25519 import create_keypair
 
 
@@ -37,9 +37,9 @@ def test_tip_and_checkpoint_verify_row_content_not_stored_hash(tmp_path):
     assert w.verify_tip(key, tip) is False
     assert w.verify_tip_ed25519(pk, tip_ed) is False
     assert w.verify_rotation_ed25519(pk, cert) is False
-    with pytest.raises(Exception):
+    with pytest.raises(InvariantViolation):
         w.state(checkpoint="cp")
-    with pytest.raises(Exception):
+    with pytest.raises(InvariantViolation):
         w.resume("cp")
     assert w.version == 1
     assert len(w.history()) == 1
@@ -56,7 +56,6 @@ def test_tip_verify_catches_earlier_row_tamper(tmp_path):
 
 
 def _export(tmp_path, name="srcw"):
-    import os
 
     from world import cli
 
@@ -117,9 +116,9 @@ def test_import_refuses_tampered_export_actor_and_dropped_hash(tmp_path):
 
 
 def test_reimport_same_export_does_not_duplicate_history(tmp_path):
-    from world import cli
-
     import json
+
+    from world import cli
 
     exp = _export(tmp_path)
     # No checkpoint line: checkpoints already refuse a second import,

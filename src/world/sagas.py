@@ -625,9 +625,7 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
         overall = "compensating"
     elif failed and needs_undo:
         overall = "needs_compensation"
-    elif any(
-        _unknown_outcome(records[step["tx_id"]]) for step in saga["steps"]
-    ):
+    elif any(_unknown_outcome(records[step["tx_id"]]) for step in saga["steps"]):
         # A begun attempt with no receipt may have executed;
         # plain failed or active would claim it did not.
         overall = "compensation_blocked"
@@ -910,9 +908,7 @@ def _anomalous_compensation(
     )
 
 
-def _duplicate_committed_compensation(
-    world: World, saga: dict[str, Any]
-) -> bool:
+def _duplicate_committed_compensation(world: World, saga: dict[str, Any]) -> bool:
     """More than one committed compensation for a single step.
 
     A double refund is not a clean compensated saga, however
@@ -992,9 +988,7 @@ def _compensation_done(
         return False
     if any(_unknown_outcome(step_records[step["tx_id"]]) for step in saga["steps"]):
         return False
-    if any(
-        _live_compensations(world, saga, step) for step in saga["steps"]
-    ):
+    if any(_live_compensations(world, saga, step) for step in saga["steps"]):
         # A live compensation anywhere, including one for a step
         # that never executed, may still execute; the done branch
         # in saga_status precedes the progressing branch, so done
