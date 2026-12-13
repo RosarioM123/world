@@ -225,3 +225,73 @@ def test_projected_packet_is_marked_with_manifest(tmp_path):
     assert "projected" in text
     assert "v1" in text
     assert "full state" in render_packet_text(full)
+
+
+def test_render_carries_provenance_hashes_dates_attribution():
+    from world.handoff import (
+        Artifact,
+        Claim,
+        Source,
+        content_hash_for,
+        packet_from_state,
+        render_packet_text,
+    )
+
+    source_hash = content_hash_for("abc")
+    artifact_hash = content_hash_for("model")
+    state = AgentState(
+        objective="o",
+        sources=[
+            Source(
+                "ref",
+                id="s1",
+                content_hash=source_hash,
+                retrieved_by="alice",
+                retrieved_at="2026-01-02T03:04:05+00:00",
+            )
+        ],
+        evidence=[
+            Evidence(
+                "x",
+                id="e1",
+                source="ref",
+                source_id="s1",
+                observed_at="2020-01-01T00:00:00+00:00",
+                valid_until="2020-06-01T00:00:00+00:00",
+            )
+        ],
+        claims=[
+            Claim(
+                "x",
+                id="c1",
+                evidence_ids=["e1"],
+                asserted_by="bob",
+                asserted_at="2026-02-03T04:05:06+00:00",
+            )
+        ],
+        artifacts=[Artifact("model.xlsx", id="a1", content_hash=artifact_hash)],
+        verifications=[
+            VerificationResult(
+                "c1",
+                "linkage",
+                "passed",
+                id="v1",
+                verified_by="carol",
+                verified_at="2026-03-04T05:06:07+00:00",
+            )
+        ],
+    )
+    text = render_packet_text(packet_from_state(state, state_version=1, now=NOW))
+    for needle in (
+        source_hash,
+        artifact_hash,
+        "alice",
+        "bob",
+        "carol",
+        "2026-01-02",
+        "2020-01-01",
+        "2020-06-01",
+        "2026-02-03",
+        "2026-03-04",
+    ):
+        assert needle in text, needle
