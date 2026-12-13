@@ -503,6 +503,10 @@ class LettaMemoryAdapter:
         block = self._validate_block(label, value, limit)
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+            # Refuse to build on a malformed existing section:
+            # writing alongside a planted invalid block preserved
+            # it as fact for every later list/export.
+            self._validate_section(section)
             section[label] = block
             return section, dict(block)
 
@@ -514,33 +518,29 @@ class LettaMemoryAdapter:
             change,
         )
 
+    @classmethod
+    def _validate_section(cls, section: dict[str, Any]) -> dict[str, Any]:
+        for label, block in section.items():
+            if not isinstance(block, dict):
+                raise TypeError(f"malformed memory block {label!r}")
+            # Full _validate_block rules, not a subset: a planted
+            # block with a NUL or empty label, a lone surrogate, or
+            # a value longer than its limit used to be listed and
+            # exported as-is, so corrupt state round-tripped as
+            # fact even though put/import would reject it.
+            if set(block) != {"label", "value", "limit"} or block["label"] != label:
+                raise TypeError(f"malformed memory block {label!r}")
+            try:
+                cls._validate_block(block["label"], block["value"], block["limit"])
+            except (TypeError, ValueError) as exc:
+                raise type(exc)(f"malformed memory block {label!r}: {exc}") from None
+        return section
+
     def _section(self) -> dict[str, Any]:
         section = self._world.state().get(_BLOCK_KEY, {})
         if not isinstance(section, dict):
             raise TypeError(f"document key {_BLOCK_KEY!r} is not a mapping")
-        for label, block in section.items():
-            if not isinstance(block, dict):
-                raise TypeError(f"malformed memory block {label!r}")
-            # A block whose stored label disagrees with its key,
-            # whose value is not a string, or whose limit is not a
-            # nonnegative int used to be returned and exported
-            # as-is, so corrupt state round-tripped as fact.
-            limit = block.get("limit")
-            if (
-                block.get("label") != label
-                or not isinstance(block.get("value"), str)
-                or (
-                    limit is not None
-                    and (
-                        isinstance(limit, bool)
-                        or not isinstance(limit, int)
-                        or limit < 0
-                    )
-                )
-                or set(block) - {"label", "value", "limit"}
-            ):
-                raise TypeError(f"malformed memory block {label!r}")
-        return section
+        return self._validate_section(section)
 
     def get_block(self, label: str) -> dict[str, Any] | None:
         if not isinstance(label, str):

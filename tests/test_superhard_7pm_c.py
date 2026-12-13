@@ -49,3 +49,35 @@ def test_provenance_duplicate_id_is_visible(world):
     record = reconstruct_provenance(world)["decisions"]["d1"]
     assert record["duplicate_seqs"] == [2]
     assert record["changed_seqs"] == [2, 3]
+
+
+def _plant_blocks(world, blocks):
+    doc = world.state()
+    doc["letta_memory_blocks"] = blocks
+    world.update(doc, actor="x", note="plant blocks")
+
+
+@pytest.mark.parametrize(
+    "blocks",
+    [
+        {"bad\x00": {"label": "bad\x00", "value": "v", "limit": None}},
+        {"": {"label": "", "value": "v", "limit": None}},
+        {"over": {"label": "over", "value": "xxxxx", "limit": 2}},
+        {"a": {"label": "a", "value": "v"}},
+        {"a": {"label": "a", "value": "v", "limit": None, "extra": 1}},
+    ],
+)
+def test_letta_list_export_reject_planted_invalid_blocks(world, blocks):
+    from world.adapters import LettaMemoryAdapter
+
+    adapter = LettaMemoryAdapter(world)
+    adapter.put_block("ok", "v")
+    _plant_blocks(world, {**world.state()["letta_memory_blocks"], **blocks})
+    with pytest.raises((TypeError, ValueError)):
+        adapter.list_blocks()
+    with pytest.raises((TypeError, ValueError)):
+        adapter.export_blocks()
+    # put_block must refuse to build on a malformed existing section
+    # instead of preserving the corrupt block as fact.
+    with pytest.raises((TypeError, ValueError)):
+        adapter.put_block("new", "v")
