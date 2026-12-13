@@ -129,3 +129,56 @@ def test_legacy_unbound_key_still_honored_on_reconcile(tmp_path):
     assert out["status"] == tx.VERIFIED
     out = tx.commit(world, "t1", actor="agent-a")
     assert out["status"] == tx.COMMITTED
+
+
+# --- 3. Verify callback failure must sanitize, not propagate -----------
+
+
+def _observed(world, tx_id="t1"):
+    key = _executing(world, tx_id)
+    tx.record_observation(
+        world, tx_id, {"idempotency_key": key, "status": "done"}, actor="agent-a"
+    )
+
+
+def test_verify_callback_surrogate_message_lands_needs_review(tmp_path):
+    world = World("verify-surrogate", dir=tmp_path)
+    _observed(world)
+
+    def check(receipt, payload):
+        raise ValueError("bad \ud800 surrogate")
+
+    out = tx.verify(world, "t1", check, actor="agent-a")
+    assert out["status"] == tx.NEEDS_REVIEW
+    assert "\ud800" not in out["review_reason"]
+    assert "verification check raised" in out["review_reason"]
+    assert tx.get_transaction(world, "t1")["status"] == tx.NEEDS_REVIEW
+
+
+def test_verify_callback_evil_str_lands_needs_review(tmp_path):
+    world = World("verify-evil", dir=tmp_path)
+    _observed(world)
+
+    class Evil(Exception):
+        def __str__(self):
+            raise RuntimeError("evil str")
+
+    def check(receipt, payload):
+        raise Evil()
+
+    out = tx.verify(world, "t1", check, actor="agent-a")
+    assert out["status"] == tx.NEEDS_REVIEW
+    assert "Evil" in out["review_reason"]
+    assert tx.get_transaction(world, "t1")["status"] == tx.NEEDS_REVIEW
+
+
+def test_verify_callback_normal_message_preserved(tmp_path):
+    world = World("verify-normal", dir=tmp_path)
+    _observed(world)
+
+    def check(receipt, payload):
+        raise ValueError("amount mismatch")
+
+    out = tx.verify(world, "t1", check, actor="agent-a")
+    assert out["status"] == tx.NEEDS_REVIEW
+    assert "amount mismatch" in out["review_reason"]

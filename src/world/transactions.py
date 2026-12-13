@@ -101,6 +101,37 @@ def _reject_surrogates(value: str, label: str) -> None:
         raise ValueError(f"{label} must not contain lone surrogates")
 
 
+def _safe_exception_reason(exc: BaseException) -> str:
+    """Render a callback exception for durable storage, safely.
+
+    The message is attacker-controlled text: it may carry lone
+    surrogates (which state storage rejects, so the failure would
+    propagate and strand the transaction in observed) or come
+    from an exception whose __str__ itself raises. Either way the
+    verification outcome is unknown and must land in needs_review
+    with a storable reason, never propagate.
+    """
+    try:
+        name = type(exc).__name__
+    except Exception:  # noqa: BLE001 - a hostile metaclass proves nothing
+        name = "Exception"
+    if not isinstance(name, str) or not name:
+        name = "Exception"
+    try:
+        message = str(exc)
+    except Exception:  # noqa: BLE001 - evil __str__ must not propagate
+        message = ""
+    if not isinstance(message, str):
+        message = ""
+    rendered = f"{name}: {message}" if message else name
+    rendered = "".join(
+        "\ufffd" if 0xD800 <= ord(char) <= 0xDFFF else char for char in rendered
+    )
+    if len(rendered) > 1000:
+        rendered = rendered[:1000] + "... (truncated)"
+    return rendered
+
+
 def _require_str(value: Any, label: str) -> str:
     if not isinstance(value, str) or isinstance(value, bool):
         raise TypeError(f"{label} must be a string, got {type(value).__name__}")
@@ -917,7 +948,7 @@ def verify(
         )
     except Exception as e:  # noqa: BLE001 - a crashing check is unknown
         ok = False
-        failure_reason = f"verification check raised: {e}"
+        failure_reason = f"verification check raised: {_safe_exception_reason(e)}"
     if failure_reason is None and not isinstance(ok, bool):
         raise TypeError(
             f"verification check must return a bool, got {type(ok).__name__}"
