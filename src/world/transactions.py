@@ -489,6 +489,12 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
             ):
                 problems.append(f"history entry {index} at is malformed")
             previous_to = to_status
+        if history[0].get("actor") != record.get("actor"):
+            # The record actor is the proposer approval separation
+            # is checked against. Renaming it while history keeps
+            # the real proposer would let the proposer approve
+            # their own transaction under the new name.
+            problems.append("record actor does not match the proposing actor")
         if previous_to != record["status"]:
             problems.append("history does not end at the claimed status")
         if record["transitions"] != len(history) - 1:
