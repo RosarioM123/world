@@ -26,8 +26,10 @@ What this proves and what it does not:
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import math
+import secrets
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -1050,6 +1052,30 @@ def load_events(world: Any) -> list[SignedEvent]:
 
 
 _VERIFIED_PREFIX_ATTR = "_signed_events_verified_prefix"
+# Per-process key authenticating the verified-prefix cache. The
+# fingerprint is computable from public records, so an unsigned
+# cache planted on the world handle could claim a corrupt prefix
+# was verified and append would extend it without checking a
+# single signature. Only caches this process stored, MACed with
+# a key nobody else holds, are trusted.
+_CACHE_MAC_KEY = secrets.token_bytes(32)
+
+
+def _cache_mac(
+    length: int,
+    fingerprint: str,
+    tip_hash: str,
+    epochs: tuple[tuple[str, int], ...],
+) -> str:
+    body = _json_bytes(
+        {
+            "length": length,
+            "fingerprint": fingerprint,
+            "tip_hash": tip_hash,
+            "epochs": [list(pair) for pair in epochs],
+        }
+    )
+    return hmac.new(_CACHE_MAC_KEY, body, hashlib.sha256).hexdigest()
 
 
 def _prefix_fingerprint(
@@ -1091,7 +1117,7 @@ def _cached_prefix(
     cached = getattr(world, _VERIFIED_PREFIX_ATTR, None)
     if (
         isinstance(cached, tuple)
-        and len(cached) == 4
+        and len(cached) == 5
         and isinstance(cached[0], int)
         and not isinstance(cached[0], bool)
         and cached[0] >= 0
@@ -1107,13 +1133,20 @@ def _cached_prefix(
             and pair[1] >= 0
             for pair in cached[3]
         )
+        and isinstance(cached[4], str)
     ):
-        return (
-            cached[0],
-            _plain_str(cached[1]),
-            _plain_str(cached[2]),
-            tuple((_plain_str(actor), epoch) for actor, epoch in cached[3]),
+        length = int.__int__(cached[0])
+        fingerprint = _plain_str(cached[1])
+        tip_hash = _plain_str(cached[2])
+        epochs = tuple(
+            (_plain_str(actor), int.__int__(epoch)) for actor, epoch in cached[3]
         )
+        if not hmac.compare_digest(
+            _plain_str(cached[4]),
+            _cache_mac(length, fingerprint, tip_hash, epochs),
+        ):
+            return None
+        return (length, fingerprint, tip_hash, epochs)
     return None
 
 
@@ -1125,10 +1158,17 @@ def _store_cached_prefix(
     epochs: dict[str, int],
 ) -> None:
     try:
+        epoch_tuple = tuple(sorted(epochs.items()))
         setattr(
             world,
             _VERIFIED_PREFIX_ATTR,
-            (length, fingerprint, tip_hash, tuple(sorted(epochs.items())))
+            (
+                length,
+                fingerprint,
+                tip_hash,
+                epoch_tuple,
+                _cache_mac(length, fingerprint, tip_hash, epoch_tuple),
+            )
             if fingerprint is not None
             else None,
         )

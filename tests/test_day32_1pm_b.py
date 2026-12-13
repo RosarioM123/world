@@ -437,3 +437,49 @@ def test_inmemory_receipt_store_rejects_prune_immune_timestamp():
     store._receipts["k1"] = (receipt, float("inf"))
     with pytest.raises(ValueError, match="corrupt receipt"):
         store.prune_before(9999999999)
+
+
+from world import signed_events as _se
+from world.actors import save_registry
+from world.signed_events import append_event
+
+
+def test_planted_verified_prefix_cache_cannot_skip_signature_check(world):
+    secret, public = ed25519.create_keypair(b"\x07" * 32)
+    registry = ActorRegistry()
+    registry.register(Actor("alice", {Role.CONTRIBUTOR}, public_key_hex=public.hex()))
+    save_registry(world, registry, actor="alice")
+    event = append_event(
+        world,
+        actor_id="alice",
+        secret_key=secret,
+        event_type="x",
+        payload={},
+        timestamp="t1",
+    )
+    doc, version = world.read()
+    doc["signed_events"][0]["signature_hex"] = "00" * 64
+    world.update(
+        doc,
+        actor="planter",
+        expected_version=version,
+        _allow_reserved={"signed_events"},
+    )
+    doc, _version = world.read()
+    fingerprint = _se._prefix_fingerprint(
+        doc["signed_events"], doc.get("actors"), world.world_id
+    )
+    setattr(
+        world,
+        _se._VERIFIED_PREFIX_ATTR,
+        (1, fingerprint, event.event_hash, (("alice", 0),)),
+    )
+    with pytest.raises(ValueError, match="corrupt"):
+        append_event(
+            world,
+            actor_id="alice",
+            secret_key=secret,
+            event_type="y",
+            payload={},
+            timestamp="t2",
+        )
