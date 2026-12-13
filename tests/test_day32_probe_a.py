@@ -137,6 +137,7 @@ def test_reimport_same_export_does_not_duplicate_history(tmp_path):
     dst = tmp_path / "dst"
     assert cli.main(["--dir", str(dst), "import", "dstw", "--file", str(exp)]) == 0
     first = World("dstw", dir=str(dst)).history()
+    # Idempotent: second import succeeds but appends nothing.
     rc = cli.main(["--dir", str(dst), "import", "dstw", "--file", str(exp)])
-    assert rc != 0
+    assert rc == 0
     assert World("dstw", dir=str(dst)).history() == first
