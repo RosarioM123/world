@@ -3191,7 +3191,18 @@ class World:
             for r in rows:
                 seq = int(r["seq"])
                 row_malformed = False
-                for envelope in _envelopes_at_field(_loads_state(r["state"]), field):
+                try:
+                    state = _loads_state(r["state"])
+                except ValueError:
+                    # A corrupt row anywhere in the chain must not
+                    # block shredding every well-formed key: that is
+                    # the privacy operation failing in the unsafe
+                    # direction. Report the row and keep sweeping.
+                    malformed.append(
+                        {"seq": seq, "field": field, "malformed_state": True}
+                    )
+                    continue
+                for envelope in _envelopes_at_field(state, field):
                     shape_error = _envelope_shape_error(envelope)
                     if shape_error is not None or not _fieldcrypto.is_full_envelope(
                         envelope
