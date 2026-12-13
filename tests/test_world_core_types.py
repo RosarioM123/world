@@ -150,19 +150,19 @@ def test_sign_tip_rejects_non_key_types(world, bad_key):
 @pytest.mark.parametrize("bad_kid", [3, True, b"key-1"])
 def test_sign_tip_rejects_non_string_kid(world, bad_kid):
     with pytest.raises(TypeError, match="kid must be a string or None"):
-        world.sign_tip(b"secret", kid=bad_kid)
+        world.sign_tip(b"secret-0123456789ab", kid=bad_kid)
 
 
 def test_verify_tip_rejects_non_key_type(world):
-    signed = world.sign_tip(b"secret")
+    signed = world.sign_tip(b"secret-0123456789ab")
     with pytest.raises(TypeError, match="key must be bytes or str"):
         world.verify_tip(3, signed)
 
 
 def test_verify_tip_rejects_non_string_expected_kid(world):
-    signed = world.sign_tip(b"secret")
+    signed = world.sign_tip(b"secret-0123456789ab")
     with pytest.raises(TypeError, match="expected_kid must be a string or None"):
-        world.verify_tip(b"secret", signed, expected_kid=3)
+        world.verify_tip(b"secret-0123456789ab", signed, expected_kid=3)
 
 
 @pytest.mark.parametrize("bad_key", [32, "a" * 32, [1] * 32, None])

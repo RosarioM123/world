@@ -65,7 +65,7 @@ def test_concurrent_duplicate_submission_commits_once(tmp_path):
             w = World("dup", dir=d)
             results[i] = (
                 "ok",
-                w.update({"pay": 100}, actor=f"retry-{i}", idempotency_key="pay-1"),
+                w.update({"pay": 100}, actor="retry", idempotency_key="pay-1"),
             )
         except Exception as e:  # noqa: BLE001 - record, never hang the barrier
             results[i] = ("error", repr(e))

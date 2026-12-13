@@ -400,7 +400,7 @@ def test_cli_empty_idempotency_key_rejected(tmp_path):
 def test_verify_tip_empty_key_forgery_rejected(tmp_path):
     w = World("w", dir=str(tmp_path))
     w.update({"a": 1})
-    tip = w.sign_tip(b"real-key")
+    tip = w.sign_tip(b"real-key-0123456789ab")
     forged = dict(tip)
     forged["sig"] = hmac.new(
         b"", f"w:{tip['seq']}:{tip['hash']}".encode(), hashlib.sha256
@@ -413,10 +413,10 @@ def test_verify_tip_empty_key_forgery_rejected(tmp_path):
 def test_verify_tip_expected_kid_kidless_rejected(tmp_path):
     w = World("w", dir=str(tmp_path))
     w.update({"a": 1})
-    tip = w.sign_tip(b"key", kid="label")
+    tip = w.sign_tip(b"key-0123456789abcdef", kid="label")
     kidless = {k: v for k, v in tip.items() if k != "kid"}
-    assert w.verify_tip(b"key", kidless) is True
-    assert w.verify_tip(b"key", kidless, expected_kid="label") is False
+    assert w.verify_tip(b"key-0123456789abcdef", kidless) is True
+    assert w.verify_tip(b"key-0123456789abcdef", kidless, expected_kid="label") is False
 
 
 def test_verify_tip_ed25519_expected_kid_kidless_rejected(tmp_path):
@@ -443,7 +443,7 @@ def test_verify_tip_ed25519_expected_kid_kidless_rejected(tmp_path):
 def test_verify_tip_malformed_returns_false(tmp_path, tip):
     w = World("w", dir=str(tmp_path))
     w.update({"a": 1})
-    assert w.verify_tip(b"key", tip) is False
+    assert w.verify_tip(b"key-0123456789abcdef", tip) is False
     _priv, pub = create_keypair()
     assert w.verify_tip_ed25519(pub, tip) is False
 

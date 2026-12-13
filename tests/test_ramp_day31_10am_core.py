@@ -397,10 +397,10 @@ def test_langgraph_parent_cycle_rejected(tmp_path):
 def test_tip_surrogate_fields_return_false_not_crash(tmp_path):
     w = _world(tmp_path)
     w.update({"n": 1})
-    tip = w.sign_tip(b"key")
+    tip = w.sign_tip(b"key-0123456789abcdef")
     for field in ("name", "hash", "sig", "kid"):
         bad = dict(tip, **{field: "\ud800"})
-        assert w.verify_tip(b"key", bad) is False
+        assert w.verify_tip(b"key-0123456789abcdef", bad) is False
     _priv, pub = create_keypair()
     etip = w.sign_tip_ed25519(_priv)
     for field in ("name", "hash", "sig", "kid"):
@@ -412,9 +412,9 @@ def test_sign_tip_rejects_empty_and_surrogate_kid(tmp_path):
     w = _world(tmp_path)
     w.update({"n": 1})
     with pytest.raises((ValueError, TypeError)):
-        w.sign_tip(b"key", kid="")
+        w.sign_tip(b"key-0123456789abcdef", kid="")
     with pytest.raises((ValueError, TypeError)):
-        w.sign_tip(b"key", kid="\ud800")
+        w.sign_tip(b"key-0123456789abcdef", kid="\ud800")
     priv, _pub = create_keypair()
     with pytest.raises((ValueError, TypeError)):
         w.sign_tip_ed25519(priv, kid="")

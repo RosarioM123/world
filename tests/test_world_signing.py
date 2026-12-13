@@ -117,6 +117,6 @@ def test_signed_tip_detects_rewrite(tmp_path):
 def test_key_as_str_accepted(tmp_path):
     w = World("vault", dir=str(tmp_path))
     w.update({"n": 1})
-    signed = w.sign_tip("a-string-key")
-    assert w.verify_tip("a-string-key", signed)
+    signed = w.sign_tip("a-string-key-0123456789")
+    assert w.verify_tip("a-string-key-0123456789", signed)
     assert not w.verify_tip(b"a-string-key-wrong", signed)

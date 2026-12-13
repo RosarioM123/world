@@ -230,7 +230,7 @@ def test_sign_tip_surrogate_key_is_value_error(tmp_path):
     with pytest.raises(ValueError, match="lone surrogates"):
         w.sign_tip("k\ud800")
     with pytest.raises(ValueError, match="lone surrogates"):
-        w.verify_tip("k\ud800", w.sign_tip(b"k" * 8))
+        w.verify_tip("k\ud800", w.sign_tip(b"k" * 32))
 
 
 def test_update_many_rejects_dict_and_string_states(tmp_path):
@@ -297,7 +297,7 @@ def test_sign_and_checkpoint_reject_blob_tip_hash(tmp_path):
     w.update({"a": 1})
     _tamper(tmp_path, "UPDATE versions SET hash = X'00FF'")
     with pytest.raises(ValueError, match="tip hash"):
-        w.sign_tip(b"k" * 8)
+        w.sign_tip(b"k" * 32)
     sk, _pk = create_keypair()
     with pytest.raises(ValueError, match="tip hash"):
         w.sign_tip_ed25519(sk)
