@@ -216,3 +216,25 @@ def test_legacy_name_bound_envelope_still_decrypts_in_original_world(tmp_path):
         ]
     )
     assert w.decrypt_fields(MASTER, {"s": env}) == {"s": "old"}
+
+
+def test_resume_checkpoint_pin_mismatch_error_shape(tmp_path):
+    import sqlite3
+
+    c = _client(tmp_path)
+    c.post("/v1/update", json={"state": {"n": 1}})
+    c.post("/v1/checkpoint", json={"name": "c1"})
+    c.post("/v1/update", json={"state": {"n": 2}})
+    cx = sqlite3.connect(tmp_path / "srv.db")
+    cx.execute("UPDATE checkpoints SET seq = 2 WHERE name = 'c1'")
+    cx.commit()
+    cx.close()
+    r = c.post("/v1/resume", json={"name": "c1"})
+    # Same shape as GET /v1/state?checkpoint=, not a REJECTED
+    # verdict with seq null (nothing was judged or appended).
+    assert r.status_code == 422
+    assert r.json()["error"] == "checkpoint_pin_mismatch"
+    assert "status" not in r.json()
+    from world.core import World
+
+    assert World("srv", dir=str(tmp_path)).version == 2

@@ -707,6 +707,21 @@ def create_app(
                 status_code=409, content={"error": "conflict", "detail": str(e)}
             )
         except InvariantViolation as e:
+            if e.seq is None:
+                # No verdict was appended: this is the checkpoint
+                # pin check in state(checkpoint=...) refusing a
+                # repointed checkpoint before anything was judged.
+                # Report it in the same shape as
+                # GET /v1/state?checkpoint= instead of a REJECTED
+                # verdict with seq null.
+                log.warning("checkpoint pin mismatch on /v1/resume: %s", e.reason)
+                return JSONResponse(
+                    status_code=422,
+                    content={
+                        "error": "checkpoint_pin_mismatch",
+                        "detail": str(e),
+                    },
+                )
             log.warning("rejected verdict on /v1/resume: seq %s (%s)", e.seq, e.reason)
             return JSONResponse(
                 status_code=422,
