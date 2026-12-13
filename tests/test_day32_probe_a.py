@@ -248,3 +248,36 @@ def test_scoped_invariants_not_bypassed_by_parent_restructure(tmp_path):
     with pytest.raises(InvariantViolation):
         w3.update({"a": "x"})
     assert w3.update({"a": {"b": 11}}) > 1
+
+
+def test_envelope_aad_binds_structural_path_not_dotted_string(tmp_path):
+    from world import fieldcrypto
+
+    master = b"m" * 32
+    w = World("w", dir=str(tmp_path))
+    w.update_encrypted(
+        master,
+        {"a": {"b": "secret"}, "items": [{"secret": "s2"}]},
+        ["a.b", "items.0.secret"],
+    )
+    st = w.state()
+    assert w.decrypt_fields(master, st) == {
+        "a": {"b": "secret"},
+        "items": [{"secret": "s2"}],
+    }
+    # Nested a.b transplanted under a literal "a.b" key: same dotted
+    # string, different structural path. Must not decrypt.
+    with pytest.raises(fieldcrypto.DecryptionError):
+        w.decrypt_fields(master, {"a.b": st["a"]["b"]})
+    # List index transplanted to a numeric dict key, and back.
+    env2 = st["items"][0]["secret"]
+    with pytest.raises(fieldcrypto.DecryptionError):
+        w.decrypt_fields(master, {"items": {"0": {"secret": env2}}})
+    w2 = World("w2", dir=str(tmp_path))
+    w2.update_encrypted(
+        master, {"items": {"0": {"secret": "s3"}}}, ["items.0.secret"]
+    )
+    env3 = w2.state()["items"]["0"]["secret"]
+    assert w2.decrypt_fields(master, w2.state())["items"]["0"]["secret"] == "s3"
+    with pytest.raises(fieldcrypto.DecryptionError):
+        w2.decrypt_fields(master, {"items": [{"secret": env3}]})
