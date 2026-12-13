@@ -3188,13 +3188,22 @@ class World:
                             field=field,
                         )
                     present.append((seq, field, key_id, row))
+                verified_fps: dict[str, str] = {}
                 for seq, field, key_id, row in present:
                     try:
-                        _unwrap_wrapped_key(master, row["wrapped_key"], key_id)
+                        data_key = _unwrap_wrapped_key(
+                            master, row["wrapped_key"], key_id
+                        )
                     except _fieldcrypto.DecryptionError as e:
                         raise _fieldcrypto.DecryptionError(
                             f"redaction refused (wrong master key): {e}"
                         ) from e
+                    # The receipt attests the fingerprint of the key
+                    # actually unwrapped, never the stored escrow
+                    # value: a tampered key_fp otherwise produced a
+                    # receipt that fails envelope verification and
+                    # attests a fingerprint that was never the key's.
+                    verified_fps[key_id] = _fieldcrypto.key_fingerprint(data_key)
                 for seq, field, key_id, row in present:
                     cx.execute("DELETE FROM field_keys WHERE key_id = ?", (key_id,))
                     receipts.append(
@@ -3202,7 +3211,7 @@ class World:
                             "seq": seq,
                             "field": field,
                             "key_id": key_id,
-                            "key_fp": str(row["key_fp"]),
+                            "key_fp": verified_fps[key_id],
                             "redacted_at": _utcnow(),
                         }
                     )

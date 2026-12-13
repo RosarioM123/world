@@ -143,3 +143,17 @@ def test_server_checkpoint_read_ignores_corrupt_sibling(tmp_path):
     response = client.get("/v1/state", params={"checkpoint": "good"})
     assert response.status_code == 200
     assert response.json() == {"version": 1, "state": {"a": 1}}
+
+
+def test_redact_receipt_attests_verified_key_fingerprint(world):
+    world.update_encrypted(MASTER, {"s": "x"}, ["s"])
+    envelope_fp = world.state()["s"]["key_fp"]
+    cx = sqlite3.connect(world.path)
+    cx.execute("UPDATE field_keys SET key_fp='0000000000000000'")
+    cx.commit()
+    cx.close()
+    receipt = world.redact(1, "s", MASTER)
+    # The receipt must attest the fingerprint of the key actually
+    # unwrapped and shredded, not the tampered escrow value.
+    assert receipt["key_fp"] == envelope_fp
+    assert world.field_keys() == []
