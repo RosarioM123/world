@@ -228,3 +228,34 @@ def test_payload_duplicate_canonical_keys_rejected(world):
     nested = {"outer": {"amt": 10, _IdentityKeyStr("amt"): 999}}
     with pytest.raises(ValueError, match="duplicate"):
         tx.propose(world, "t2", "pay", nested, actor="alice")
+
+
+# --- 4: duplicate canonical keys in signed payloads ---
+
+
+def test_signed_payload_duplicate_canonical_keys_rejected():
+    from world import ed25519
+    from world.signed_events import GENESIS_PREV_HASH, SignedEvent, sign_event
+
+    secret, _public = ed25519.create_keypair(b"\x07" * 32)
+    payload = {"amt": 10, _IdentityKeyStr("amt"): 999}
+    assert len(payload) == 2
+    with pytest.raises(ValueError, match="duplicate"):
+        sign_event(
+            actor_id="alice",
+            secret_key=secret,
+            event_type="pay",
+            payload=payload,
+            prev_hash=GENESIS_PREV_HASH,
+            timestamp="2026-01-01",
+        )
+    nested = {"outer": {"amt": 10, _IdentityKeyStr("amt"): 999}}
+    with pytest.raises(ValueError, match="duplicate"):
+        SignedEvent(
+            actor_id="alice",
+            event_type="pay",
+            payload=nested,
+            prev_hash=GENESIS_PREV_HASH,
+            timestamp="2026-01-01",
+            signature_hex="00" * 64,
+        )
