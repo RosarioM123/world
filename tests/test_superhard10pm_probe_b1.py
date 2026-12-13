@@ -331,3 +331,23 @@ def test_aborted_only_compensation_status_needs_compensation(world):
     # Flag is set but nothing is in flight; a retry is needed,
     # not compensation in progress.
     assert sagas.saga_status(world, "sg")["overall"] == "needs_compensation"
+
+
+# Bug 16: begin_compensation must not silently return [] when an
+# executing step blocks compensation.
+
+
+def test_begin_compensation_raises_naming_executing_blocker(world):
+    steps = _steps() + [
+        {"tx_id": "s2", "kind": "notify", "payload": {}, "compensation": None}
+    ]
+    sagas.create_saga(world, "sg", steps, actor="a")
+    _complete(world, "s0")
+    tx.abort(world, "s1", actor="a")
+    tx.authorize(world, "s2", actor="a")
+    tx.begin_execution(world, "s2", actor="a")
+    assert sagas.plan_compensation(world, "sg")["blocked"] == ["s2"]
+    with pytest.raises(sagas.SagaError, match="s2"):
+        sagas.begin_compensation(world, "sg", actor="a")
+    # Nothing was proposed behind the executing step.
+    assert [r["tx_id"] for r in tx.list_transactions(world)] == ["s0", "s1", "s2"]

@@ -983,6 +983,9 @@ def begin_compensation(
     work nobody asked to undo.
     Idempotent: a second call proposes nothing new, because the
     plan excludes steps whose compensation is already in flight.
+    Raises SagaError naming any executing step: its outcome is
+    unknown, compensation must wait for reconciliation, and a
+    silent empty return would read as nothing left to do.
     """
     _require_canonical(actor, "actor")
     if registry is not None:
@@ -994,6 +997,16 @@ def begin_compensation(
     under_way = _compensation_under_way(w, saga)
     if not failed and not under_way:
         raise SagaError(f"saga {saga_id!r} has no failed step; nothing to compensate")
+    executing = [
+        step["tx_id"]
+        for step in saga["steps"]
+        if records[step["tx_id"]].get("status") == tx.EXECUTING
+    ]
+    if executing:
+        raise SagaError(
+            f"saga {saga_id!r} compensation blocked by executing "
+            f"step(s) {executing}; reconcile them first"
+        )
     plan = plan_compensation(w, saga_id)["plan"]
     created: list[str] = []
     for entry in plan:

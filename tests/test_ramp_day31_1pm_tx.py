@@ -284,7 +284,10 @@ def test_saga_plan_waits_for_executing_step(world):
     plan = sagas.plan_compensation(world, "sg")
     assert plan["plan"] == []
     assert plan["blocked"] == ["a2"]
-    assert sagas.begin_compensation(world, "sg", actor="a") == []
+    # Begin raises naming the blocker instead of a silent []
+    # that reads as nothing left to do.
+    with pytest.raises(sagas.SagaError, match="a2"):
+        sagas.begin_compensation(world, "sg", actor="a")
 
 
 def test_saga_step_cannot_masquerade_as_compensation(world):
