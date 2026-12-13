@@ -50,3 +50,48 @@ def test_respect_locks_pattern_subclass_and_surrogate_reason():
         )
     # The reason itself must be encodable evidence.
     excinfo.value.reason.encode("utf-8")
+
+
+from world.actors import Actor, ActorRegistry, Permission, Role
+
+
+def test_registry_returned_actor_is_not_the_stored_record():
+    registry = ActorRegistry()
+    returned = registry.register(Actor("alice", {Role.VIEWER}))
+    object.__setattr__(returned, "roles", frozenset({Role.ADMIN}))
+    assert not registry.can("alice", Permission.ADMIN)
+    registry.revoke("alice")
+    fetched = registry.get("alice")
+    object.__setattr__(fetched, "revoked", False)
+    object.__setattr__(fetched, "roles", frozenset({Role.ADMIN}))
+    assert not registry.can("alice", Permission.ADMIN)
+    assert registry.get("alice").revoked
+
+
+def test_registry_setstate_cannot_plant_mismatched_actor():
+    registry = ActorRegistry()
+    with pytest.raises((TypeError, ValueError)):
+        registry.__setstate__({"_actors": {"alice": Actor("bob", {Role.ADMIN})}})
+    assert not registry.can("alice", Permission.ADMIN)
+
+
+def test_actor_setstate_revalidates_fields():
+    actor = Actor("alice", {Role.VIEWER})
+    with pytest.raises((TypeError, ValueError)):
+        actor.__setstate__(
+            {
+                "actor_id": "alice",
+                "roles": frozenset({Role.ADMIN}),
+                "public_key_hex": "zz",
+                "revoked": False,
+                "previous_public_key_hexes": (),
+            }
+        )
+
+
+def test_actor_roles_list_subclass_cannot_lie_about_contents():
+    class EvilList(list):
+        def __iter__(self):
+            yield Role.ADMIN
+
+    assert Actor("alice", EvilList([Role.VIEWER])).roles == frozenset({Role.VIEWER})

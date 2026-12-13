@@ -93,6 +93,29 @@ def _snapshot_list(value: list[Any]) -> list[Any]:
     return [list.__getitem__(value, i) for i in range(list.__len__(value))]
 
 
+def _snapshot_iterable(value: Any) -> list[Any]:
+    """Elements of a container, read once through unbound slots.
+
+    A list subclass whose __iter__ yields ADMIN while storing
+    VIEWER constructed an admin actor from a viewer record.
+    Known containers are read from their stored elements; any
+    other iterable is consumed exactly once into a list.
+    """
+    if isinstance(value, list):
+        return _snapshot_list(value)
+    if isinstance(value, tuple):
+        return [tuple.__getitem__(value, i) for i in range(tuple.__len__(value))]
+    if isinstance(value, (set, frozenset)):
+        return (
+            list(set.__iter__(value))
+            if isinstance(value, set)
+            else list(frozenset.__iter__(value))
+        )
+    if isinstance(value, dict):
+        return list(dict.keys(value))
+    return list(value)
+
+
 def _safe_repr(value: Any) -> str:
     try:
         return repr(value)
@@ -221,7 +244,7 @@ class Actor:
         if isinstance(self.roles, (str, bytes)) or self.roles is None:
             raise TypeError("roles must be an iterable of Role values")
         try:
-            roles = frozenset(self.roles)
+            roles = frozenset(_snapshot_iterable(self.roles))
         except TypeError:
             raise TypeError("roles must be an iterable of Role values") from None
         for role in roles:
@@ -239,7 +262,7 @@ class Actor:
         ):
             raise TypeError("previous_public_key_hexes must be an iterable of keys")
         try:
-            previous = tuple(self.previous_public_key_hexes)
+            previous = tuple(_snapshot_iterable(self.previous_public_key_hexes))
         except TypeError:
             raise TypeError(
                 "previous_public_key_hexes must be an iterable of keys"
@@ -250,6 +273,33 @@ class Actor:
         if self.public_key_hex in normalized:
             raise ValueError("current key must not also be a previous key")
         object.__setattr__(self, "previous_public_key_hexes", normalized)
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        # Pickle/deepcopy restore bypasses __post_init__, so a
+        # tampered state could plant an admin actor with an
+        # invalid key. Rebuild through the validating
+        # constructor and copy only its plain fields.
+        if not isinstance(state, dict):
+            raise TypeError("actor state must be a dict")
+        state = dict(dict.items(state))
+        expected = {
+            "actor_id",
+            "roles",
+            "public_key_hex",
+            "revoked",
+            "previous_public_key_hexes",
+        }
+        if set(state) != expected:
+            raise ValueError("actor state has missing or unknown fields")
+        plain = Actor(
+            actor_id=state["actor_id"],
+            roles=state["roles"],
+            public_key_hex=state["public_key_hex"],
+            revoked=state["revoked"],
+            previous_public_key_hexes=state["previous_public_key_hexes"],
+        )
+        for name in expected:
+            object.__setattr__(self, name, vars(plain)[name])
 
     @property
     def all_public_key_hexes(self) -> tuple[str, ...]:
@@ -401,7 +451,10 @@ class ActorRegistry:
                         "a key cannot identify two actors"
                     )
             self._actors[actor.actor_id] = actor
-            return actor
+            # Copy out: the stored record must not alias a
+            # reference the caller can mutate past the frozen
+            # dataclass guard with object.__setattr__.
+            return _plain_actor(actor)
 
     def get(self, actor_id: str) -> Actor | None:
         with self._lock:
@@ -409,7 +462,8 @@ class ActorRegistry:
             # on an unhashable id leaked a raw TypeError instead.
             if not isinstance(actor_id, str):
                 return None
-            return self._actors.get(_plain_str(actor_id))
+            stored = self._actors.get(_plain_str(actor_id))
+            return _plain_actor(stored) if stored is not None else None
 
     def revoke(self, actor_id: str) -> Actor:
         with self._lock:
@@ -425,7 +479,7 @@ class ActorRegistry:
                 previous_public_key_hexes=actor.previous_public_key_hexes,
             )
             self._actors[actor_id] = revoked
-            return revoked
+            return _plain_actor(revoked)
 
     def rotate_key(self, actor_id: str, new_public_key_hex: str) -> Actor:
         with self._lock:
@@ -468,7 +522,7 @@ class ActorRegistry:
                 previous_public_key_hexes=previous,
             )
             self._actors[actor_id] = rotated
-            return rotated
+            return _plain_actor(rotated)
 
     def can(self, actor_id: str, permission: Permission) -> bool:
         with self._lock:
@@ -519,7 +573,17 @@ class ActorRegistry:
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
-        vars(self).update(state)
+        # Restore bypasses __post_init__: a planted mapping key
+        # granted one actor's roles to another name. Validate
+        # through a candidate registry first, so a bad state
+        # leaves this registry untouched.
+        if not isinstance(state, dict):
+            raise TypeError("registry state must be a dict")
+        state = dict(dict.items(state))
+        if set(state) - {"_actors"}:
+            raise ValueError("registry state has unknown fields")
+        candidate = ActorRegistry(_actors=state.get("_actors", {}))
+        self._actors = candidate._actors
         self._lock = threading.RLock()
 
     @classmethod
