@@ -1185,6 +1185,22 @@ def record_observation(
     _check_existing_receipt(current, receipt)
     _check_receipt_store_conflict(receipt, receipt_store)
     _recheck_permission(registry, actor, Permission.EXECUTE)
+    # The store conflict check is a callback boundary: a concurrent
+    # writer (or reentrant store) can move the transaction to a new
+    # attempt during get(), and recording then planted a receipt
+    # the pinned transition went on to reject, poisoning the store
+    # against the real receipt. Re-read and re-check the pin
+    # immediately before recording.
+    fresh = _validate_record(get_transaction(w, tx_id), tx_id)
+    if (
+        fresh["status"],
+        fresh["transitions"],
+        fresh["attempts"],
+    ) != pinned and not (pinned[0] == EXECUTING and _is_flag_only_move(fresh, *pinned)):
+        raise TransactionError(
+            f"transaction {tx_id!r} changed during observation; "
+            "re-record against the current attempt"
+        )
     # Record in the store BEFORE the transition: if the store
     # write fails, the transaction is untouched and the caller can
     # retry; the old order left the transaction observed with no
@@ -1559,6 +1575,13 @@ def reconcile(
                 return "unknown"
         _check_receipt_store_conflict(receipt, receipt_store)
         _recheck_permission(registry, actor, Permission.EXECUTE)
+        # Same callback-boundary re-check as record_observation:
+        # the lookup/store callbacks can move the transaction to a
+        # new attempt, and recording then planted a receipt the
+        # pinned transition rejected.
+        fresh = _validate_record(get_transaction(w, tx_id), tx_id)
+        if not _is_flag_only_move(fresh, *pinned):
+            check_pin(fresh)
         # Store first, as in record_observation: a store failure
         # leaves the transaction executing for a clean retry.
         _record_receipt_store(receipt, receipt_store)
