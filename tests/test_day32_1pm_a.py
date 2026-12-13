@@ -161,3 +161,24 @@ def test_import_unknown_keys_refused(tmp_path, capsys, mutate):
     # the pin or identity silently dropped.
     assert cli.main(["--dir", str(tmp_path), "import", "dst", "--file", path]) == 1
     assert World("dst", dir=str(tmp_path)).version == 0
+
+
+def test_export_file_is_private(tmp_path):
+    w = World("w", dir=str(tmp_path))
+    w.update({"secret": 1})
+    out = tmp_path / "export.jsonl"
+    old_umask = os.umask(0o022)
+    try:
+        assert (
+            cli.main(["--dir", str(tmp_path), "export", "w", "--file", str(out)]) == 0
+        )
+        # The export carries full state and wrapped field keys; it
+        # must not land world-readable like a plain text file.
+        assert stat.S_IMODE(out.stat().st_mode) == 0o600
+        out.chmod(0o644)
+        assert (
+            cli.main(["--dir", str(tmp_path), "export", "w", "--file", str(out)]) == 0
+        )
+        assert stat.S_IMODE(out.stat().st_mode) == 0o600
+    finally:
+        os.umask(old_umask)

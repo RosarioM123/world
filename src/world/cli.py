@@ -637,7 +637,20 @@ def cmd_export(args: argparse.Namespace) -> int:
     ]
     text = "\n".join(lines) + ("\n" if lines else "")
     if args.file and args.file != "-":
-        Path(args.file).write_text(text)
+        # The export carries the full state and wrapped field keys,
+        # so the file is private like the database: created 0o600,
+        # and an existing file is tightened before any content
+        # lands in it (write_text kept a pre-existing 0o644).
+        fd = os.open(args.file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fd = -1
+                fh.write(text)
+        finally:
+            if fd >= 0:
+                os.close(fd)
     else:
         print(text, end="")
     return 0
