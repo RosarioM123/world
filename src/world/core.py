@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import sqlite3
+import stat
 import time
 from collections.abc import Callable, Iterable
 from contextlib import closing
@@ -1137,6 +1138,29 @@ def _require_tip_hash(value: Any) -> str:
     return value
 
 
+def _tighten_mode(path: Path, mode: int) -> None:
+    """Restrict ``path`` to ``mode`` when we own it; best effort.
+
+    The database holds plaintext state and wrapped key material,
+    so the storage dir is 0o700 and the db (plus WAL/SHM
+    sidecars) 0o600 regardless of umask. Only files owned by the
+    current user are chmodded, and filesystems without POSIX
+    modes are left alone rather than failing the open.
+    """
+    try:
+        info = os.stat(path)
+    except OSError:
+        return
+    if hasattr(os, "getuid") and info.st_uid != os.getuid():
+        return
+    if stat.S_IMODE(info.st_mode) & 0o777 == mode:
+        return
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
 class World:
     """A named, durable unit of work-state.
 
@@ -1185,7 +1209,7 @@ class World:
         _reject_surrogates(raw_dir, "dir")
         base = Path(raw_dir).expanduser()
         try:
-            base.mkdir(parents=True, exist_ok=True)
+            base.mkdir(parents=True, exist_ok=True, mode=0o700)
         except OSError as e:
             # Prompt 7: a storage dir that cannot be created (for
             # example $WORLD_DIR naming a file) is a config error
@@ -1194,7 +1218,22 @@ class World:
             raise ValueError(
                 f"cannot use storage dir {base}: {e} (check $WORLD_DIR or --dir)"
             ) from e
+        # Private storage: tighten a pre-existing world-readable
+        # dir too, not only one we just created.
+        _tighten_mode(base, 0o700)
         self._path = base / f"{name}.db"
+        if not self._path.exists():
+            try:
+                # Create the db file 0o600 before sqlite opens it,
+                # so it never exists world-readable under a lax
+                # umask. A zero-byte file is an empty database.
+                fd = os.open(self._path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                os.close(fd)
+            except FileExistsError:
+                pass
+            except OSError:
+                pass  # sqlite will surface a real storage error
+        _tighten_mode(self._path, 0o600)
         self._invariants = tuple(invariants or ())
         with closing(self._connect(_require_tables=False)) as cx:
             cx.executescript(_SCHEMA)
@@ -1316,6 +1355,10 @@ class World:
                     raise
                 time.sleep(0.1)
         cx.row_factory = sqlite3.Row
+        # WAL/SHM sidecars appear after journal_mode and carry the
+        # same key material as the db; keep them private too.
+        for suffix in ("", "-wal", "-shm"):
+            _tighten_mode(Path(f"{self._path}{suffix}"), 0o600)
         try:
             self._validate_schema_objects(cx, require_tables=_require_tables)
         except BaseException:
