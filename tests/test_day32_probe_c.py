@@ -467,3 +467,45 @@ def test_transcript_restore_order_with_duplicate_line(tmp_path):
         "we will hire two engineers.",
         "we will ship it.",
     ]
+
+
+def test_transcript_presence_is_per_transcript_and_note_counts_added(tmp_path):
+    from world.core import World
+    from world.producers.transcript import import_transcript
+
+    world = World("w", dir=str(tmp_path))
+    import_transcript(world, "Alice: Decision: we will ship it.\n", actor="imp1")
+    import_transcript(
+        world,
+        "Alice: Decision: we will ship it.\nBob: Note: budget approved.\n",
+        actor="imp2",
+    )
+    state = world.state()["transcript"]
+    # The same line in a different transcript is a distinct
+    # recorded occurrence, not already present.
+    assert len(state["decisions"]) == 2
+    assert len(state["notes"]) == 1
+    assert [h["note"] for h in world.history()] == [
+        "transcript import: 1 items",
+        "transcript import: 2 items",
+    ]
+    # Re-importing the same transcript stays a no-op.
+    version = world.version
+    import_transcript(
+        world,
+        "Alice: Decision: we will ship it.\nBob: Note: budget approved.\n",
+        actor="imp2",
+    )
+    assert world.version == version
+    # A partial restore notes only the items actually added.
+    doc = world.state()
+    doc["transcript"]["notes"].pop(0)
+    world.update(doc, actor="editor", note="delete note")
+    import_transcript(
+        world,
+        "Alice: Decision: we will ship it.\nBob: Note: budget approved.\n",
+        actor="imp2",
+    )
+    assert world.history()[-1]["note"] == "transcript import: 1 items"
+    assert len(world.state()["transcript"]["notes"]) == 1
+    assert len(world.state()["transcript"]["decisions"]) == 2
