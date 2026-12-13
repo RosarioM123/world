@@ -166,9 +166,9 @@ def test_idempotency_race_rejudges_against_moved_state(tmp_path):
 
     def retry():
         try:
-            result["seq"] = World(
-                "w", dir=d, invariants=[gate, monotonic("x")]
-            ).update({"x": 5}, idempotency_key="K")
+            result["seq"] = World("w", dir=d, invariants=[gate, monotonic("x")]).update(
+                {"x": 5}, idempotency_key="K"
+            )
         except Exception as e:  # noqa: BLE001 - asserted below
             result["err"] = e
 
@@ -274,9 +274,7 @@ def test_envelope_aad_binds_structural_path_not_dotted_string(tmp_path):
     with pytest.raises(fieldcrypto.DecryptionError):
         w.decrypt_fields(master, {"items": {"0": {"secret": env2}}})
     w2 = World("w2", dir=str(tmp_path))
-    w2.update_encrypted(
-        master, {"items": {"0": {"secret": "s3"}}}, ["items.0.secret"]
-    )
+    w2.update_encrypted(master, {"items": {"0": {"secret": "s3"}}}, ["items.0.secret"])
     env3 = w2.state()["items"]["0"]["secret"]
     assert w2.decrypt_fields(master, w2.state())["items"]["0"]["secret"] == "s3"
     with pytest.raises(fieldcrypto.DecryptionError):
@@ -354,7 +352,6 @@ def test_planted_core_table_variants_refused(tmp_path):
     cx.close()
     with pytest.raises(ValueError, match="schema"):
         World("w", dir=str(d2))
-
 
 
 def test_redact_field_scan_and_delete_are_atomic(tmp_path):
