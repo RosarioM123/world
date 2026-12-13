@@ -221,14 +221,22 @@ reliability in general. That claim is unproven (see Limitations).
   n=1 scenario, rule-based readers, no real-model run; guessed
   ids and a guessed state version still earn their points,
   because no text rule distinguishes a guess from a recovery.
-- **Framework adapters are shape-compatible, not
-  framework-tested.** The LangGraph-style checkpointer and
-  Letta-style block adapter implement the documented interface
-  shapes over WORLD state with no framework dependency.
-  Evidence: `src/world/adapters.py` module docstring,
-  `tests/test_adapters.py` (12 tests). Limit: neither framework
-  is installed here and neither adapter has run inside the real
-  package; treat conformance as unproven until someone does.
+- **LangGraph conformance is real-package tested; Letta is
+  block-shape tested.** `world.langgraph_saver.WorldCheckpointSaver`
+  is a `BaseCheckpointSaver` subclass verified against
+  langgraph 1.3.3 / langgraph-checkpoint 4.3.2 (real graph
+  invoke, interrupt/resume, async, serde round-trip), and
+  Letta blocks preserve the real letta-client 1.12.1
+  BlockResponse fields round-trip. Evidence:
+  `docs/FRAMEWORK_CONFORMANCE.md`,
+  `tests/test_langgraph_conformance.py` (9 tests),
+  `tests/test_letta_conformance.py` (8 tests), CI job
+  `framework-conformance` failing on skips. Limits: no live
+  Letta server was run (PyPI letta is now a CLI); prune and
+  delete_for_runs can sever DeltaChannel history; checkpoint
+  storage growth is quadratic in lineage length (1000
+  checkpoints, 176 MB measured) until prune or thread
+  rotation.
 
 ## Limitations, plainly
 

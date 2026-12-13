@@ -1,24 +1,24 @@
 """Framework adapters: LangGraph-style checkpoints, Letta-style blocks.
 
-Prompt 9 Priority 6 (framework interoperability). Neither
-langgraph nor letta is installed in this environment and the
-budget is $0, so these adapters implement the documented
-interface shapes duck-typed over a :class:`world.core.World`,
-with no framework dependency:
+Prompt 9 Priority 6 (framework interoperability), verified
+against the real packages 2026-12-13 (langgraph 1.3.3,
+letta-client 1.12.1; see docs/FRAMEWORK_CONFORMANCE.md). This
+module stays dependency-free duck-typed storage over a
+:class:`world.core.World`:
 
-- :class:`LangGraphCheckpointer` mirrors the checkpointer
-  surface LangGraph savers expose (``put``, ``get_tuple``,
-  ``list``, ``delete_thread`` with ``{"configurable":
-  {"thread_id": ..., "checkpoint_id": ...}}`` configs), storing
-  each checkpoint as judged, hash-chained WORLD state instead of
-  an opaque blob. It is not a subclass of LangGraph's
-  ``BaseCheckpointSaver`` and has not been tested against the
-  real package; treat it as shape-compatible until someone runs
-  it inside LangGraph.
+- :class:`LangGraphCheckpointer` is the storage layer under
+  ``world.langgraph_saver.WorldCheckpointSaver``, the real
+  ``BaseCheckpointSaver`` subclass a StateGraph accepts (the
+  duck layer alone is rejected at compile). It stores each
+  checkpoint and its pending writes as judged, hash-chained
+  WORLD state instead of an opaque blob, with InMemorySaver
+  write semantics and orphan writes held until their
+  checkpoint lands.
 - :class:`LettaMemoryAdapter` mirrors Letta core-memory blocks
-  (label, value, character limit) with export/import in the
-  plain dict shape, so blocks can move between a Letta agent and
-  WORLD without either side importing the other.
+  (label, value, character limit, plus the real BlockResponse
+  identity fields preserved verbatim) with export/import in
+  the plain dict shape, so blocks can move between a Letta
+  agent and WORLD without either side importing the other.
 
 The point of both: framework state lands in the ledger, where
 invariants judge it, history records who wrote it, and a

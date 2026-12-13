@@ -49,21 +49,27 @@ trusted, and accepting its events silently would hide that.
 
 ## Framework adapters: `world.adapters`
 
-Neither langgraph nor letta is installed here, and the budget is
-$0, so both adapters are duck-typed interface shapes with no
-framework dependency. They have not been tested against the real
-packages; that limitation is the headline, not a footnote.
+Verified against the real packages 2026-12-13 (langgraph
+1.3.3, letta-client 1.12.1); full record in
+`docs/FRAMEWORK_CONFORMANCE.md`. The duck layer in
+`world.adapters` carries no framework dependency;
+`world.langgraph_saver` is the only module importing langgraph
+(optional `conformance` extra).
 
-- `LangGraphCheckpointer` mirrors the checkpointer surface
-  (`put`, `get_tuple`, `list`, `delete_thread`, configurable
-  thread/checkpoint ids, parent config linkage), storing
-  checkpoints as judged WORLD state under
-  `langgraph_checkpoints`. It is not a `BaseCheckpointSaver`
-  subclass.
+- `LangGraphCheckpointer` is the storage layer (`put`,
+  `put_writes`, `get_tuple`, `list` with filter/before,
+  `delete_thread`, `copy_thread`, `prune`, `delete_for_runs`),
+  storing checkpoints and pending writes as judged WORLD state
+  under `langgraph_checkpoints`.
+  `world.langgraph_saver.WorldCheckpointSaver` subclasses the
+  real `BaseCheckpointSaver` over it, encoding non-JSON channel
+  values through LangGraph serde.
 - `LettaMemoryAdapter` mirrors core-memory blocks (label, value,
   character limit) with plain-dict export/import under
-  `letta_memory_blocks`. Over-limit values and invalid imports
-  are rejected atomically.
+  `letta_memory_blocks`, preserving real BlockResponse fields
+  (id, description, read_only, tags, metadata) round-trip.
+  Over-limit values and invalid imports are rejected
+  atomically. No live Letta server was run.
 
 ## Benchmark design: `world.benchmarks`
 
