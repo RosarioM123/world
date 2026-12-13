@@ -301,11 +301,13 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
     # would bury the failure under the approval. Re-verify (a
     # later passed result for the same check clears it) or
     # replace the citation first.
-    from .provenance import _failed_verification_evidence
+    from .provenance import _failed_verification_subjects
 
-    failed_map = _failed_verification_evidence(out)
+    failed_subjects = _failed_verification_subjects(out)
     claims_by_id = {c.id: c for c in out.claims if c.id}
+    evidence_by_id = {e.id: e for e in out.evidence if e.id}
     basis = list(match.evidence_ids)
+    live_claim_ids: list[str] = []
     for claim_id in match.claim_ids:
         claim = claims_by_id.get(claim_id)
         if (
@@ -313,13 +315,35 @@ def approve_decision(state: AgentState, decision_id: str) -> AgentState:
             and claim.status in ("asserted", "contested")
             and claim.verification != "refuted"
         ):
+            live_claim_ids.append(claim_id)
             basis.extend(claim.evidence_ids)
-    failed_basis = [eid for eid in dict.fromkeys(basis) if eid in failed_map]
+    # The decision itself, its live claims, and the sources behind
+    # its cited evidence are basis subjects too: a failed check on
+    # any of them buries under the approval exactly as a failed
+    # evidence check does.
+    subjects: list[tuple[str, str]] = [
+        ("decision", decision_id),
+        *(("claim", cid) for cid in live_claim_ids),
+        *(("evidence", eid) for eid in dict.fromkeys(basis)),
+        *(
+            ("source", source_id)
+            for eid in dict.fromkeys(basis)
+            if eid in evidence_by_id
+            and (source_id := evidence_by_id[eid].source_id) is not None
+        ),
+    ]
+    failed_basis = list(
+        dict.fromkeys(
+            f"{kind} {subject_id} ({', '.join(ids)})"
+            for kind, subject_id in subjects
+            if (ids := failed_subjects.get((kind, subject_id))) is not None
+        )
+    )
     if failed_basis:
         raise ValueError(
-            f"decision {decision_id!r} rests on evidence with a "
+            f"decision {decision_id!r} rests on a basis with a "
             "failed verification: "
-            + ", ".join(f"{eid} ({', '.join(failed_map[eid])})" for eid in failed_basis)
+            + ", ".join(failed_basis)
             + "; re-verify or replace the citation before approval"
         )
     match.status = "accepted"

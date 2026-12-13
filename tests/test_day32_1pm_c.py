@@ -109,3 +109,24 @@ def test_freshness_flags_failed_claim_decision_and_source_checks():
         for t in reverification_triggers(state, now=NOW)
     }
     assert ("assumption", "a1") in subjects
+
+
+# Bug 3: approve_decision blocked only failed evidence checks; a
+# failed check on the decision, its claim, or its evidence source
+# was approved over.
+@pytest.mark.parametrize(
+    "subject_id,kind", [("d1", "decision"), ("c1", "claim"), ("s1", "source")]
+)
+def test_approve_blocks_failed_basis_subjects(subject_id, kind):
+    from world.research import approve_decision
+
+    state = AgentState(
+        objective="o",
+        sources=[Source(reference="r", id="s1")],
+        evidence=[Evidence(claim="sup", id="e1", source_id="s1")],
+        claims=[Claim(text="c", id="c1", evidence_ids=["e1"])],
+        decisions=[Decision(text="d", id="d1", status="proposed", claim_ids=["c1"])],
+        verifications=[_failed(subject_id, kind)],
+    )
+    with pytest.raises(ValueError, match="failed verification"):
+        approve_decision(state, "d1")
