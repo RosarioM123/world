@@ -119,3 +119,27 @@ def test_update_many_invariant_crash_keeps_earlier_items(tmp_path):
     # Sequential update() calls would leave {"a": 1} committed.
     assert world.version == 1
     assert world.state() == {"a": 1}
+
+
+def test_server_checkpoint_read_ignores_corrupt_sibling(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+
+    world = World("srv", dir=tmp_path)
+    world.update({"a": 1})
+    world.checkpoint("good")
+    cx = sqlite3.connect(world.path)
+    cx.execute(
+        "INSERT INTO checkpoints(name,seq,timestamp,pinned_hash)"
+        " VALUES('bad',1,x'00ff',NULL)"
+    )
+    cx.commit()
+    cx.close()
+    client = TestClient(
+        create_app("srv", dir=tmp_path, allow_unauthenticated_writes=True),
+        raise_server_exceptions=False,
+    )
+    response = client.get("/v1/state", params={"checkpoint": "good"})
+    assert response.status_code == 200
+    assert response.json() == {"version": 1, "state": {"a": 1}}

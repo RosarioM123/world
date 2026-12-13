@@ -530,10 +530,10 @@ def create_app(
                         "detail": str(e),
                     },
                 )
-            seq = next(
-                (c["seq"] for c in work.checkpoints() if c["name"] == checkpoint),
-                None,
-            )
+            try:
+                seq = work._checkpoint_seq(checkpoint)
+            except ValueError as e:
+                return _bad_request(str(e))
             if seq is None:
                 return JSONResponse(
                     status_code=404,

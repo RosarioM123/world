@@ -1842,6 +1842,22 @@ class World:
                 )
         return out
 
+    def _checkpoint_seq(self, name: str) -> int | None:
+        """Seq pinned by one checkpoint, validating only that row.
+
+        Listing every checkpoint to resolve one name made a corrupt
+        sibling row break reads of a healthy checkpoint.
+        """
+        with closing(self._connect()) as cx:
+            row = cx.execute(
+                "SELECT seq FROM checkpoints WHERE name = ?", (name,)
+            ).fetchone()
+        if row is None:
+            return None
+        if type(row["seq"]) is not int:
+            raise ValueError("stored checkpoint seq is not an integer")
+        return int(row["seq"])
+
     def _checkpoint_records(self) -> list[dict[str, Any]]:
         """Checkpoints with their pinned hashes, for export.
 
