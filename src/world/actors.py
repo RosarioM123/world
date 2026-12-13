@@ -317,6 +317,44 @@ class ActorRegistry:
         default_factory=threading.RLock, repr=False, compare=False
     )
 
+    def __post_init__(self) -> None:
+        # Direct construction must not bypass register(): a
+        # mismatched mapping key granted one actor's roles to
+        # another name, and a shared key bound two identities.
+        if not isinstance(self._actors, dict):
+            raise TypeError("registry _actors must be a dict of Actor records")
+        if not isinstance(self._lock, type(threading.RLock())):
+            raise TypeError("registry _lock must be a threading.RLock")
+        validated: dict[str, Actor] = {}
+        key_owners: dict[str, str] = {}
+        for raw_id, raw_actor in dict.items(self._actors):
+            if not isinstance(raw_actor, Actor):
+                raise TypeError("registry must contain only Actor records")
+            actor = _plain_actor(raw_actor)
+            if not isinstance(raw_id, str):
+                raise TypeError(
+                    f"registry key {_safe_repr(raw_id)} does not match "
+                    f"actor_id {actor.actor_id!r}"
+                )
+            actor_id = _plain_str(raw_id)
+            if actor_id in validated:
+                raise ValueError(f"registry has duplicate actor {actor_id!r}")
+            if actor_id != actor.actor_id:
+                raise ValueError(
+                    f"registry key {actor_id!r} does not match "
+                    f"actor_id {actor.actor_id!r}"
+                )
+            for key in _actor_keys(actor):
+                owner = key_owners.get(key)
+                if owner is not None:
+                    raise ValueError(
+                        f"public key already bound to actor {owner!r}; "
+                        "a key cannot identify two actors"
+                    )
+                key_owners[key] = actor_id
+            validated[actor_id] = actor
+        self._actors = validated
+
     def _key_owner(self, key: str, *, excluding: str | None = None) -> str | None:
         for other in self._actors.values():
             if other.actor_id == excluding:
