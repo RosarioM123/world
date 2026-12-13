@@ -47,7 +47,7 @@ def _tamper_tx(world, tx_id, mutate):
     record = doc["transactions"][tx_id]
     record = mutate(dict(record)) if isinstance(record, dict) else mutate(record)
     doc["transactions"] = {**doc["transactions"], tx_id: record}
-    world.update(doc, actor="tamper", expected_version=version)
+    world.update(doc, actor="tamper", expected_version=version, _allow_reserved={"transactions", "sagas"})
 
 
 def _set(world, record_id, **fields):
@@ -177,7 +177,7 @@ def test_forged_minimal_compensation_is_not_compensated(world):
             "payload": {"amt": 100, "saga_id": "s1", "compensates": "a"},
         },
     }
-    world.update(doc, actor="tamper", expected_version=version)
+    world.update(doc, actor="tamper", expected_version=version, _allow_reserved={"transactions", "sagas"})
     with pytest.raises(sagas.SagaError):
         sagas.saga_status(world, "s1")
     with pytest.raises(sagas.SagaError):
@@ -221,7 +221,7 @@ def test_unhashable_tx_id_squat_does_not_crash_saga_reads(world):
             "payload": {"amt": 1, "saga_id": "s1", "compensates": "a"},
         },
     }
-    world.update(doc, actor="tamper", expected_version=version)
+    world.update(doc, actor="tamper", expected_version=version, _allow_reserved={"transactions", "sagas"})
     # Wrong amount: a squat, named blocked, real compensation planned.
     plan = sagas.plan_compensation(world, "s1")
     assert [p["for_tx_id"] for p in plan["plan"]] == ["a"]

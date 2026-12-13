@@ -42,7 +42,7 @@ def _propose_drive(world, tx_id, payload=None):
 def _tamper(world, key, record_id, record):
     doc, version = world.read()
     doc[key] = {**doc.get(key, {}), record_id: record}
-    world.update(doc, actor="tamper", expected_version=version)
+    world.update(doc, actor="tamper", expected_version=version, _allow_reserved={"transactions", "sagas"})
 
 
 def _saga(world, saga_id="sg", ids=("a0", "a1", "a2")):
@@ -359,7 +359,7 @@ def test_create_saga_record_key_collision_orphans_nothing(world):
     record = dict(doc["transactions"]["real"])
     record["tx_id"] = "other"
     doc["transactions"] = {"s1": record}
-    world.update(doc, actor="tamper", expected_version=_version)
+    world.update(doc, actor="tamper", expected_version=_version, _allow_reserved={"transactions", "sagas"})
     steps = [
         {"tx_id": "s0", "kind": "k", "payload": {}, "compensation": None},
         {"tx_id": "s1", "kind": "k", "payload": {}, "compensation": None},
@@ -380,7 +380,7 @@ def test_compensation_id_key_squat_gets_fresh_id(world):
     transactions = {**doc["transactions"], "a0:compensate": record}
     del transactions["squat"]
     doc["transactions"] = transactions
-    world.update(doc, actor="tamper", expected_version=version)
+    world.update(doc, actor="tamper", expected_version=version, _allow_reserved={"transactions", "sagas"})
     plan = sagas.plan_compensation(world, "sg")
     assert plan["plan"][0]["compensation_tx_id"] == "a0:compensate:2"
     assert sagas.begin_compensation(world, "sg", actor="a") == ["a0:compensate:2"]

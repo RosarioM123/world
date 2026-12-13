@@ -59,7 +59,7 @@ def test_tampered_record_actor_is_malformed(world):
     )
     doc, _version = world.read()
     doc["transactions"]["t1"]["actor"] = "mallory"
-    world.update(doc, actor="mallory", note="tamper")
+    world.update(doc, actor="mallory", note="tamper", _allow_reserved={"transactions", "sagas"})
     # Approver alice is the real proposer; separation must not be
     # bypassed by renaming the record actor.
     with pytest.raises(tx.TransactionError, match="malformed"):
@@ -229,7 +229,7 @@ def test_saga_step_undeclared_policy_field_is_malformed(world, field, value):
     )
     doc, _version = world.read()
     doc["transactions"]["s0"]["payload"][field] = value
-    world.update(doc, actor="mallory", note="tamper")
+    world.update(doc, actor="mallory", note="tamper", _allow_reserved={"transactions", "sagas"})
     with pytest.raises(sagas.SagaError, match="malformed"):
         sagas.saga_status(world, "sg")
 
@@ -413,7 +413,12 @@ def test_begin_compensation_flag_write_conflict_raises(world, monkeypatch):
     real_update = world.update
 
     def conflicting(
-        doc, actor=None, note="", expected_version=None, idempotency_key=None
+        doc,
+        actor=None,
+        note="",
+        expected_version=None,
+        idempotency_key=None,
+        _allow_reserved=None,
     ):
         if note.startswith("begin compensation"):
             raise ConflictError("forced conflict")
@@ -423,6 +428,7 @@ def test_begin_compensation_flag_write_conflict_raises(world, monkeypatch):
             note=note,
             expected_version=expected_version,
             idempotency_key=idempotency_key,
+            _allow_reserved=_allow_reserved,
         )
 
     monkeypatch.setattr(world, "update", conflicting)

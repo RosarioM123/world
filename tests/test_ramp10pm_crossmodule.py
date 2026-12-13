@@ -267,25 +267,23 @@ def test_compensation_squat_is_blocked_and_replanned(tmp_path):
     assert tx.get_transaction(world, created[0])["kind"] == "release"
 
 
-def test_saga_resolves_when_failed_step_later_succeeds(tmp_path):
+def test_saga_unknown_outcome_reconciles_before_compensation(tmp_path):
     world = _world(tmp_path)
     create_saga(world, "trip", _saga_steps(), actor="agent")
     _complete(world, "reserve")
     tx.authorize(world, "charge", actor="agent")
     tx.begin_execution(world, "charge", actor="agent")
     tx.flag_for_review(world, "charge", actor="agent", reason="unknown")
+    # Unknown outcome: compensation and retry both wait for
+    # reconciliation proof of absence.
+    with pytest.raises(SagaError):
+        begin_compensation(world, "trip", actor="agent")
+    assert tx.reconcile(world, "charge", lambda k: None, actor="agent") == "retryable"
+    tx.abort(world, "charge", actor="agent")
     created = begin_compensation(world, "trip", actor="agent")
     assert created == ["reserve:compensate"]
     _complete(world, "reserve:compensate")
-    # The failed step is resolved and completes after all.
-    tx.authorize(world, "charge", actor="agent")
-    key = tx.begin_execution(world, "charge", actor="agent")
-    tx.record_observation(
-        world, "charge", {"idempotency_key": key, "ok": True}, actor="agent"
-    )
-    tx.verify(world, "charge", lambda r, p: True, actor="agent")
-    tx.commit(world, "charge", actor="agent")
-    assert saga_status(world, "trip")["overall"] in {"compensated", "completed"}
+    assert saga_status(world, "trip")["overall"] == "compensated"
 
 
 def test_create_saga_validates_payloads_before_proposing(tmp_path):
