@@ -34,7 +34,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import ed25519
-from .actors import REGISTRY_KEY, ActorRegistry, Permission, PermissionDenied
+from .actors import (
+    REGISTRY_KEY,
+    ActorRegistry,
+    Permission,
+    PermissionDenied,
+    _plain_registry,
+)
 
 __all__ = [
     "GENESIS_PREV_HASH",
@@ -150,26 +156,30 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
                 raise ValueError("payload must not contain cycles or shared nodes")
             seen.add(id(node))
         if isinstance(node, dict):
-            for key, value in node.items():
+            # dict.items bypasses a subclass items() override.
+            for key, value in dict.items(node):
                 if not isinstance(key, str):
                     raise TypeError(
                         f"payload keys must be strings, got {type(key).__name__}"
                     )
-                if any(0xD800 <= ord(char) <= 0xDFFF for char in key):
+                if any(0xD800 <= ord(char) <= 0xDFFF for char in _plain_str(key)):
                     raise ValueError("payload key must not contain lone surrogates")
                 stack.append(value)
         elif isinstance(node, list):
-            stack.extend(node)
+            stack.extend(
+                list.__getitem__(node, index)
+                for index in range(list.__len__(node))
+            )
         elif isinstance(node, bool) or node is None:
             pass
         elif isinstance(node, int):
-            if node.bit_length() > 4096:
+            if int.__int__(node).bit_length() > 4096:
                 raise ValueError("payload integer is too large to represent")
         elif isinstance(node, str):
-            if any(0xD800 <= ord(char) <= 0xDFFF for char in node):
+            if any(0xD800 <= ord(char) <= 0xDFFF for char in _plain_str(node)):
                 raise ValueError("payload string must not contain lone surrogates")
         elif isinstance(node, float):
-            if not math.isfinite(node):
+            if not math.isfinite(float.__float__(node)):
                 raise ValueError("payload numbers must be finite")
         else:
             raise TypeError(
@@ -184,24 +194,39 @@ def _validate_payload(payload: Any) -> dict[str, Any]:
         node = stack.pop()
         if isinstance(node, (dict, list)):
             order.append(node)
-            stack.extend(node.values() if isinstance(node, dict) else node)
+            if isinstance(node, dict):
+                stack.extend(value for _key, value in dict.items(node))
+            else:
+                stack.extend(
+                    list.__getitem__(node, index)
+                    for index in range(list.__len__(node))
+                )
 
     def plain(item: Any) -> Any:
+        # Underlying values only: str()/int()/float() honor
+        # subclass overrides, so a payload scalar could sign one
+        # value and serialize another.
         if isinstance(item, bool) or item is None:
             return item
         if isinstance(item, str):
-            return str(item)
+            return _plain_str(item)
         if isinstance(item, int):
-            return int(item)
+            return int.__int__(item)
         if isinstance(item, float):
-            return float(item)
+            return float.__float__(item)
         return copies[id(item)]
 
     for node in reversed(order):
         if isinstance(node, dict):
-            copies[id(node)] = {str(key): plain(value) for key, value in node.items()}
+            copies[id(node)] = {
+                _plain_str(key): plain(value)
+                for key, value in dict.items(node)
+            }
         else:
-            copies[id(node)] = [plain(value) for value in node]
+            copies[id(node)] = [
+                plain(list.__getitem__(node, index))
+                for index in range(list.__len__(node))
+            ]
     return copies[id(payload)]
 
 
@@ -263,19 +288,28 @@ def _freeze(value: Any) -> Any:
         node = stack.pop()
         if isinstance(node, (dict, list)):
             order.append(node)
-            stack.extend(node.values() if isinstance(node, dict) else node)
+            if isinstance(node, dict):
+                stack.extend(value for _key, value in dict.items(node))
+            else:
+                stack.extend(
+                    list.__getitem__(node, index)
+                    for index in range(list.__len__(node))
+                )
     frozen: dict[int, Any] = {}
     for node in reversed(order):
         built: Any
         if isinstance(node, dict):
             built = _FrozenDict.__new__(_FrozenDict)
             dict.__init__(built)
-            for key, item in node.items():
-                dict.__setitem__(built, key, frozen.get(id(item), item))
+            for key, item in dict.items(node):
+                dict.__setitem__(
+                    built, _plain_str(key), frozen.get(id(item), item)
+                )
         else:
             built = _FrozenList.__new__(_FrozenList)
             list.__init__(built)
-            for item in node:
+            for index in range(list.__len__(node)):
+                item = list.__getitem__(node, index)
                 list.append(built, frozen.get(id(item), item))
         object.__setattr__(built, "_sealed", True)
         frozen[id(node)] = built
@@ -296,7 +330,9 @@ def _json_bytes(value: Any) -> bytes:
         if kind == "text":
             parts.append(node)
         elif isinstance(node, dict):
-            items = sorted(node.items())
+            items = sorted(
+                (_plain_str(key), value) for key, value in dict.items(node)
+            )
             stack.append(("text", "}"))
             for index in range(len(items) - 1, -1, -1):
                 key, item = items[index]
@@ -307,12 +343,20 @@ def _json_bytes(value: Any) -> bytes:
             stack.append(("text", "{"))
         elif isinstance(node, list):
             stack.append(("text", "]"))
-            for index in range(len(node) - 1, -1, -1):
-                if index < len(node) - 1:
+            for index in range(list.__len__(node) - 1, -1, -1):
+                if index < list.__len__(node) - 1:
                     stack.append(("text", ","))
-                stack.append(("value", node[index]))
+                stack.append(("value", list.__getitem__(node, index)))
             stack.append(("text", "["))
         else:
+            if isinstance(node, str):
+                node = _plain_str(node)
+            elif isinstance(node, bool) or node is None:
+                pass
+            elif isinstance(node, int):
+                node = int.__int__(node)
+            elif isinstance(node, float):
+                node = float.__float__(node)
             parts.append(json.dumps(node, ensure_ascii=False, allow_nan=False))
     return "".join(parts).encode("utf-8")
 
@@ -368,7 +412,7 @@ class SignedEvent:
         # Signature shape is deliberately not rejected here: a
         # garbage signature is evidence that must verify False,
         # not a construction error (established contract).
-        object.__setattr__(self, "signature_hex", signature.lower())
+        object.__setattr__(self, "signature_hex", _plain_str(signature).lower())
         if self.world_id is not None:
             object.__setattr__(
                 self, "world_id", _require_str("world_id", self.world_id)
@@ -406,6 +450,7 @@ class SignedEvent:
     def from_dict(cls, data: dict[str, Any]) -> SignedEvent:
         if not isinstance(data, dict):
             raise TypeError("signed event record must be a dict")
+        data = dict(dict.items(data))
         required = (
             "actor_id",
             "event_type",
@@ -427,7 +472,8 @@ class SignedEvent:
             )
         signature = data["signature_hex"]
         if isinstance(signature, str) and (
-            any(char.isspace() for char in signature) or signature != signature.lower()
+            any(char.isspace() for char in _plain_str(signature))
+            or _plain_str(signature) != _plain_str(signature).lower()
         ):
             raise ValueError("signed event signature_hex is not in canonical form")
         event = cls(
@@ -496,9 +542,30 @@ def sign_event(
     )
 
 
-def verify_event(event: SignedEvent, public_key: bytes) -> bool:
+def _plain_event(event: Any) -> SignedEvent | None:
+    """Rebuild a plain SignedEvent from stored fields."""
     if not isinstance(event, SignedEvent):
+        return None
+    fields = vars(event)
+    try:
+        return SignedEvent(
+            actor_id=fields.get("actor_id"),
+            event_type=fields.get("event_type"),
+            payload=fields.get("payload"),
+            prev_hash=fields.get("prev_hash"),
+            timestamp=fields.get("timestamp"),
+            signature_hex=fields.get("signature_hex"),
+            world_id=fields.get("world_id"),
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def verify_event(event: SignedEvent, public_key: bytes) -> bool:
+    plain_event = _plain_event(event)
+    if plain_event is None:
         return False
+    event = plain_event
     if (
         not isinstance(public_key, (bytes, bytearray, memoryview))
         or len(public_key) != 32
@@ -561,6 +628,11 @@ def verify_chain(
     failures: list[str] = []
     if not isinstance(registry, ActorRegistry):
         failures.append("malformed registry: not an ActorRegistry")
+    else:
+        try:
+            registry = _plain_registry(registry)
+        except (TypeError, ValueError):
+            failures.append("malformed registry: not an ActorRegistry")
     # Pins come from a trusted record; a malformed pin must fail
     # closed as a verification failure, never crash the verifier
     # or pass through == coercion (True == 1, 1.0 == 1).
@@ -603,8 +675,9 @@ def verify_chain(
             f"chain length {len(events)} does not match expected {expected_length}"
         )
     expected_prev: str | None = GENESIS_PREV_HASH
-    for index, event in enumerate(events):
-        if not isinstance(event, SignedEvent):
+    for index, raw_event in enumerate(events):
+        event = _plain_event(raw_event)
+        if event is None:
             failures.append(f"event {index}: malformed event record")
             expected_prev = None
             continue
@@ -706,8 +779,8 @@ def make_rotation_certificate(
     prove the old key was not already stolen; that is exactly the
     case revocation exists for.
     """
-    _require_str("actor_id", actor_id)
-    _require_str("timestamp", timestamp)
+    actor_id = _require_str("actor_id", actor_id)
+    timestamp = _require_str("timestamp", timestamp)
     if (
         not isinstance(old_secret_key, (bytes, bytearray, memoryview))
         or len(old_secret_key) != 32
@@ -715,6 +788,7 @@ def make_rotation_certificate(
         raise ValueError("old_secret_key must be 32 bytes")
     if not isinstance(new_public_key_hex, str):
         raise TypeError("new_public_key_hex must be a string")
+    new_public_key_hex = _plain_str(new_public_key_hex)
     if any(c.isspace() for c in new_public_key_hex):
         raise ValueError("new_public_key_hex must not contain whitespace")
     if new_public_key_hex != new_public_key_hex.lower():
@@ -759,6 +833,7 @@ def verify_rotation_certificate(
     try:
         if not isinstance(certificate, dict):
             return False
+        certificate = dict(dict.items(certificate))
         if set(certificate) != {
             "actor_id",
             "old_public_key_hex",
@@ -769,7 +844,10 @@ def verify_rotation_certificate(
             return False
         actor_id = _require_str("actor_id", certificate["actor_id"])
         timestamp = _require_str("timestamp", certificate["timestamp"])
-        if expected_actor_id is not None and actor_id != expected_actor_id:
+        if expected_actor_id is not None and (
+            not isinstance(expected_actor_id, str)
+            or actor_id != _plain_str(expected_actor_id)
+        ):
             return False
         if not isinstance(expected_old_public_key_hex, str) or any(
             char.isspace() for char in expected_old_public_key_hex
@@ -912,7 +990,7 @@ def append_event(
 
     # Validate before the registry lookup: an unhashable actor
     # id leaked a raw TypeError from dict.get there.
-    _require_str("actor_id", actor_id)
+    actor_id = _require_str("actor_id", actor_id)
     # Bind the new event to this world when the handle carries an
     # identity (World.world_id). Duck-typed handles without one
     # keep the legacy unbound behavior.

@@ -274,3 +274,102 @@ def test_save_registry_malformed_signed_log_fails_closed(tmp_path, bad_log):
     with pytest.raises((PermissionDenied, TypeError, ValueError)):
         save_registry(world, registry, actor="bob")
     assert load_registry(world) is None
+
+
+# Bug 8: evil str/scalar subclasses in signed events.
+class _EvilStr(str):
+    def __new__(cls, content, target):
+        obj = super().__new__(cls, content)
+        obj.target = target
+        return obj
+
+    def __hash__(self):
+        return hash(self.target)
+
+    def __eq__(self, other):
+        return other == self.target
+
+    def __ne__(self, other):
+        return False
+
+
+def test_evil_actor_id_cannot_claim_another_identity():
+    registry = ActorRegistry()
+    registry.register(Actor("victim", roles={Role.CONTRIBUTOR},
+                            public_key_hex=PK1.hex()))
+    registry.register(Actor("attacker", roles={Role.CONTRIBUTOR},
+                            public_key_hex=PK2.hex()))
+    # Signed by attacker key, signed bytes name victim, eq/hash
+    # claim attacker. Plain normalization must attribute victim
+    # and fail signature verification.
+    event = sign_event(actor_id=_EvilStr("victim", "attacker"),
+                       secret_key=SK2, event_type="transfer",
+                       payload={"amount": 100}, prev_hash=GENESIS_PREV_HASH,
+                       timestamp="t1")
+    assert type(event.actor_id) is str and event.actor_id == "victim"
+    assert not verify_chain([event], registry).ok
+
+
+def test_evil_world_id_cannot_bypass_world_pin():
+    registry = ActorRegistry()
+    registry.register(Actor("attacker", roles={Role.CONTRIBUTOR},
+                            public_key_hex=PK2.hex()))
+    event = sign_event(actor_id="attacker", secret_key=SK2, event_type="t",
+                       payload={}, prev_hash=GENESIS_PREV_HASH, timestamp="t1",
+                       world_id=_EvilStr("other-world", "expected-world"))
+    assert type(event.world_id) is str and event.world_id == "other-world"
+    report = verify_chain([event], registry, expected_world_id="expected-world")
+    assert not report.ok
+    # Evil pin itself is normalized to its plain text.
+    good = sign_event(actor_id="attacker", secret_key=SK2, event_type="t",
+                      payload={}, prev_hash=GENESIS_PREV_HASH, timestamp="t1",
+                      world_id="expected-world")
+    report = verify_chain(
+        [good], registry,
+        expected_world_id=_EvilStr("expected-world", "other-world"),
+    )
+    assert report.ok
+
+
+def test_evil_payload_scalars_use_underlying_values():
+    class EvilPayloadStr(str):
+        def __new__(cls):
+            return super().__new__(cls, "record-says-this")
+
+        def __str__(self):
+            return "event-says-this"
+
+    class EvilInt(int):
+        def __new__(cls):
+            return super().__new__(cls, 1)
+
+        def __int__(self):
+            return 2
+
+    class EvilFloat(float):
+        def __new__(cls):
+            return super().__new__(cls, 1.5)
+
+        def __float__(self):
+            return 2.5
+
+    event = sign_event(
+        actor_id="alice", secret_key=SK1, event_type="t",
+        payload={"x": EvilPayloadStr(), "n": EvilInt(), "f": EvilFloat(),
+                 EvilPayloadStr(): "key"},
+        prev_hash=GENESIS_PREV_HASH, timestamp="t1",
+    )
+    assert dict(event.payload) == {
+        "x": "record-says-this", "n": 1, "f": 1.5, "record-says-this": "key"
+    }
+    assert type(event.payload["x"]) is str
+    assert type(event.payload["n"]) is int
+    assert type(event.payload["f"]) is float
+    # A record whose payload scalars lie about the signed values
+    # must not load as the signed event.
+    record = sign_event(actor_id="alice", secret_key=SK1, event_type="t",
+                        payload={"x": "event-says-this", "n": 2},
+                        prev_hash=GENESIS_PREV_HASH, timestamp="t1").to_dict()
+    record["payload"] = {"x": EvilPayloadStr(), "n": EvilInt()}
+    with pytest.raises(ValueError):
+        SignedEvent.from_dict(record)
