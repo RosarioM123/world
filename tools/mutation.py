@@ -82,9 +82,7 @@ def _annotation_node_ids(tree: ast.AST) -> set[int]:
     skip: set[int] = set()
     for node in _preorder(tree):
         annotation = None
-        if isinstance(node, ast.AnnAssign):
-            annotation = node.annotation
-        elif isinstance(node, ast.arg):
+        if isinstance(node, (ast.AnnAssign, ast.arg)):
             annotation = node.annotation
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             annotation = node.returns
@@ -138,9 +136,7 @@ def _sites(tree: ast.AST, source: str) -> list[Mutant]:
                     f"{'Or' if isinstance(node.op, ast.And) else 'And'}",
                 )
             )
-        elif isinstance(node, ast.UnaryOp) and isinstance(
-            node.op, (ast.Not, ast.USub)
-        ):
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.Not, ast.USub)):
             sites.append(
                 Mutant(
                     len(sites),
@@ -232,12 +228,10 @@ class _Apply(ast.NodeTransformer):
         return node
 
     def visit_Constant(self, node: ast.Constant) -> ast.AST:
-        if isinstance(node.value, bool):
-            if self._hit(node):
-                node.value = not node.value
-        elif isinstance(node.value, int):
-            if self._hit(node):
-                node.value = node.value + 1
+        if isinstance(node.value, bool) and self._hit(node):
+            node.value = not node.value
+        elif isinstance(node.value, int) and self._hit(node):
+            node.value = node.value + 1
         return node
 
 
@@ -294,6 +288,7 @@ def run_mutants(
                         "--no-cov",
                     ],
                     cwd=repo,
+                    check=False,
                     env=env,
                     capture_output=True,
                     text=True,
@@ -305,9 +300,7 @@ def run_mutants(
             except subprocess.TimeoutExpired:
                 killed = True
                 detail = f"timeout after {timeout}s (counted killed)"
-            results.append(
-                {**asdict(mutant), "killed": killed, "detail": detail}
-            )
+            results.append({**asdict(mutant), "killed": killed, "detail": detail})
     killed_count = sum(1 for result in results if result["killed"])
     return {
         "module": str(module),

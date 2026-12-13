@@ -22,8 +22,9 @@ runs are reproducible from the recorded seed alone.
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 from world.actors import Actor, ActorRegistry, Role
 from world.core import World
@@ -62,9 +63,7 @@ def _roundtrip_check(parse: Callable[[Any], Any]) -> Callable[[Any], None]:
         first = parsed.to_dict()
         second = parse(copy.deepcopy(first)).to_dict()
         if first != second:
-            raise AssertionError(
-                f"round-trip drift: {first!r} re-parses to {second!r}"
-            )
+            raise AssertionError(f"round-trip drift: {first!r} re-parses to {second!r}")
 
     return check
 

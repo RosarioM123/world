@@ -26,8 +26,8 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fuzz.mutator import mutate  # noqa: E402
-from fuzz.targets import ALLOWED_EXCEPTIONS, Target, all_targets  # noqa: E402
+from fuzz.mutator import mutate
+from fuzz.targets import ALLOWED_EXCEPTIONS, Target, all_targets
 
 
 def run_target(

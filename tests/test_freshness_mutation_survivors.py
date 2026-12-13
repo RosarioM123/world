@@ -48,9 +48,7 @@ def test_naive_now_rejected_even_with_tzinfo_shell():
             return None
 
     with pytest.raises(ValueError, match="UTC offset"):
-        freshness.evidence_freshness(
-            state, now=datetime(2026, 12, 13, tzinfo=Shell())
-        )
+        freshness.evidence_freshness(state, now=datetime(2026, 12, 13, tzinfo=Shell()))
 
 
 def test_max_age_zero_and_negative_bounds():
@@ -103,9 +101,7 @@ def test_dead_claims_do_not_trigger_on_their_own():
 def test_decision_with_no_basis_does_not_trigger():
     # Kills `not cited and not decision.claim_ids` mutants: a
     # decision with no recorded basis is owned by support checks.
-    state = AgentState(
-        objective="x", decisions=[Decision(text="d", id="d1")]
-    )
+    state = AgentState(objective="x", decisions=[Decision(text="d", id="d1")])
     assert _triggers(state) == []
 
 
@@ -139,9 +135,7 @@ def test_decision_on_dead_claim_with_fresh_direct_support_triggers():
                 evidence_ids=["e1"],
             )
         ],
-        decisions=[
-            Decision(text="d", id="d1", evidence_ids=["e1"], claim_ids=["c1"])
-        ],
+        decisions=[Decision(text="d", id="d1", evidence_ids=["e1"], claim_ids=["c1"])],
     )
     triggers = _triggers(state)
     assert [t["subject_kind"] for t in triggers] == ["decision"]
@@ -185,9 +179,7 @@ def test_assumption_stale_and_invalidated():
     active = AgentState(
         objective="x",
         evidence=[_ev("e1")],
-        assumptions=[
-            Assumption(text="a", id="a1", status="active", validated_by="e1")
-        ],
+        assumptions=[Assumption(text="a", id="a1", status="active", validated_by="e1")],
     )
     assert _triggers(active) == []
 

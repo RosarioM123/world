@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 
-from mutation import apply_mutant, enumerate_mutants  # noqa: E402
+from mutation import apply_mutant, enumerate_mutants
 
 SOURCE = "def f(a, b):\n    if not a and b < 3:\n        return a + 1\n    return -b\n"
 

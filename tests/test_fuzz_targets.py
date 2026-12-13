@@ -17,10 +17,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fuzz.mutator import mutate  # noqa: E402
-from fuzz.run_fuzz import run_target  # noqa: E402
-from fuzz.targets import all_targets  # noqa: E402
-from world import World  # noqa: E402
+from fuzz.mutator import mutate
+from fuzz.run_fuzz import run_target
+from fuzz.targets import all_targets
+from world import World
 
 SEED = 20261213
 ITERATIONS = 800
