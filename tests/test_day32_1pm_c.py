@@ -14,6 +14,8 @@ from world.handoff import (
     Evidence,
     Source,
     VerificationResult,
+    packet_from_state,
+    render_packet_text,
     save_state,
 )
 from world.provenance import unsupported_conclusions
@@ -299,3 +301,26 @@ def test_validate_dataset_reports_mutated_shapes_without_crashing():
         assert problems, (field_name, value)
         with pytest.raises((TypeError, ValueError)):
             dataset_fingerprint([task])
+
+
+# Bug 8: lone surrogates passed packet_from_state, project_state,
+# and render_packet_text (validate_state rejects them, the reading
+# views did not), then crashed UTF-8 encoding of the packet a
+# successor receives; content_hash_for raised a raw
+# UnicodeEncodeError instead of a clean ValueError.
+def test_surrogate_text_rejected_at_handoff_boundaries():
+    from world.handoff import content_hash_for, project_state
+
+    state = AgentState(objective="bad\ud800")
+    with pytest.raises(ValueError, match="surrogate"):
+        packet_from_state(state, state_version=1)
+    with pytest.raises(ValueError, match="surrogate"):
+        project_state(state)
+    with pytest.raises(ValueError, match="surrogate"):
+        render_packet_text({"objective": "bad\ud800"})
+    with pytest.raises(ValueError, match="surrogate"):
+        packet_from_state(
+            AgentState(objective="o"), state_version=1, world_name="w\ud800"
+        )
+    with pytest.raises(ValueError, match="surrogate"):
+        content_hash_for("bad\ud800")

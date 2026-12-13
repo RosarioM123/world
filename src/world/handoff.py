@@ -100,6 +100,37 @@ VERIFICATION_OUTCOMES = ("passed", "failed")
 _SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 
 
+def _require_no_surrogates(value: Any, label: str) -> None:
+    """Reject lone surrogates anywhere in a nested JSON-shaped value.
+
+    validate_state rejects them in stored state, but the reading
+    views (packet, projection, rendered text) accepted them and
+    then crashed UTF-8 encoding of what a successor receives.
+    Iterative with a seen set, so a cyclic hand-built packet
+    cannot hang the check.
+    """
+    seen: set[int] = set()
+    stack: list[Any] = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, str):
+            try:
+                node.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError(f"{label} must not contain lone surrogates") from None
+        elif isinstance(node, dict):
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+            stack.extend(node.keys())
+            stack.extend(node.values())
+        elif isinstance(node, (list, tuple)):
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+            stack.extend(node)
+
+
 def content_hash_for(content: str | bytes) -> str:
     """SHA-256 hex digest of source or artifact content.
 
@@ -111,6 +142,7 @@ def content_hash_for(content: str | bytes) -> str:
     about any claim the content supports.
     """
     if isinstance(content, str):
+        _require_no_surrogates(content, "content")
         data = content.encode("utf-8")
     elif isinstance(content, bytes):
         data = content
@@ -1642,6 +1674,7 @@ def project_state(state: AgentState) -> AgentState:
     if not isinstance(state, AgentState):
         raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
     _require_str_list_fields(state)
+    _require_no_surrogates(state.to_dict(), "state")
     from copy import deepcopy
 
     decisions: list[Decision] = []
@@ -2055,6 +2088,8 @@ def packet_from_state(
     # revalidates every record field (types and enum values)
     # without imposing referential rules a reading view tolerates.
     _require_roundtrip(state)
+    _require_no_surrogates(state.to_dict(), "state")
+    _require_no_surrogates(world_name, "world_name")
     # Duplicate ids collapse in the by-id maps below and in the
     # dependencies section: a blocked t1 next to a done t1 read as
     # done, and two sources sharing s1 let a citation resolve to
@@ -2109,6 +2144,10 @@ def packet_from_state(
             for field_name in ("actor", "note"):
                 if field_name in row and not isinstance(row[field_name], str):
                     raise TypeError(f"rejected row {field_name} must be a string")
+                if field_name in row:
+                    _require_no_surrogates(
+                        row[field_name], f"rejected row {field_name}"
+                    )
     if transactions is not None:
         if isinstance(transactions, (str, bytes)) or not isinstance(
             transactions, (list, tuple)
@@ -2541,6 +2580,7 @@ def render_packet_text(packet: dict[str, Any]) -> str:
     """
     if not isinstance(packet, dict):
         raise TypeError(f"packet must be a dict, got {type(packet).__name__}")
+    _require_no_surrogates(packet, "packet")
 
     def esc_text(value: str) -> str:
         return value.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
