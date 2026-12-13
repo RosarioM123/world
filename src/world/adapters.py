@@ -40,6 +40,12 @@ from .core import ConflictError, World, _deepcopy_state
 __all__ = ["LangGraphCheckpointer", "LettaMemoryAdapter"]
 
 _CHECKPOINT_KEY = "langgraph_checkpoints"
+# Pending writes live beside the lineages under a key no thread
+# id can collide with (ids never contain NUL): real LangGraph
+# saves checkpoints on a background executor, so put_writes can
+# arrive before its checkpoint put lands, and InMemorySaver
+# holds such writes separately from checkpoint records.
+_PENDING_KEY = "\x00pending_writes"
 _BLOCK_KEY = "letta_memory_blocks"
 _MAX_WRITE_ATTEMPTS = 8
 # Mirrors langgraph-checkpoint WRITES_IDX_MAP (4.3.2, inspected
@@ -322,6 +328,51 @@ def _validate_pending_writes(writes: Any, thread_id: str) -> list[dict[str, Any]
     return writes
 
 
+def _merged_pending(
+    record: dict[str, Any], pending: list[dict[str, Any]] | None
+) -> list[dict[str, Any]]:
+    """Legacy in-record writes merged with the pending map bucket."""
+    merged = list(record.get("pending_writes", []))
+    if pending:
+        _merge_writes(merged, _deepcopy_state(pending))
+    return merged
+
+
+def _pending_map(section: dict[str, Any]) -> dict[str, Any]:
+    """Validated pending-writes map: lineage key to checkpoint id to writes."""
+    pending = section.get(_PENDING_KEY, {})
+    if not isinstance(pending, dict):
+        raise TypeError("malformed pending writes in checkpoint section")
+    for lineage_key, buckets in pending.items():
+        thread_id, _ = _split_section_key(lineage_key)
+        if not isinstance(buckets, dict):
+            raise TypeError("malformed pending writes in checkpoint section")
+        for checkpoint_id, writes in buckets.items():
+            try:
+                _require_id(checkpoint_id, "checkpoint id")
+            except (TypeError, ValueError):
+                raise TypeError(
+                    "malformed pending writes in checkpoint section"
+                ) from None
+            _validate_pending_writes(writes, thread_id)
+    return pending
+
+
+def _merge_writes(
+    existing: list[dict[str, Any]], prepared: list[dict[str, Any]]
+) -> None:
+    by_key = {(w["task_id"], w["idx"]): w for w in existing}
+    for write in prepared:
+        wkey = (write["task_id"], write["idx"])
+        if write["idx"] >= 0 and wkey in by_key:
+            continue
+        if wkey in by_key:
+            existing[existing.index(by_key[wkey])] = write
+        else:
+            existing.append(write)
+        by_key[wkey] = write
+
+
 def _validate_records(records: Any, thread_id: str) -> list[dict[str, Any]]:
     if not isinstance(records, list):
         raise TypeError(f"checkpoints for thread {thread_id!r} are not a list")
@@ -570,24 +621,14 @@ class LangGraphCheckpointer:
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
             key = _section_key(thread_id, checkpoint_ns)
-            records = _validate_records(section.get(key, []), thread_id)
-            for record in records:
-                if record["checkpoint"].get("id") == checkpoint_id:
-                    existing = record.setdefault("pending_writes", [])
-                    by_key = {(w["task_id"], w["idx"]): w for w in existing}
-                    for write in prepared:
-                        wkey = (write["task_id"], write["idx"])
-                        if write["idx"] >= 0 and wkey in by_key:
-                            continue
-                        if wkey in by_key:
-                            existing[existing.index(by_key[wkey])] = write
-                        else:
-                            existing.append(write)
-                        by_key[wkey] = write
-                    return section, None
-            raise ValueError(
-                f"checkpoint {checkpoint_id!r} does not exist in thread {thread_id!r}"
-            )
+            if key in section:
+                _validate_records(section[key], thread_id)
+            pending = _pending_map(section)
+            buckets = pending.setdefault(key, {})
+            existing = buckets.setdefault(checkpoint_id, [])
+            _merge_writes(existing, prepared)
+            section[_PENDING_KEY] = pending
+            return section, None
 
         _mutate_section(
             self._world,
@@ -597,10 +638,14 @@ class LangGraphCheckpointer:
             change,
         )
 
-    def _records(self, thread_id: str, checkpoint_ns: str = "") -> list[dict[str, Any]]:
+    def _section(self) -> dict[str, Any]:
         section = self._world.state().get(_CHECKPOINT_KEY, {})
         if not isinstance(section, dict):
             raise TypeError(f"document key {_CHECKPOINT_KEY!r} is not a mapping")
+        return section
+
+    def _records(self, thread_id: str, checkpoint_ns: str = "") -> list[dict[str, Any]]:
+        section = self._section()
         key = _section_key(thread_id, checkpoint_ns)
         return _validate_records(section.get(key, []), thread_id)
 
@@ -610,6 +655,7 @@ class LangGraphCheckpointer:
         records: list[dict[str, Any]],
         index: int,
         checkpoint_ns: str = "",
+        pending: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         record = records[index]
         checkpoint_id = record["checkpoint"].get("id")
@@ -632,7 +678,7 @@ class LangGraphCheckpointer:
             "pending_writes": [
                 [write["task_id"], write["channel"], _deepcopy_state(write["value"])]
                 for write in sorted(
-                    record.get("pending_writes", []),
+                    _merged_pending(record, pending),
                     key=lambda w: (w["task_path"], w["task_id"], w["idx"]),
                 )
             ],
@@ -647,14 +693,26 @@ class LangGraphCheckpointer:
             # id read as absent on an empty thread and raised on a
             # nonempty one.
             _require_id(wanted, "config checkpoint_id")
-        records = self._records(thread_id, checkpoint_ns)
+        section = self._section()
+        key = _section_key(thread_id, checkpoint_ns)
+        records = _validate_records(section.get(key, []), thread_id)
         if not records:
             return None
+        buckets = _pending_map(section).get(key, {})
+
+        def pending_for(index: int) -> list[dict[str, Any]]:
+            return buckets.get(records[index]["checkpoint"]["id"], [])
+
         if wanted is None:
-            return self._tuple(thread_id, records, len(records) - 1, checkpoint_ns)
+            index = len(records) - 1
+            return self._tuple(
+                thread_id, records, index, checkpoint_ns, pending_for(index)
+            )
         for index, record in enumerate(records):
             if record["checkpoint"].get("id") == wanted:
-                return self._tuple(thread_id, records, index, checkpoint_ns)
+                return self._tuple(
+                    thread_id, records, index, checkpoint_ns, pending_for(index)
+                )
         return None
 
     def list(
@@ -698,6 +756,8 @@ class LangGraphCheckpointer:
         if config is None:
             lineages = []
             for key in sorted(section):
+                if key == _PENDING_KEY:
+                    continue
                 thread_id, checkpoint_ns = _split_section_key(key)
                 # A stored key no config can address (empty thread,
                 # NUL inside the namespace, or a trailing separator
@@ -724,11 +784,12 @@ class LangGraphCheckpointer:
         wanted_id = None
         if config is not None:
             wanted_id = _configurable(config).get("checkpoint_id")
+        pending = _pending_map(section)
         snapshot: list[dict[str, Any]] = []
         for thread_id, checkpoint_ns in lineages:
-            records = _validate_records(
-                section.get(_section_key(thread_id, checkpoint_ns), []), thread_id
-            )
+            lineage_key = _section_key(thread_id, checkpoint_ns)
+            records = _validate_records(section.get(lineage_key, []), thread_id)
+            buckets = pending.get(lineage_key, {})
             for index in range(len(records) - 1, -1, -1):
                 record = records[index]
                 checkpoint_id = record["checkpoint"].get("id")
@@ -746,7 +807,15 @@ class LangGraphCheckpointer:
                         continue
                 if limit is not None and len(snapshot) >= limit:
                     return iter(snapshot)
-                snapshot.append(self._tuple(thread_id, records, index, checkpoint_ns))
+                snapshot.append(
+                    self._tuple(
+                        thread_id,
+                        records,
+                        index,
+                        checkpoint_ns,
+                        buckets.get(checkpoint_id, []),
+                    )
+                )
         return iter(snapshot)
 
     def delete_thread(self, thread_id: str) -> None:
@@ -756,8 +825,16 @@ class LangGraphCheckpointer:
             # Deleting a thread removes every namespace lineage
             # under it, not only the default namespace.
             prefix = f"{thread_id}\x00"
-            for key in [k for k in section if k == thread_id or k.startswith(prefix)]:
+            keys = [k for k in section if k == thread_id or k.startswith(prefix)]
+            for key in keys:
                 section.pop(key, None)
+            pending = _pending_map(section)
+            for key in [k for k in pending if k == thread_id or k.startswith(prefix)]:
+                pending.pop(key, None)
+            if pending:
+                section[_PENDING_KEY] = pending
+            else:
+                section.pop(_PENDING_KEY, None)
             return section, None
 
         _mutate_section(
@@ -788,16 +865,21 @@ class LangGraphCheckpointer:
             if not keys:
                 raise ValueError(f"source thread {source_thread_id!r} does not exist")
             target_prefix = target_thread_id + chr(0)
+            pending = _pending_map(section)
             if any(
-                k == target_thread_id or k.startswith(target_prefix) for k in section
+                k == target_thread_id or k.startswith(target_prefix)
+                for k in list(section) + list(pending)
             ):
                 raise ValueError(f"target thread {target_thread_id!r} already exists")
             for key in keys:
                 _, checkpoint_ns = _split_section_key(key)
                 _validate_records(section[key], source_thread_id)
-                section[_section_key(target_thread_id, checkpoint_ns)] = (
-                    _deepcopy_state(section[key])
-                )
+                target_key = _section_key(target_thread_id, checkpoint_ns)
+                section[target_key] = _deepcopy_state(section[key])
+                if key in pending:
+                    pending[target_key] = _deepcopy_state(pending[key])
+            if pending:
+                section[_PENDING_KEY] = pending
             return section, None
 
         _mutate_section(
@@ -835,12 +917,14 @@ class LangGraphCheckpointer:
             _require_id(thread_id, "thread_id")
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
+            pending = _pending_map(section)
             for thread_id in thread_ids:
                 prefix = thread_id + chr(0)
                 keys = [k for k in section if k == thread_id or k.startswith(prefix)]
                 for key in keys:
                     if strategy == "delete":
                         section.pop(key, None)
+                        pending.pop(key, None)
                         continue
                     records = _validate_records(section[key], thread_id)
                     if len(records) <= 1:
@@ -850,6 +934,15 @@ class LangGraphCheckpointer:
                     kept = _deepcopy_state(records[-1])
                     kept["parent_checkpoint_id"] = None
                     section[key] = [kept]
+                    buckets = pending.get(key, {})
+                    kept_id = kept["checkpoint"]["id"]
+                    pending[key] = {
+                        cid: writes for cid, writes in buckets.items() if cid == kept_id
+                    }
+            if pending:
+                section[_PENDING_KEY] = pending
+            else:
+                section.pop(_PENDING_KEY, None)
             return section, None
 
         _mutate_section(
@@ -877,7 +970,10 @@ class LangGraphCheckpointer:
         wanted = set(run_ids)
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
+            pending = _pending_map(section)
             for key in list(section):
+                if key == _PENDING_KEY:
+                    continue
                 thread_id, _ = _split_section_key(key)
                 records = _validate_records(section[key], thread_id)
                 if not any(
@@ -905,6 +1001,16 @@ class LangGraphCheckpointer:
                     section[key] = kept_records
                 else:
                     section.pop(key, None)
+                buckets = pending.get(key, {})
+                pending[key] = {
+                    cid: writes for cid, writes in buckets.items() if cid in surviving
+                }
+                if not pending[key]:
+                    pending.pop(key, None)
+            if pending:
+                section[_PENDING_KEY] = pending
+            else:
+                section.pop(_PENDING_KEY, None)
             return section, None
 
         _mutate_section(

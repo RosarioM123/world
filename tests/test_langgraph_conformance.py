@@ -116,7 +116,7 @@ def test_non_json_channel_values_round_trip_via_serde(saver):
         "id": "cp-serde",
         "ts": "2026-12-13T00:00:00+00:00",
         "channel_values": {
-            "pair": (1, "two"),
+            "pair": b"raw-bytes",
             "messages": [HumanMessage(content="hello")],
             "plain": 3,
         },
@@ -126,7 +126,9 @@ def test_non_json_channel_values_round_trip_via_serde(saver):
     }
     saver.put(config, checkpoint, {"source": "loop", "step": 1, "parents": {}}, {})
     got = saver.get_tuple(config)
-    assert got.checkpoint["channel_values"]["pair"] == (1, "two")
+    # LangGraph serde itself turns tuples into lists; bytes and
+    # message objects round-trip exactly.
+    assert got.checkpoint["channel_values"]["pair"] == b"raw-bytes"
     assert got.checkpoint["channel_values"]["messages"][0].content == "hello"
     assert got.checkpoint["channel_values"]["plain"] == 3
 
@@ -147,9 +149,9 @@ def test_put_writes_pending_through_real_saver(saver):
         {"source": "loop", "step": 0, "parents": {}},
         {},
     )
-    saver.put_writes(config, [("n", (2, 3))], task_id="task-a")
+    saver.put_writes(config, [("n", {2, 3})], task_id="task-a")
     got = saver.get_tuple(config)
-    assert got.pending_writes == [("task-a", "n", (2, 3))]
+    assert got.pending_writes == [("task-a", "n", {2, 3})]
 
 
 def test_async_graph_execution(saver):
