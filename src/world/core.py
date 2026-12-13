@@ -2229,9 +2229,7 @@ class World:
         }
 
     @staticmethod
-    def _row_match_kind(
-        row: Any, prev_hash: str, seen_v2_only: bool
-    ) -> str | None:
+    def _row_match_kind(row: Any, prev_hash: str, seen_v2_only: bool) -> str | None:
         """Which hash scheme row content matches: "v2", "legacy", None.
 
         The stored hash column alone proves nothing: an attacker who
@@ -2737,17 +2735,61 @@ class World:
     # ------------------------------------------------------------------
 
     def _enc_aad(self, field: str, key_id: str) -> bytes:
-        # Bound to the persistent world_id, not the name: two
-        # worlds can share a name (different directories), and a
-        # name-bound envelope transplanted between them, escrowed
-        # key and all, used to decrypt. JSON list form keeps the
-        # field/key_id boundary unambiguous.
+        # v2 AAD, decrypt-only fallback: bound to the persistent
+        # world_id, not the name (two worlds can share a name, and
+        # a name-bound envelope transplanted between them used to
+        # decrypt), but the field is the dotted string, so nested
+        # a.b and a literal "a.b" key, and a list index and a
+        # numeric dict key, share one AAD and an envelope could be
+        # transplanted between those locations. Envelopes written
+        # before the structural binding still decrypt through this
+        # fallback, transplant weakness included; new envelopes
+        # use _enc_aad_structural and cannot pass this fallback
+        # because they were never authenticated under it.
         return (
             b"world-field-aad-v2:"
             + json.dumps(
                 [self._world_id, field, key_id], separators=(",", ":")
             ).encode()
         )
+
+    def _enc_aad_structural(
+        self, structural_path: tuple[str | int, ...], key_id: str
+    ) -> bytes:
+        # v3 AAD: the structural path, each element tagged as a
+        # dict key ("k") or a list index ("i"), so locations that
+        # spell the same dotted string authenticate differently.
+        tagged = [
+            ["i", part] if isinstance(part, int) else ["k", part]
+            for part in structural_path
+        ]
+        return (
+            b"world-field-aad-v3:"
+            + json.dumps(
+                [self._world_id, tagged, key_id], separators=(",", ":")
+            ).encode()
+        )
+
+    @staticmethod
+    def _structural_path(doc: Any, field: str) -> tuple[str | int, ...]:
+        """Structural path of a resolved dot field in ``doc``.
+
+        The caller has already resolved the field, so every part
+        exists; a part traversing a list is an int index, a part
+        traversing a dict is the string key, even when the key is
+        numeric.
+        """
+        parts: list[str | int] = []
+        cur = doc
+        for part in field.split("."):
+            if isinstance(cur, list):
+                idx = int(part)
+                parts.append(idx)
+                cur = cur[idx]
+            else:
+                parts.append(part)
+                cur = cur[part]
+        return tuple(parts)
 
     @staticmethod
     def _enc_aad_legacy(name: str, field: str, key_id: str) -> bytes:
@@ -2830,7 +2872,9 @@ class World:
                 continue
             data_key = secrets.token_bytes(32)
             key_id = secrets.token_hex(8)
-            aad = self._enc_aad(field, key_id)
+            aad = self._enc_aad_structural(
+                self._structural_path(new_state, field), key_id
+            )
             env = _fieldcrypto.encrypt(data_key, _fieldcrypto.encode_value(value), aad)
             env["key_id"] = key_id
             env["key_fp"] = _fieldcrypto.key_fingerprint(data_key)
@@ -3117,11 +3161,11 @@ class World:
         # as before. The root itself is never treated as an envelope:
         # the recursive walk iterated its items, so the stack starts
         # with the root's children.
-        stack: list[tuple[Any, Any, Any, str]] = [
-            (out, k, v, str(k)) for k, v in reversed(list(out.items()))
+        stack: list[tuple[Any, Any, Any, str, tuple[str | int, ...]]] = [
+            (out, k, v, str(k), (str(k),)) for k, v in reversed(list(out.items()))
         ]
         while stack:
-            parent, key, node, path = stack.pop()
+            parent, key, node, path, structural = stack.pop()
             if _fieldcrypto.is_envelope(node):
                 shape_error = _envelope_shape_error(node)
                 if shape_error is not None or not _fieldcrypto.is_full_envelope(node):
@@ -3145,34 +3189,36 @@ class World:
                         f"field {path!r}: envelope key_fp does not match "
                         "the unwrapped data key"
                     )
-                try:
-                    raw = _fieldcrypto.decrypt(
-                        data_key, node, self._enc_aad(path, key_id)
-                    )
-                except _fieldcrypto.DecryptionError:
-                    # Legacy name-bound envelopes (written before
-                    # the world_id binding) still decrypt in their
-                    # original world. A new envelope cannot pass
-                    # this fallback in a same-named foreign world:
-                    # it was authenticated under the world_id AAD,
-                    # so the legacy AAD fails its tag check.
+                raw = None
+                # Newest binding first: structural path (v3), then
+                # the dotted-string world_id AAD (v2), then the
+                # legacy name-bound AAD. Each fallback only
+                # authenticates envelopes actually written under
+                # it, so a v3 envelope transplanted to a location
+                # with the same dotted spelling fails every form.
+                for aad in (
+                    self._enc_aad_structural(structural, key_id),
+                    self._enc_aad(path, key_id),
+                    self._enc_aad_legacy(self._name, path, key_id),
+                ):
                     try:
-                        raw = _fieldcrypto.decrypt(
-                            data_key,
-                            node,
-                            self._enc_aad_legacy(self._name, path, key_id),
-                        )
-                    except _fieldcrypto.DecryptionError as e:
-                        raise _fieldcrypto.DecryptionError(
-                            f"field {path!r}: {e}"
-                        ) from e
+                        raw = _fieldcrypto.decrypt(data_key, node, aad)
+                        break
+                    except _fieldcrypto.DecryptionError:
+                        continue
+                if raw is None:
+                    raise _fieldcrypto.DecryptionError(
+                        f"field {path!r}: envelope authentication failed "
+                        "(wrong master key, wrong world, or transplanted "
+                        "from another field location)"
+                    )
                 parent[key] = _fieldcrypto.decode_value(raw)
             elif isinstance(node, dict):
                 for k, v in reversed(list(node.items())):
-                    stack.append((node, k, v, f"{path}.{k}"))
+                    stack.append((node, k, v, f"{path}.{k}", structural + (str(k),)))
             elif isinstance(node, list):
                 for i in reversed(range(len(node))):
-                    stack.append((node, i, node[i], f"{path}.{i}"))
+                    stack.append((node, i, node[i], f"{path}.{i}", structural + (i,)))
         return out
 
     def _envelope_at(self, seq: int, field: str) -> tuple[dict, str]:
