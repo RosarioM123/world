@@ -188,6 +188,18 @@ def import_transcript(work: World, text: str, *, actor: str | None = None) -> in
         # Validated here, not only inside update(): an empty
         # transcript returns early and used to accept any actor.
         raise TypeError(f"actor must be a string or None, got {type(actor).__name__}")
+    # Lone surrogates cannot be encoded as UTF-8: in the text they
+    # crashed the idempotency-key hash with a raw
+    # UnicodeEncodeError, and a surrogate actor was accepted
+    # whenever the transcript parsed to zero items and returned
+    # before update() could reject it.
+    for label, value in (("text", text), ("actor", actor)):
+        if value is None:
+            continue
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError(f"{label} must not contain lone surrogates") from None
     from world_engine.ingestion.transcript import parse_transcript
 
     items = parse_transcript(text)

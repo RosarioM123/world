@@ -207,3 +207,17 @@ def test_transcript_restore_after_partial_deletion_preserves_order(world):
         "second decision here.",
         "third decision here.",
     ]
+
+
+def test_transcript_lone_surrogates_raise_clean_value_error(world):
+    from world.producers.transcript import import_transcript
+
+    with pytest.raises(ValueError, match="surrogates"):
+        import_transcript(world, "Agent A: Decision: we will ship \ud800 today.")
+    assert world.version == 0
+    # Actor validation must not depend on whether the transcript
+    # happens to parse to zero items.
+    with pytest.raises(ValueError, match="surrogates"):
+        import_transcript(world, "hi", actor="\ud800")
+    with pytest.raises(ValueError, match="surrogates"):
+        import_transcript(world, "Agent A: Decision: ship it.", actor="\ud800")
