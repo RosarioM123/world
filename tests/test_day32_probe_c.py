@@ -445,3 +445,25 @@ def test_checkpoint_list_is_a_consistent_snapshot(tmp_path):
         (x["config"]["configurable"]["thread_id"], x["checkpoint"]["id"])
         for x in listed_all
     ] == [("t", "a")]
+
+
+def test_transcript_restore_order_with_duplicate_line(tmp_path):
+    from world.core import World
+    from world.producers.transcript import import_transcript
+
+    world = World("w", dir=str(tmp_path))
+    text = (
+        "Alice: Decision: we will ship it.\n"
+        "Alice: Decision: we will hire two engineers.\n"
+        "Alice: Decision: we will ship it.\n"
+    )
+    import_transcript(world, text, actor="imp")
+    state = world.state()
+    state["transcript"]["decisions"].pop(0)
+    world.update(state, actor="editor", note="delete first")
+    import_transcript(world, text, actor="imp")
+    assert [e["text"] for e in world.state()["transcript"]["decisions"]] == [
+        "we will ship it.",
+        "we will hire two engineers.",
+        "we will ship it.",
+    ]
