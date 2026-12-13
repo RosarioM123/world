@@ -184,6 +184,19 @@ def _require_str(value: Any, label: str) -> str:
     return value
 
 
+def _recheck_permission(
+    registry: ActorRegistry | None, actor: str, permission: Permission
+) -> None:
+    """Re-run a permission gate after a caller callback.
+
+    The check, lookup, and receipt-store callbacks can revoke
+    the acting actor mid-call; the gate at entry would still
+    let the write land under a revoked identity.
+    """
+    if registry is not None:
+        registry.require(actor, permission)
+
+
 #: Integers beyond this many bits cannot be rendered by the
 #: standard JSON encoder under the interpreter digit limit, so a
 #: payload carrying one could be proposed but never canonically
@@ -1106,6 +1119,7 @@ def record_observation(
         raise TransactionError("receipt carries no outcome beyond its idempotency key")
     _check_existing_receipt(current, receipt)
     _check_receipt_store_conflict(receipt, receipt_store)
+    _recheck_permission(registry, actor, Permission.EXECUTE)
     # Record in the store BEFORE the transition: if the store
     # write fails, the transaction is untouched and the caller can
     # retry; the old order left the transaction observed with no
@@ -1114,6 +1128,7 @@ def record_observation(
     # that reconciliation can pick up. Pre-validation above keeps
     # a rejected observation from planting its receipt.
     _record_receipt_store(receipt, receipt_store)
+    _recheck_permission(registry, actor, Permission.EXECUTE)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
         # Pin the attempt, allowing only a flag raised during
@@ -1219,6 +1234,7 @@ def verify(
         raise TypeError(
             f"verification check must return a bool, got {type(ok).__name__}"
         )
+    _recheck_permission(registry, actor, Permission.VERIFY)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
         if (
@@ -1406,6 +1422,7 @@ def reconcile(
             )
 
     def flag_pinned(reason: str) -> None:
+        _recheck_permission(registry, actor, Permission.EXECUTE)
         if registry is not None:
             registry.require(actor, Permission.VERIFY)
 
@@ -1434,6 +1451,7 @@ def reconcile(
     except Exception:  # noqa: BLE001 - any lookup failure means unknown
         flag_pinned("reconciliation lookup failed; outcome unknown")
         return "unknown"
+    _recheck_permission(registry, actor, Permission.EXECUTE)
     existing_receipt = current.get("receipt")
     if receipt is None and receipt_store is not None:
         get = getattr(receipt_store, "get", None)
@@ -1449,6 +1467,7 @@ def reconcile(
                 "receipt store holds a malformed receipt for this "
                 "idempotency key; original preserved"
             ) from exc
+        _recheck_permission(registry, actor, Permission.EXECUTE)
     if receipt is not None:
         try:
             receipt = _strict_json_copy(receipt, "receipt")
@@ -1470,9 +1489,11 @@ def reconcile(
                 )
                 return "unknown"
         _check_receipt_store_conflict(receipt, receipt_store)
+        _recheck_permission(registry, actor, Permission.EXECUTE)
         # Store first, as in record_observation: a store failure
         # leaves the transaction executing for a clean retry.
         _record_receipt_store(receipt, receipt_store)
+        _recheck_permission(registry, actor, Permission.EXECUTE)
 
         def found(record: dict[str, Any]) -> dict[str, Any]:
             # A flag raised during the lookup does not block the
