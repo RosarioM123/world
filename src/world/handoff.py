@@ -723,6 +723,11 @@ class VerificationResult:
             # cleared an unnamed failure in provenance, settling
             # support on a check nobody can name or rerun.
             raise ValueError("check must be a nonempty check name")
+        if self.check != self.check.strip():
+            # A padded check name is a different check identity: a
+            # padded pass never cleared the failure it claimed to
+            # re-verify.
+            raise ValueError("check must not be whitespace-padded")
         _require_str_field(self.outcome, "outcome")
         if self.outcome not in VERIFICATION_OUTCOMES:
             raise ValueError(

@@ -413,3 +413,16 @@ def test_import_empty_transcript_validates_existing_bucket(world):
         import_transcript(world, "")
     with pytest.raises(TypeError, match="transcript bucket"):
         import_transcript(world, "   \n  ")
+
+
+# Bug 12: a whitespace-padded verification check name (" hash ")
+# was a different check from "hash", so a padded pass never cleared
+# the failure it claimed to re-verify.
+def test_verification_check_name_must_not_be_padded():
+    with pytest.raises(ValueError, match="check"):
+        VerificationResult(
+            subject_id="e1",
+            subject_kind="evidence",
+            check=" hash ",
+            outcome="passed",
+        )
