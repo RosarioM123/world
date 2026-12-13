@@ -1032,6 +1032,8 @@ def _validate_write_metadata(
     _require_optional_int(expected_version, "expected_version")
     _require_optional_str(idempotency_key, "idempotency_key")
     if actor is not None:
+        if not actor:
+            raise ValueError("actor must not be empty")
         _reject_surrogates(actor, "actor")
     _reject_surrogates(note, "note")
     if idempotency_key is not None:

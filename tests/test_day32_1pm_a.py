@@ -305,3 +305,16 @@ def test_world_db_path_directory_or_symlink_refused(tmp_path):
         World("linkworld", dir=str(tmp_path))
     assert victim.read_text() == "hello"
     assert stat.S_IMODE(victim.stat().st_mode) == 0o644
+
+
+def test_empty_actor_rejected(tmp_path):
+    w = World("w", dir=str(tmp_path))
+    # Empty actor stored blank attribution distinct from None;
+    # every other identity label (kid, checkpoint, server actor,
+    # idempotency key) already refuses empty.
+    with pytest.raises(ValueError, match="actor must not be empty"):
+        w.update({"a": 1}, actor="")
+    with pytest.raises(ValueError, match="actor must not be empty"):
+        w.update_many([{"a": 1}], actor="")
+    assert w.history() == []
+    assert w.update({"a": 1}, actor=None) == 1
