@@ -458,6 +458,116 @@ class InMemoryReceiptStore:
             return len(self._receipts)
 
 
+# Stored-row reads go through typeof() and CAST(... AS BLOB) so a
+# row holding invalid UTF-8 text, a BLOB, or a NULL surfaces as
+# bytes this module can reject cleanly, instead of sqlite3 raising
+# a raw OperationalError while decoding the column. The CASE keeps
+# a TEXT/BLOB recorded_at from being decoded at all; only numeric
+# timestamps come back as numbers.
+_ROW_SELECT = (
+    "SELECT typeof(idempotency_key), CAST(idempotency_key AS BLOB), "
+    "typeof(receipt_json), CAST(receipt_json AS BLOB), "
+    "typeof(recorded_at), "
+    "CASE WHEN typeof(recorded_at) IN ('real', 'integer') "
+    "THEN recorded_at END FROM receipts"
+)
+_ROW_METADATA_SELECT = (
+    "SELECT typeof(idempotency_key), CAST(idempotency_key AS BLOB), "
+    "typeof(recorded_at), "
+    "CASE WHEN typeof(recorded_at) IN ('real', 'integer') "
+    "THEN recorded_at END FROM receipts"
+)
+
+
+def _decode_stored_text(raw: Any, type_name: Any, label: str) -> str:
+    if type_name != "text" or not isinstance(raw, (bytes, bytearray)):
+        raise ValueError(  # noqa: TRY004 - corrupt stored value
+            f"corrupt receipt row: {label} is {type_name}, not text"
+        )
+    try:
+        return bytes(raw).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(
+            f"corrupt receipt row: {label} is not valid UTF-8"
+        ) from exc
+
+
+def _validate_stored_key(key_type: Any, key_raw: Any) -> str:
+    key = _decode_stored_text(key_raw, key_type, "idempotency_key")
+    try:
+        return _validate_lookup_key(key)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"corrupt receipt row for key {key!r}: {exc}") from exc
+
+
+def _validate_stored_recorded_at(
+    key: str, recorded_type: Any, recorded_at: Any
+) -> None:
+    # A TEXT recorded_at compares greater than every number in
+    # SQLite and Inf greater than every prune timestamp, so either
+    # is prune-immune evidence that can never be retired. Only a
+    # finite number is a timestamp this store could have written.
+    if recorded_type not in ("real", "integer") or not isinstance(
+        recorded_at, (int, float)
+    ):
+        raise ValueError(
+            f"corrupt receipt row for key {key!r}: "
+            f"recorded_at is {recorded_type}, not a number"
+        )
+    if isinstance(recorded_at, float) and not math.isfinite(recorded_at):
+        raise ValueError(
+            f"corrupt receipt row for key {key!r}: recorded_at is not finite"
+        )
+
+
+def _validate_stored_row(row: tuple[Any, ...]) -> tuple[str, dict[str, Any]]:
+    """Validate one stored row tuple from _ROW_SELECT.
+
+    A NULL or BLOB primary key is counted by COUNT(*) but can
+    never be found by a text-key lookup, so the receipt it carries
+    is invisible evidence and a later record for its embedded key
+    duplicates instead of conflicting. Every column is checked the
+    same way on open and on read, so corrupt rows fail closed with
+    a clean ValueError instead of being miscounted, missed, or
+    left prune-immune.
+    """
+    key_type, key_raw, json_type, json_raw, recorded_type, recorded_at = row
+    key = _validate_stored_key(key_type, key_raw)
+    _validate_stored_recorded_at(key, recorded_type, recorded_at)
+    if json_type != "text" or not isinstance(json_raw, (bytes, bytearray)):
+        raise ValueError(  # noqa: TRY004 - corrupt stored value
+            f"corrupt receipt row for key {key!r}: "
+            f"receipt_json is {json_type}, not text"
+        )
+    try:
+        raw = bytes(json_raw).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(
+            f"corrupt receipt row for key {key!r}: "
+            "receipt_json is not valid UTF-8"
+        ) from exc
+    try:
+        parsed = _parse_receipt_json(raw)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(
+            f"corrupt receipt row for key {key!r}: {exc}"
+        ) from exc
+    if not isinstance(parsed, dict):
+        raise ValueError(  # noqa: TRY004 - corrupt stored value
+            f"corrupt receipt row for key {key!r}: receipt is not a mapping"
+        )
+    try:
+        embedded_key = _validate_receipt(parsed)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"corrupt receipt row for key {key!r}: {exc}") from exc
+    if embedded_key != key:
+        raise ValueError(
+            f"corrupt receipt row for key {key!r}: "
+            f"embedded idempotency_key is {embedded_key!r}"
+        )
+    return key, parsed
+
+
 class SqliteReceiptStore:
     """Receipt store durable on disk (SQLite, standard library only).
 
@@ -481,7 +591,10 @@ class SqliteReceiptStore:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute(
             "CREATE TABLE IF NOT EXISTS receipts ("
-            "idempotency_key TEXT PRIMARY KEY, "
+            # NOT NULL explicitly: a bare TEXT PRIMARY KEY in a
+            # rowid table still admits NULL keys, and each NULL row
+            # is invisible evidence no lookup can ever find.
+            "idempotency_key TEXT PRIMARY KEY NOT NULL, "
             "receipt_json TEXT NOT NULL, "
             "recorded_at REAL NOT NULL)"
         )
@@ -549,9 +662,11 @@ class SqliteReceiptStore:
         else:
             # receipt_json and recorded_at must be NOT NULL with no
             # default that could fabricate a row. The primary key
-            # column reports notnull=0 in SQLite unless declared
-            # explicitly, and the key constraint itself rejects
-            # NULL keys in a rowid table, so it is not required.
+            # column is not required to declare NOT NULL: tables
+            # created before it was declared report notnull=0, and
+            # rejecting them would strand valid receipts. NULL keys
+            # in such a table are caught by row validation below
+            # and on every later operation instead.
             for row in columns[1:]:
                 if row[3] != 1:
                     problems.append(f"column {row[1]} is nullable")
@@ -574,10 +689,51 @@ class SqliteReceiptStore:
             raise ValueError(
                 "incompatible receipts table schema: " + "; ".join(problems)
             )
+        # Schema shape does not make the rows evidence: a planted
+        # NULL/BLOB key, TEXT or Inf recorded_at, or invalid UTF-8
+        # body would otherwise be counted but invisible, or
+        # prune-immune, or explode as a raw decoding error on
+        # read. Validate every row at open, the same validation
+        # reads apply, and refuse to operate on corrupt evidence.
+        try:
+            self._validate_all_rows()
+        except BaseException:
+            self._conn.close()
+            self._closed = True
+            raise
 
     def _require_open(self) -> None:
         if self._closed:
             raise RuntimeError("receipt store is closed")
+
+    def _validate_all_rows(self) -> int:
+        """Validate every stored row; return the row count.
+
+        Caller holds the lock (or is __init__, before the store is
+        shared). Used at open, and by len/prune, which would
+        otherwise count or delete around corrupt evidence.
+        """
+        rows = self._conn.execute(_ROW_SELECT).fetchall()
+        for row in rows:
+            _validate_stored_row(row)
+        return len(rows)
+
+    def _check_row_metadata(self) -> None:
+        """Reject corrupt key/recorded_at metadata in any row.
+
+        Caller holds the lock. get/record check metadata for all
+        rows (keys and timestamps only, no body parsing) so a row
+        planted under a live handle with a NULL/BLOB key or a
+        TEXT/Inf recorded_at fails closed instead of staying
+        invisible while a duplicate receipt is recorded beside it.
+        The targeted row's body is validated in full by get, and
+        every body is validated at open and by len/prune.
+        """
+        for key_type, key_raw, recorded_type, recorded_at in self._conn.execute(
+            _ROW_METADATA_SELECT
+        ).fetchall():
+            key = _validate_stored_key(key_type, key_raw)
+            _validate_stored_recorded_at(key, recorded_type, recorded_at)
 
     def record(self, receipt: dict[str, Any]) -> dict[str, Any]:
         import sqlite3
@@ -592,6 +748,7 @@ class SqliteReceiptStore:
             # flag instead of leaking sqlite3.ProgrammingError from
             # a closed connection.
             self._require_open()
+            self._check_row_metadata()
             try:
                 self._conn.execute(
                     "INSERT INTO receipts VALUES (?, ?, ?)",
@@ -619,39 +776,18 @@ class SqliteReceiptStore:
         idempotency_key = _validate_lookup_key(idempotency_key)
         with self._lock:
             self._require_open()
+            self._check_row_metadata()
             row = self._conn.execute(
-                "SELECT receipt_json FROM receipts WHERE idempotency_key = ?",
+                _ROW_SELECT + " WHERE idempotency_key = ?",
                 (idempotency_key,),
             ).fetchone()
         if row is None:
             return None
-        raw = row[0]
-        if not isinstance(raw, str):
-            raise ValueError(  # noqa: TRY004 - corrupt stored value, not a caller type error
-                f"corrupt receipt row for key {idempotency_key!r}: not text"
-            )
-        try:
-            parsed = _parse_receipt_json(raw)
-        except (ValueError, RecursionError) as exc:
-            raise ValueError(
-                f"corrupt receipt row for key {idempotency_key!r}: {exc}"
-            ) from exc
-        if not isinstance(parsed, dict):
-            raise ValueError(  # noqa: TRY004 - corrupt stored value
-                f"corrupt receipt row for key {idempotency_key!r}: "
-                "receipt is not a mapping"
-            )
-        try:
-            embedded_key = _validate_receipt(parsed)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(
-                f"corrupt receipt row for key {idempotency_key!r}: {exc}"
-            ) from exc
-        if embedded_key != idempotency_key:
-            raise ValueError(
-                f"corrupt receipt row for key {idempotency_key!r}: "
-                f"embedded idempotency_key is {embedded_key!r}"
-            )
+        # Full validation of the targeted row, including UTF-8
+        # decoding this module controls, so a corrupt body is a
+        # clean corrupt-row ValueError, never a raw sqlite3
+        # decoding OperationalError.
+        _, parsed = _validate_stored_row(row)
         return parsed
 
     def lookup(self, idempotency_key: str) -> dict[str, Any] | None:
@@ -662,6 +798,10 @@ class SqliteReceiptStore:
         timestamp = _validate_prune_timestamp(timestamp)
         with self._lock:
             self._require_open()
+            # Validate before deleting anything: a corrupt row is
+            # prune-immune or would be silently destroyed, and
+            # either way pruning around it hides corrupt evidence.
+            self._validate_all_rows()
             cur = self._conn.execute(
                 "DELETE FROM receipts WHERE recorded_at < ?", (timestamp,)
             )
@@ -671,8 +811,9 @@ class SqliteReceiptStore:
     def __len__(self) -> int:
         with self._lock:
             self._require_open()
-            row = self._conn.execute("SELECT COUNT(*) FROM receipts").fetchone()
-        return int(row[0])
+            # COUNT(*) alone counts corrupt rows that no lookup
+            # can find; validate so the count is of real receipts.
+            return self._validate_all_rows()
 
     def close(self) -> None:
         """Close the store; harmless to call more than once.

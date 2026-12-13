@@ -233,3 +233,179 @@ def test_generated_columns_rejected_at_open(tmp_path, ddl):
     path = _plant_schema(tmp_path, ddl)
     with pytest.raises(ValueError, match="generated|hidden"):
         SqliteReceiptStore(path)
+
+
+# --- Bug 17: corrupt rows invisible, prune-immune, wrong error ----
+
+_OLD_SCHEMA = (
+    "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY, "
+    "receipt_json TEXT NOT NULL, recorded_at REAL NOT NULL)"
+)
+
+
+def _plant_rows(tmp_path, rows):
+    import sqlite3
+
+    path = tmp_path / "r.db"
+    conn = sqlite3.connect(str(path))
+    conn.execute(_OLD_SCHEMA)
+    for row in rows:
+        conn.execute("INSERT INTO receipts VALUES (?, ?, ?)", row)
+    conn.commit()
+    conn.close()
+    return path
+
+
+def _body(key, amt=1):
+    return f'{{"idempotency_key":"{key}","amt":{amt}}}'
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        # NULL and BLOB primary keys: counted by len, invisible to
+        # get, and a later record for the embedded key duplicates
+        # the evidence instead of conflicting with it.
+        (None, _body("k0"), 0.0),
+        (b"kblob", _body("kblob"), 0.0),
+        # Invalid UTF-8 and unusable text keys.
+        ("CASTKEY", _body("x"), 0.0),  # replaced below, see marker
+        ("", _body(""), 0.0),
+        (" padded ", _body(" padded "), 0.0),
+        # recorded_at that prune can never reach: TEXT compares
+        # greater than every number, Inf greater than every time.
+        ("ktext", _body("ktext"), "not-a-time"),
+        ("kinf", _body("kinf"), float("inf")),
+        ("kninf", _body("kninf"), float("-inf")),
+        ("kblobts", _body("kblobts"), b"0"),
+        # Corrupt bodies.
+        ("kblobbody", b"{}", 0.0),
+        ("kmismatch", _body("other"), 0.0),
+        ("kdup", '{"idempotency_key":"kdup","amt":1,"amt":2}', 0.0),
+        ("kempty", '{"idempotency_key":"kempty"}', 0.0),
+    ],
+)
+def test_corrupt_rows_rejected_at_open(tmp_path, row):
+    import sqlite3
+
+    if row[0] == "CASTKEY":
+        path = tmp_path / "r.db"
+        conn = sqlite3.connect(str(path))
+        conn.execute(_OLD_SCHEMA)
+        conn.execute(
+            "INSERT INTO receipts VALUES (CAST(x'ff' AS TEXT), ?, 0)",
+            (_body("x"),),
+        )
+        conn.commit()
+        conn.close()
+    else:
+        path = _plant_rows(tmp_path, [row])
+    with pytest.raises(ValueError, match="corrupt receipt"):
+        SqliteReceiptStore(path)
+
+
+def test_invalid_utf8_body_rejected_at_open_with_clean_error(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "r.db"
+    conn = sqlite3.connect(str(path))
+    conn.execute(_OLD_SCHEMA)
+    conn.execute(
+        "INSERT INTO receipts VALUES ('k1', CAST(x'fffe' AS TEXT), 0)"
+    )
+    conn.commit()
+    conn.close()
+    # ValueError, not a raw sqlite3.OperationalError about decoding.
+    with pytest.raises(ValueError, match="corrupt receipt"):
+        SqliteReceiptStore(path)
+
+
+def test_valid_planted_row_opens_and_prunes(tmp_path):
+    import time
+
+    path = _plant_rows(tmp_path, [("k1", _body("k1"), 0.0)])
+    with SqliteReceiptStore(path) as store:
+        assert len(store) == 1
+        assert store.get("k1") == {"idempotency_key": "k1", "amt": 1}
+        assert store.prune_before(time.time()) == 1
+        assert len(store) == 0
+
+
+def test_new_table_rejects_null_key_at_sql_level(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "r.db"
+    with SqliteReceiptStore(path):
+        pass
+    conn = sqlite3.connect(str(path))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO receipts VALUES (NULL, ?, 0)", (_body("k0"),)
+        )
+    conn.close()
+
+
+def test_corrupt_row_planted_after_open_fails_closed(tmp_path):
+    import sqlite3
+    import time
+
+    path = tmp_path / "r.db"
+    store = SqliteReceiptStore(path)
+    try:
+        store.record({"idempotency_key": "good", "amt": 1})
+        # Simulate a pre-existing-schema database or external
+        # writer: plant a BLOB-key row under the live handle by
+        # recreating the old schema shape is not possible here, so
+        # plant a TEXT recorded_at row, which the schema allows.
+        conn = sqlite3.connect(str(path))
+        conn.execute(
+            "INSERT INTO receipts VALUES ('ktext', ?, 'not-a-time')",
+            (_body("ktext"),),
+        )
+        conn.commit()
+        conn.close()
+        # Every operation that would otherwise miscount, miss, or
+        # prune around the corrupt row raises instead, and prune
+        # deletes nothing, not even the valid old receipt.
+        with pytest.raises(ValueError, match="corrupt receipt"):
+            len(store)
+        with pytest.raises(ValueError, match="corrupt receipt"):
+            store.get("ktext")
+        with pytest.raises(ValueError, match="corrupt receipt"):
+            store.get("good")
+        with pytest.raises(ValueError, match="corrupt receipt"):
+            store.record({"idempotency_key": "new", "amt": 1})
+        with pytest.raises(ValueError, match="corrupt receipt"):
+            store.prune_before(time.time() + 10**9)
+        conn = sqlite3.connect(str(path))
+        rows = conn.execute(
+            "SELECT idempotency_key FROM receipts ORDER BY idempotency_key"
+        ).fetchall()
+        conn.close()
+        assert rows == [("good",), ("ktext",)]
+    finally:
+        store.close()
+
+
+def test_invalid_utf8_body_planted_after_open_clean_errors(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "r.db"
+    store = SqliteReceiptStore(path)
+    try:
+        conn = sqlite3.connect(str(path))
+        conn.execute(
+            "INSERT INTO receipts VALUES ('k1', CAST(x'fffe' AS TEXT), 0)"
+        )
+        conn.commit()
+        conn.close()
+        with pytest.raises(ValueError, match="corrupt receipt"):
+            store.get("k1")
+        # Recording over a corrupt existing row is a conflict with
+        # the original preserved, not a raw decoding error.
+        with pytest.raises(ReceiptConflictError):
+            store.record({"idempotency_key": "k1", "amt": 1})
+        with pytest.raises(ValueError, match="corrupt receipt"):
+            len(store)
+    finally:
+        store.close()
