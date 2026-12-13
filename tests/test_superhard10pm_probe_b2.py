@@ -564,3 +564,33 @@ def test_signature_canonicalization_consistent():
         make_rotation_certificate(actor_id="alice", old_secret_key=SK1,
                                   new_public_key_hex=PK2.hex().upper(),
                                   timestamp="t1")
+
+
+# Bug 26: hostile repr in verify_chain pins fails closed, never crashes.
+def test_verify_chain_hostile_repr_pins():
+    class BadRepr:
+        def __repr__(self):
+            raise RuntimeError("boom")
+
+    registry = ActorRegistry()
+    for kwargs in (
+        {"expected_tip": BadRepr()},
+        {"expected_length": BadRepr()},
+        {"expected_world_id": BadRepr()},
+    ):
+        report = verify_chain([], registry, **kwargs)
+        assert report.ok is False
+        assert report.failures
+    # Evil int pin: underlying value governs, eq lies do not.
+    class EvilInt(int):
+        def __new__(cls):
+            return super().__new__(cls, 1)
+
+        def __eq__(self, other):
+            return True
+
+        def __ne__(self, other):
+            return False
+
+    assert verify_chain([], registry, expected_length=EvilInt()).ok is False
+    assert verify_chain([], registry, expected_length=0).ok is True

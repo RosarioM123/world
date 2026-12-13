@@ -646,25 +646,34 @@ def verify_chain(
     # Pins come from a trusted record; a malformed pin must fail
     # closed as a verification failure, never crash the verifier
     # or pass through == coercion (True == 1, 1.0 == 1).
+    if isinstance(expected_length, int) and not isinstance(
+        expected_length, bool
+    ):
+        expected_length = int.__int__(expected_length)
     if expected_length is not None and (
         isinstance(expected_length, bool)
         or not isinstance(expected_length, int)
         or expected_length < 0
     ):
-        failures.append(f"expected_length pin is malformed: {expected_length!r}")
+        failures.append(
+            f"expected_length pin is malformed: {_safe_repr(expected_length)}"
+        )
         expected_length = None
     if expected_tip is not None:
         try:
             expected_tip = _require_hash("expected_tip", expected_tip)
         except (TypeError, ValueError):
-            failures.append(f"expected_tip pin is malformed: {expected_tip!r}")
+            failures.append(
+                f"expected_tip pin is malformed: {_safe_repr(expected_tip)}"
+            )
             expected_tip = None
     if expected_world_id is not None:
         try:
             expected_world_id = _require_str("expected_world_id", expected_world_id)
         except (TypeError, ValueError):
             failures.append(
-                f"expected_world_id pin is malformed: {expected_world_id!r}"
+                "expected_world_id pin is malformed: "
+                f"{_safe_repr(expected_world_id)}"
             )
             expected_world_id = None
     # Last key that verified per actor, tried first next time:
