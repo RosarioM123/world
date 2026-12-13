@@ -146,9 +146,7 @@ def actions(state: State, *, inject_bug: bool = False) -> list[tuple[str, State]
         out.append(("reconcile_unknown", state.replace(status=NEEDS_REVIEW)))
 
     if status in {OBSERVED, NEEDS_REVIEW} and state.has_receipt:
-        out.append(
-            ("verify_pass", state.replace(status=VERIFIED, ever_verified=True))
-        )
+        out.append(("verify_pass", state.replace(status=VERIFIED, ever_verified=True)))
         out.append(("verify_fail", state.replace(status=NEEDS_REVIEW)))
 
     if status == VERIFIED and state.has_receipt:
@@ -180,9 +178,7 @@ def _check_state(state: State, trace: list[str]) -> None:
         fail("T6", "terminal state has enabled actions")
 
 
-def _check_edge(
-    before: State, action: str, after: State, trace: list[str]
-) -> None:
+def _check_edge(before: State, action: str, after: State, trace: list[str]) -> None:
     def fail(prop: str, detail: str) -> None:
         raise AssertionError(
             f"{prop} violated: {detail}; edge {before} -{action}-> {after}; "
@@ -261,4 +257,6 @@ if __name__ == "__main__":
     inject = "--inject-bug" in sys.argv
     for cap in (None, 1, 2, 3):
         stats = check(cap, inject_bug=inject)
-        print(f"cap={cap}: {stats['states']} states, {stats['edges']} edges, T1-T9 hold")
+        print(
+            f"cap={cap}: {stats['states']} states, {stats['edges']} edges, T1-T9 hold"
+        )
