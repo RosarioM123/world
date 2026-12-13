@@ -100,7 +100,7 @@ def test_run_simulated_is_deterministic_and_labeled():
     assert set(first["arms"]) == {"world", "summary"}
     for arm in first["arms"].values():
         assert 0.0 <= arm["mean_score"] <= 1.0
-        assert arm["tasks"] == 24
+        assert arm["tasks"] == 48  # preregistration v2
 
 
 def test_run_simulated_fingerprint_changes_with_config():
