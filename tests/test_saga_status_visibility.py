@@ -138,3 +138,23 @@ def test_review_compensation_for_unexecuted_step_blocks_compensated(world):
 def test_committed_compensation_for_unexecuted_step_blocks_compensated(world):
     _compensated_saga_with_anomalous_comp(world, "committed")
     assert sagas.saga_status(world, "sg")["overall"] == "compensation_blocked"
+
+
+def test_live_compensation_for_unexecuted_step_blocks_compensated(world):
+    steps = _steps()
+    steps[1]["compensation"] = {"kind": "recall_item", "payload": {}}
+    sagas.create_saga(world, "sg", steps, actor="agent-a")
+    _complete(world, "pay")
+    tx.abort(world, "ship", actor="agent-a")  # never executed, failure trigger
+    _manual_compensation(world)
+    _complete(world, "pay:compensate")
+    tx.propose(
+        world,
+        "ship:compensate",
+        "recall_item",
+        {"saga_id": "sg", "compensates": "ship"},
+        actor="agent-a",
+    )
+    # A live compensation for a step that never executed may still
+    # refund money that never moved; compensated must not hide it.
+    assert sagas.saga_status(world, "sg")["overall"] == "compensating"
