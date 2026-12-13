@@ -1049,6 +1049,23 @@ def _fresh_compensation_id(world: World, step_tx_id: str) -> str:
         n += 1
     return f"{base}:{n}"
 
+def _unsettled_steps(
+    saga: dict[str, Any], records: dict[str, dict[str, Any]]
+) -> list[str]:
+    """Proposed/authorized steps that could still execute.
+
+    Compensation runs in reverse step order. Beginning it while
+    a step is still proposed or authorized lets that step execute
+    after earlier steps were already undone, so its own undo
+    would land out of order (or never, if nobody replans). The
+    step must settle first: execute, abort, or fail.
+    """
+    return [
+        step["tx_id"]
+        for step in saga["steps"]
+        if records[step["tx_id"]].get("status") in (tx.PROPOSED, tx.AUTHORIZED)
+    ]
+
 
 def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
     """Reverse-order compensation plan for executed steps.
@@ -1100,6 +1117,25 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
                 )
             ],
             "blocked": executing,
+        }
+    unsettled = _unsettled_steps(saga, records)
+    if unsettled:
+        # Same reverse-order argument as an executing step: a
+        # proposed or authorized step may still execute after
+        # earlier compensations begin. Name it blocked; settle
+        # it (execute, abort, or fail) before compensating.
+        return {
+            "plan": [],
+            "uncompensatable": [
+                step["tx_id"]
+                for step in saga["steps"]
+                if _executed(records[step["tx_id"]])
+                and step.get("compensation") is None
+                and not _recovered_after_compensation(
+                    w, saga, step, records[step["tx_id"]]
+                )
+            ],
+            "blocked": unsettled,
         }
     plan: list[dict[str, Any]] = []
     uncompensatable: list[str] = []
@@ -1188,6 +1224,14 @@ def begin_compensation(
         raise SagaError(
             f"saga {saga_id!r} compensation blocked by executing "
             f"step(s) {executing}; reconcile them first"
+        )
+    unsettled = _unsettled_steps(saga, records)
+    if unsettled:
+        raise SagaError(
+            f"saga {saga_id!r} compensation blocked by unsettled "
+            f"step(s) {unsettled}; a proposed or authorized step "
+            "could still execute after earlier steps are undone, "
+            "breaking reverse order; settle it first"
         )
     plan = plan_compensation(w, saga_id)["plan"]
     steps_by_id = {step["tx_id"]: step for step in saga["steps"]}

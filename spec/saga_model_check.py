@@ -38,9 +38,11 @@ Properties:
   compensation and no non-aborted compensation, in reverse step
   order, each step at most once.
 - S5 a nonempty plan requires a failed step or compensation
-  already under way, and no executing step (its outcome is
-  unknown; compensating around it could undo in the wrong order
-  and miss it if it lands).
+  already under way, no executing step (its outcome is unknown),
+  and no unsettled proposed or authorized step: either could
+  still execute after earlier steps are undone, so compensating
+  around it could undo in the wrong order and miss it if it
+  lands. Unsettled steps are named blocked instead.
 - S6 compensated and completed sagas have an empty plan.
 - S7 needs_compensation is actionable: the plan is nonempty or
   an executed step is named uncompensatable.
@@ -57,7 +59,8 @@ Inject-bug modes reintroduce historical or plausible defects and
 must each produce a counterexample, proving the checker has
 teeth: ``executed_ignores_review_receipt`` (a needs_review step
 carrying a receipt treated as merely failed, the pre-fix bug),
-``plan_while_executing``, ``compensated_ignores_live_dup``,
+``plan_while_executing``, ``plan_while_unsettled``,
+``compensated_ignores_live_dup``,
 ``completed_ignores_compensation``, and
 ``status_hides_compensation`` (the active/failed hiding fixed
 2026-12-13).
@@ -94,6 +97,7 @@ COMPLETED = frozenset({OBSERVED, VERIFIED, COMMITTED})
 BUGS = (
     "executed_ignores_review_receipt",
     "plan_while_executing",
+    "plan_while_unsettled",
     "compensated_ignores_live_dup",
     "completed_ignores_compensation",
     "status_hides_compensation",
@@ -267,6 +271,17 @@ def plan(saga: Saga, bug: str | None = None) -> tuple[list[int], list[int], list
             ],
             executing,
         )
+    unsettled = [i for i, s in enumerate(saga) if s.status in (PROPOSED, AUTHORIZED)]
+    if unsettled and bug != "plan_while_unsettled":
+        return (
+            [],
+            [
+                i
+                for i, s in enumerate(saga)
+                if executed(s, bug) and not s.declared and not s.recovered
+            ],
+            unsettled,
+        )
     planned: list[int] = []
     uncomp: list[int] = []
     blocked: list[int] = []
@@ -350,6 +365,8 @@ def check_configuration(saga: Saga, bug: str | None = None) -> None:
             _fail("S5", "plan with no failure and nothing under way", saga)
         if any(s.status == EXECUTING or unknown(s) for s in saga):
             _fail("S5", "plan while a step outcome is unknown", saga)
+        if any(s.status in (PROPOSED, AUTHORIZED) for s in saga):
+            _fail("S5", "plan while a step is unsettled", saga)
     if claim in ("compensated", "completed") and planned:
         _fail("S6", f"{claim} with a nonempty plan", saga)
     if (
@@ -370,7 +387,7 @@ def check_configuration(saga: Saga, bug: str | None = None) -> None:
     ] and (failed or any_comp):
         _fail("S8", "status uncompensatable list incomplete", saga)
     if (failed or under_way) and not any(
-        s.status == EXECUTING or unknown(s) for s in saga
+        s.status in (EXECUTING, PROPOSED, AUTHORIZED) or unknown(s) for s in saga
     ):
         for i, s in enumerate(saga):
             if (
@@ -388,7 +405,10 @@ def check_configuration(saga: Saga, bug: str | None = None) -> None:
                 _fail("S9", "duplicate or review compensation compensated", saga)
             if (
                 (failed or under_way)
-                and not any(t.status == EXECUTING or unknown(t) for t in saga)
+                and not any(
+                    t.status in (EXECUTING, PROPOSED, AUTHORIZED) or unknown(t)
+                    for t in saga
+                )
                 and not (s.committed_c and not (s.live + s.review))
                 and i not in plan_blocked
             ):
