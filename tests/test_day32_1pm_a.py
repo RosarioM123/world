@@ -105,3 +105,26 @@ def test_append_at_seq_max_clean_error(tmp_path):
     cx.close()
     with pytest.raises(ValueError, match="sequence space exhausted"):
         w.update({"a": 2})
+
+
+def test_idempotency_key_pointing_at_rejected_row(tmp_path):
+    def reject_bad(old, new):
+        if new.get("bad"):
+            raise InvariantViolation("bad")
+
+    w = World("w", dir=str(tmp_path), invariants=[reject_bad])
+    with pytest.raises(InvariantViolation):
+        w.update({"bad": 1})
+    cx = sqlite3.connect(w.path)
+    cx.execute("INSERT INTO idempotency(key, seq) VALUES ('k', 1)")
+    cx.commit()
+    cx.close()
+    # A handle without the invariant used to dedupe against the
+    # REJECTED row and return its seq as if the payload committed.
+    plain = World("w", dir=str(tmp_path))
+    from world.core import ConflictError
+
+    with pytest.raises(ConflictError, match="REJECTED"):
+        plain.update({"bad": 1}, idempotency_key="k")
+    assert plain.version == 0
+    assert plain.state() == {}

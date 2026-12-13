@@ -2091,11 +2091,23 @@ class World:
                 )
         if status == "COMMITTED" and idempotency_key is not None:
             hit = cx.execute(
-                "SELECT i.seq AS seq, v.state AS state FROM idempotency i"
+                "SELECT i.seq AS seq, v.state AS state, v.status AS status"
+                " FROM idempotency i"
                 " LEFT JOIN versions v ON v.seq = i.seq WHERE i.key = ?",
                 (idempotency_key,),
             ).fetchone()
             if hit is not None:
+                if hit["status"] is not None and hit["status"] != "COMMITTED":
+                    # Keys are only recorded for committed rows; a
+                    # planted key pointing at a REJECTED row deduped
+                    # a later identical payload to that seq and
+                    # reported success for a document that never
+                    # committed.
+                    raise ConflictError(
+                        f"idempotency_key {idempotency_key!r} points at "
+                        f"seq {hit['seq']}, which is {hit['status']}, "
+                        "not a committed version"
+                    )
                 if hit["state"] is None:
                     # The key points at a version row that no
                     # longer exists (deleted or never landed).
