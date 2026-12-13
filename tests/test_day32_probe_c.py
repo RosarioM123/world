@@ -375,3 +375,55 @@ def test_impact_rejects_duplicate_claim_ids():
         impact_of_evidence(state, "e1")
     with pytest.raises(ValueError, match="duplicate claim id"):
         dependency_graph(state)
+
+
+def _legacy_checkpoint_world(tmp_path, name):
+    from world.core import World
+
+    world = World(name, dir=str(tmp_path / name))
+    world.update(
+        {
+            "langgraph_checkpoints": {
+                "t": [
+                    {"checkpoint": {"id": "a", "v": 1}, "metadata": {}},
+                    {"checkpoint": {"id": "b", "v": 2}, "metadata": {}},
+                ]
+            }
+        },
+        actor="planter",
+        note="legacy",
+    )
+    return world
+
+
+def _checkpoint_config(checkpoint_id=None):
+    configurable = {"thread_id": "t"}
+    if checkpoint_id:
+        configurable["checkpoint_id"] = checkpoint_id
+    return {"configurable": configurable}
+
+
+def test_legacy_checkpoint_parent_survives_identical_reput(tmp_path):
+    from world.adapters import LangGraphCheckpointer
+
+    world = _legacy_checkpoint_world(tmp_path, "legacy-reput")
+    checkpointer = LangGraphCheckpointer(world)
+    parent = checkpointer.get_tuple(_checkpoint_config("b"))["parent_config"]
+    assert parent["configurable"]["checkpoint_id"] == "a"
+    version = world.version
+    checkpointer.put(_checkpoint_config(), {"id": "b", "v": 2})
+    assert world.version == version
+    parent = checkpointer.get_tuple(_checkpoint_config("b"))["parent_config"]
+    assert parent["configurable"]["checkpoint_id"] == "a"
+
+
+def test_legacy_checkpoint_parent_blocks_cycle_reput(tmp_path):
+    from world.adapters import LangGraphCheckpointer
+
+    world = _legacy_checkpoint_world(tmp_path, "legacy-cycle")
+    checkpointer = LangGraphCheckpointer(world)
+    version = world.version
+    with pytest.raises(ValueError, match="cycle"):
+        checkpointer.put(_checkpoint_config("b"), {"id": "a", "v": 1})
+    assert world.version == version
+    assert checkpointer.get_tuple(_checkpoint_config())["checkpoint"]["id"] == "b"
