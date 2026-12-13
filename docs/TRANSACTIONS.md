@@ -71,6 +71,13 @@ may repeat it.
   re-executed, or aborted, including through `needs_review`: the
   external action happened, and the record must not pretend
   otherwise. Resolution is verify/commit or compensation.
+- An executing transaction cannot be re-authorized directly.
+  Executing returns to authorized only through `reconcile` with
+  lookup evidence that the external action did not happen;
+  `authorize` is proposed/needs_review only. The lifecycle is
+  exhaustively model-checked (T1 to T9) with a conformance test
+  binding the model to this API; see
+  `docs/spec/transaction-lifecycle.md`.
 - Saga compensation requires a failed step; compensating a
   completed or active saga is refused. An aborted compensation
   replans under a fresh id instead of blocking forever, and
