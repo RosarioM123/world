@@ -301,8 +301,8 @@ def run_mutants(
                     timeout=timeout,
                 )
                 killed = proc.returncode != 0
-                detail = (proc.stdout + proc.stderr).strip().splitlines()
-                detail = detail[-1][:200] if detail else ""
+                detail_lines = (proc.stdout + proc.stderr).strip().splitlines()
+                detail = detail_lines[-1][:200] if detail_lines else ""
             except subprocess.TimeoutExpired:
                 killed = True
                 detail = f"timeout after {timeout}s (counted killed)"
