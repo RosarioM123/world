@@ -115,6 +115,61 @@ def _strict_json_copy(value: Any, label: str) -> dict[str, Any]:
         raise ValueError(f"{label} is nested too deeply to serialize") from None
 
 
+SERDE_ENVELOPE_KEY = "__world_serde__"
+_PLAIN_ESCAPE_TYPE = "__world_plain_json__"
+
+
+def _is_serde_envelope(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and set(value) == {SERDE_ENVELOPE_KEY, "data"}
+        and isinstance(value[SERDE_ENVELOPE_KEY], str)
+        and isinstance(value["data"], str)
+    )
+
+
+def encode_channel_value(value: Any, serde: Any) -> Any:
+    """Encode a channel value for ledger storage.
+
+    Strict-JSON values store plain. A plain dict shaped exactly
+    like the serde envelope is escaped as plain JSON, because
+    storing it verbatim made decode silently transform it into
+    the serde payload it happened to resemble. Anything strict
+    JSON cannot represent goes through the framework serde.
+    """
+    import base64
+
+    try:
+        plain = _strict_json_copy({"value": value}, "value")["value"]
+    except (TypeError, ValueError):
+        type_name, payload = serde.dumps_typed(value)
+        return {
+            SERDE_ENVELOPE_KEY: type_name,
+            "data": base64.b64encode(payload).decode("ascii"),
+        }
+    if _is_serde_envelope(plain):
+        return {
+            SERDE_ENVELOPE_KEY: _PLAIN_ESCAPE_TYPE,
+            "data": base64.b64encode(
+                json.dumps(plain, sort_keys=True).encode("utf-8")
+            ).decode("ascii"),
+        }
+    return plain
+
+
+def decode_channel_value(value: Any, serde: Any) -> Any:
+    """Inverse of :func:`encode_channel_value`."""
+    import base64
+
+    if _is_serde_envelope(value):
+        if value[SERDE_ENVELOPE_KEY] == _PLAIN_ESCAPE_TYPE:
+            return json.loads(base64.b64decode(value["data"]).decode("utf-8"))
+        return serde.loads_typed(
+            (value[SERDE_ENVELOPE_KEY], base64.b64decode(value["data"]))
+        )
+    return value
+
+
 def _canonical(value: Any) -> str:
     """Type-strict identity: 1, True, and 1.0 are distinct."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -920,16 +975,38 @@ class LangGraphCheckpointer:
             pending = _pending_map(section)
             for thread_id in thread_ids:
                 prefix = thread_id + chr(0)
-                keys = [k for k in section if k == thread_id or k.startswith(prefix)]
+                # Pending-only keys (orphan writes for a checkpoint
+                # that has not landed) are thread state too:
+                # deriving keys from the section alone left them
+                # behind, and they resurrected on a later put of
+                # that checkpoint id.
+                keys = [
+                    k
+                    for k in list(section) + [k for k in pending if k not in section]
+                    if k == thread_id or k.startswith(prefix)
+                ]
                 for key in keys:
                     if strategy == "delete":
                         section.pop(key, None)
                         pending.pop(key, None)
                         continue
-                    records = _validate_records(section[key], thread_id)
+                    records = (
+                        _validate_records(section[key], thread_id)
+                        if key in section
+                        else []
+                    )
                     if len(records) <= 1:
                         if records:
                             records[0]["parent_checkpoint_id"] = None
+                            kept_id = records[0]["checkpoint"]["id"]
+                            buckets = pending.get(key, {})
+                            pending[key] = {
+                                cid: writes
+                                for cid, writes in buckets.items()
+                                if cid == kept_id
+                            }
+                        else:
+                            pending.pop(key, None)
                         continue
                     kept = _deepcopy_state(records[-1])
                     kept["parent_checkpoint_id"] = None
@@ -1136,10 +1213,21 @@ class LettaMemoryAdapter:
         block = self._validate_block(label, value, limit, extra)
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+            nonlocal block
             # Refuse to build on a malformed existing section:
             # writing alongside a planted invalid block preserved
             # it as fact for every later list/export.
             self._validate_section(section)
+            existing = section.get(label)
+            if isinstance(existing, dict):
+                # A value update must not strip the block's limit
+                # or Letta identity (id/tags in extra), matching
+                # import_blocks merge behavior. Omitted limit/extra
+                # preserve; explicit values replace.
+                if limit is None and existing.get("limit") is not None:
+                    block = self._validate_block(label, value, existing["limit"], extra)
+                if extra is None and existing.get("extra"):
+                    block["extra"] = _deepcopy_state(existing["extra"])
             section[label] = block
             return section, _flatten_block(block)
 

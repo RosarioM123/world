@@ -25,19 +25,19 @@ Importing this module requires langgraph (optional extra
 from __future__ import annotations
 
 import asyncio
-import base64
 from collections.abc import AsyncIterator, Iterator, Sequence
 from typing import Any
 
 from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple
 
-from .adapters import LangGraphCheckpointer, _strict_json_copy
+from .adapters import (
+    LangGraphCheckpointer,
+    decode_channel_value,
+    encode_channel_value,
+)
 from .core import World
 
 __all__ = ["WorldCheckpointSaver"]
-
-_SERDE_KEY = "__world_serde__"
-
 
 class WorldCheckpointSaver(BaseCheckpointSaver):
     """LangGraph checkpointer backed by a WORLD ledger."""
@@ -55,26 +55,13 @@ class WorldCheckpointSaver(BaseCheckpointSaver):
     # -- value encoding -------------------------------------------------
 
     def _encode(self, value: Any) -> Any:
-        try:
-            return _strict_json_copy({"value": value}, "value")["value"]
-        except (TypeError, ValueError):
-            type_name, payload = self.serde.dumps_typed(value)
-            return {
-                _SERDE_KEY: type_name,
-                "data": base64.b64encode(payload).decode("ascii"),
-            }
+        # Envelope-shaped plain dicts are escaped inside
+        # encode_channel_value; storing them verbatim made decode
+        # silently transform them into serde payloads.
+        return encode_channel_value(value, self.serde)
 
     def _decode(self, value: Any) -> Any:
-        if (
-            isinstance(value, dict)
-            and set(value) == {_SERDE_KEY, "data"}
-            and isinstance(value[_SERDE_KEY], str)
-            and isinstance(value["data"], str)
-        ):
-            return self.serde.loads_typed(
-                (value[_SERDE_KEY], base64.b64decode(value["data"]))
-            )
-        return value
+        return decode_channel_value(value, self.serde)
 
     def _encode_mapping(self, mapping: dict[str, Any] | None) -> dict[str, Any]:
         return {key: self._encode(value) for key, value in (mapping or {}).items()}
