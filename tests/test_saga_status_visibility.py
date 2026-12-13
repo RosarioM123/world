@@ -95,3 +95,46 @@ def test_committed_compensation_partial_undo_no_failure_needs_more(world):
     # All steps committed but only one undone: already covered by
     # the completed branch; pin it beside the new branches.
     assert sagas.saga_status(world, "sg")["overall"] == "needs_compensation"
+
+
+def _compensated_saga_with_anomalous_comp(world, mode):
+    steps = _steps()
+    steps[1]["compensation"] = {"kind": "recall_item", "payload": {}}
+    steps.append(
+        {"tx_id": "notify", "kind": "send_email", "payload": {}, "compensation": None}
+    )
+    sagas.create_saga(world, "sg", steps, actor="agent-a")
+    _complete(world, "pay")
+    tx.abort(world, "ship", actor="agent-a")  # never executed
+    tx.abort(world, "notify", actor="agent-a")  # failure trigger
+    _manual_compensation(world)
+    _complete(world, "pay:compensate")
+    tx.propose(
+        world,
+        "ship:compensate",
+        "recall_item",
+        {"saga_id": "sg", "compensates": "ship"},
+        actor="agent-a",
+    )
+    if mode == "committed":
+        _complete(world, "ship:compensate")
+    else:
+        tx.authorize(world, "ship:compensate", actor="agent-a")
+        key = tx.begin_execution(world, "ship:compensate", actor="agent-a")
+        tx.record_observation(
+            world,
+            "ship:compensate",
+            {"idempotency_key": key, "status": "done"},
+            actor="agent-a",
+        )
+        tx.verify(world, "ship:compensate", lambda r, p: False, actor="agent-a")
+
+
+def test_review_compensation_for_unexecuted_step_blocks_compensated(world):
+    _compensated_saga_with_anomalous_comp(world, "review")
+    assert sagas.saga_status(world, "sg")["overall"] == "compensation_blocked"
+
+
+def test_committed_compensation_for_unexecuted_step_blocks_compensated(world):
+    _compensated_saga_with_anomalous_comp(world, "committed")
+    assert sagas.saga_status(world, "sg")["overall"] == "compensation_blocked"
