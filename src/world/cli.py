@@ -122,7 +122,14 @@ def _print_json(value: Any, *, sort_keys: bool = False) -> None:
 
 def cmd_list(args: argparse.Namespace) -> int:
     base = _storage_dir(args)
-    names = [p.stem for p in sorted(base.glob("*.db")) if _is_world_db(p)]
+    # Only usable world names: a foreign a.b.db or .hidden.db with
+    # a versions table listed a "world" every other command then
+    # refused as an invalid name.
+    names = [
+        p.stem
+        for p in sorted(base.glob("*.db"))
+        if _NAME_RE.fullmatch(p.stem) and _is_world_db(p)
+    ]
     print(json.dumps(names))
     return 0
 

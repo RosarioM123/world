@@ -274,3 +274,17 @@ def test_uppercase_stored_hash_refused_at_export_and_append(tmp_path):
         w._export_snapshot()
     with pytest.raises(ValueError, match="not a hex hash"):
         w.update({"a": 2})
+
+
+def test_cli_list_only_usable_world_names(tmp_path, capsys):
+    import shutil
+
+    w = World("real", dir=str(tmp_path))
+    w.update({"a": 1})
+    shutil.copy(w.path, tmp_path / "a.b.db")
+    shutil.copy(w.path, tmp_path / ".hidden.db")
+    shutil.copy(w.path, tmp_path / "UPPER.DB")
+    assert cli.main(["--dir", str(tmp_path), "list"]) == 0
+    # a.b and .hidden are not valid world names (every other
+    # command refuses them), so listing them as worlds misleads.
+    assert json.loads(capsys.readouterr().out) == ["real"]
