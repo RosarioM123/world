@@ -73,7 +73,8 @@ def _log_safe(value: object) -> str:
     forged extra server log lines.
     """
     return "".join(
-        ch if ch == " " or ch.isprintable() else f"\\x{ord(ch):02x}" for ch in str(value)
+        ch if ch == " " or ch.isprintable() else f"\\x{ord(ch):02x}"
+        for ch in str(value)
     )
 
 

@@ -1272,7 +1272,7 @@ def _load_invariants(spec: str) -> list[Invariant]:
         # list("abc") is characters and list({...}) is keys: both
         # used to fail later as a confusing per-item callable
         # error instead of naming the spec.
-        raise ValueError(
+        raise ValueError(  # noqa: TRY004 - config error, like the rest here
             f"invariants {spec!r} must be a list or tuple of callables, "
             f"got {type(invs).__name__}"
         )

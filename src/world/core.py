@@ -1384,18 +1384,12 @@ class World:
             # OperationalError.
             cx.execute("BEGIN IMMEDIATE")
             try:
-                cols = {
-                    r["name"] for r in cx.execute("PRAGMA table_info(checkpoints)")
-                }
+                cols = {r["name"] for r in cx.execute("PRAGMA table_info(checkpoints)")}
                 if "pinned_hash" not in cols:
-                    cx.execute(
-                        "ALTER TABLE checkpoints ADD COLUMN pinned_hash TEXT"
-                    )
+                    cx.execute("ALTER TABLE checkpoints ADD COLUMN pinned_hash TEXT")
             except sqlite3.OperationalError as e:
                 cx.rollback()
-                cols = {
-                    r["name"] for r in cx.execute("PRAGMA table_info(checkpoints)")
-                }
+                cols = {r["name"] for r in cx.execute("PRAGMA table_info(checkpoints)")}
                 if "duplicate column" not in str(e) or "pinned_hash" not in cols:
                     raise
             else:
@@ -2433,9 +2427,7 @@ class World:
             # import then refused, with no hint the source row
             # was the corrupt one.
             if not _NAME_RE.fullmatch(row["name"]):
-                raise ValueError(
-                    f"stored checkpoint name {row['name']!r} is invalid"
-                )
+                raise ValueError(f"stored checkpoint name {row['name']!r} is invalid")
             if row["pinned_hash"] is not None and not _is_canonical_hex_hash(
                 row["pinned_hash"]
             ):

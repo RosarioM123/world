@@ -201,9 +201,7 @@ def test_server_unknown_route_and_method_error_shape(tmp_path):
     assert wrong_method.headers.get("allow") == "POST"
     # No trailing-slash redirect: a 307 built from the Host header
     # sent write clients (and their API key) to a second request.
-    slash = client.post(
-        "/v1/update/", json={"state": {}}, follow_redirects=False
-    )
+    slash = client.post("/v1/update/", json={"state": {}}, follow_redirects=False)
     assert slash.status_code == 404
     assert slash.json()["error"] == "not_found"
 
@@ -342,9 +340,7 @@ def test_server_checkpoint_version_matches_state_atomically(tmp_path, monkeypatc
 
 
 def test_load_invariants_rejects_non_list(tmp_path, monkeypatch):
-    (tmp_path / "invs_mod.py").write_text(
-        "INVS = 'abc'\nDICT = {'a': 1}\nGOOD = []\n"
-    )
+    (tmp_path / "invs_mod.py").write_text("INVS = 'abc'\nDICT = {'a': 1}\nGOOD = []\n")
     monkeypatch.syspath_prepend(str(tmp_path))
     # A string attribute used to become a list of characters and
     # a dict a list of keys, failing later with a confusing
