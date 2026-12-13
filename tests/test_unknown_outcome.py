@@ -93,3 +93,12 @@ def test_flagged_before_execution_can_still_authorize_and_abort(world):
     tx.flag_for_review(world, "t1", actor="vera")
     tx.abort(world, "t1", actor="bob")
     assert tx.get_transaction(world, "t1")["status"] == tx.ABORTED
+
+
+def test_reconcile_all_includes_unknown_outcome(world):
+    _unknown(world, "t1")
+    tx.propose(world, "t2", "pay", {"amount": 5}, actor="alice")
+    report = tx.reconcile_all(world, lambda key: None, actor="bob")
+    assert report["retryable"] == ["t1"]
+    assert report["skipped"] == ["t2"]
+    assert tx.get_transaction(world, "t1")["status"] == tx.AUTHORIZED
