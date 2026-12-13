@@ -61,6 +61,26 @@ def _executed(record: dict[str, Any]) -> bool:
     return record.get("status") == tx.NEEDS_REVIEW and record.get("receipt") is not None
 
 
+def _unknown_outcome(record: dict[str, Any]) -> bool:
+    """A begun attempt flagged for review with no receipt.
+
+    The external action may or may not have happened. That is not
+    "did not happen": compensating around it could undo in the
+    wrong order and miss it entirely if it landed, and a
+    compensated claim would hide a possibly executed step that
+    was never undone. It blocks compensation exactly like an
+    executing step until reconciliation resolves it.
+    """
+    attempts = record.get("attempts")
+    return (
+        record.get("status") == tx.NEEDS_REVIEW
+        and record.get("receipt") is None
+        and isinstance(attempts, int)
+        and not isinstance(attempts, bool)
+        and attempts >= 1
+    )
+
+
 class SagaError(Exception):
     """A saga definition or operation was rejected."""
 
@@ -611,6 +631,12 @@ def saga_status(world: World | str, saga_id: str) -> dict[str, Any]:
         overall = "compensating"
     elif failed and needs_undo:
         overall = "needs_compensation"
+    elif any(
+        _unknown_outcome(records[step["tx_id"]]) for step in saga["steps"]
+    ):
+        # A begun attempt with no receipt may have executed;
+        # plain failed or active would claim it did not.
+        overall = "compensation_blocked"
     elif inflight:
         # A live compensation is visible even when no executed
         # step needs undoing (a manual compensation for a step
@@ -890,6 +916,28 @@ def _anomalous_compensation(
     )
 
 
+def _duplicate_committed_compensation(
+    world: World, saga: dict[str, Any]
+) -> bool:
+    """More than one committed compensation for a single step.
+
+    A double refund is not a clean compensated saga, however
+    exact each compensation was. No new transaction fixes it;
+    a human verdict is the path out.
+    """
+    return any(
+        sum(
+            1
+            for record in _compensation_records(
+                world, saga["saga_id"], step, _step_tx_ids(saga)
+            )
+            if record.get("status") == tx.COMMITTED
+        )
+        > 1
+        for step in saga["steps"]
+    )
+
+
 def _compensation_blocked(
     world: World,
     saga: dict[str, Any],
@@ -907,6 +955,10 @@ def _compensation_blocked(
     the same way.
     """
     if _anomalous_compensation(world, saga, step_records):
+        return True
+    if _duplicate_committed_compensation(world, saga):
+        return True
+    if any(_unknown_outcome(step_records[step["tx_id"]]) for step in saga["steps"]):
         return True
     for step in saga["steps"]:
         if not _executed(step_records[step["tx_id"]]):
@@ -941,6 +993,10 @@ def _compensation_done(
     step that never executed.
     """
     if _anomalous_compensation(world, saga, step_records):
+        return False
+    if _duplicate_committed_compensation(world, saga):
+        return False
+    if any(_unknown_outcome(step_records[step["tx_id"]]) for step in saga["steps"]):
         return False
     if any(
         _live_compensations(world, saga, step) for step in saga["steps"]
@@ -1012,6 +1068,7 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
         step["tx_id"]
         for step in saga["steps"]
         if records[step["tx_id"]].get("status") == tx.EXECUTING
+        or _unknown_outcome(records[step["tx_id"]])
     ]
     if executing:
         # An executing step's outcome is unknown and it sits
@@ -1047,6 +1104,11 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
         comps = _compensation_records(w, saga_id, step, _step_tx_ids(saga))
         live = _live_compensations(w, saga, step)
         committed = any(c.get("status") == tx.COMMITTED for c in comps)
+        if sum(1 for c in comps if c.get("status") == tx.COMMITTED) > 1:
+            # A double refund is named blocked, never silently
+            # treated as already undone.
+            blocked.append(step["tx_id"])
+            continue
         if committed and not live:
             # This step is already undone. A marker squat beside
             # the committed compensation does not make the saga
@@ -1107,6 +1169,7 @@ def begin_compensation(
         step["tx_id"]
         for step in saga["steps"]
         if records[step["tx_id"]].get("status") == tx.EXECUTING
+        or _unknown_outcome(records[step["tx_id"]])
     ]
     if executing:
         raise SagaError(
