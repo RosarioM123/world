@@ -255,7 +255,7 @@ def test_continuation_packet_carries_live_transactions(tmp_path):
     live = packet["transactions"]
     assert [t["tx_id"] for t in live] == ["tx-1"]
     assert live[0]["status"] == "executing"
-    assert live[0]["idempotency_key"] == "txkey-tx-1"
+    assert live[0]["idempotency_key"] == f"txkey-{world.world_id}-tx-1"
     assert live[0]["payload"] == {"amount_usd": 100}
     version_with_live = world.version
     tx.propose(world, "tx-2", "send_wire", {"amount_usd": 50}, actor="agent-a")

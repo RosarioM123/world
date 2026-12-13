@@ -305,7 +305,7 @@ def test_reconcile_all_continues_past_permission_denied_flag(world):
     _executing(world, "z-good")
 
     def lookup(key):
-        if key == "txkey-a-bad":
+        if key == f"txkey-{world.world_id}-a-bad":
             raise RuntimeError("external record unreachable")
 
     report = tx.reconcile_all(world, lookup, actor="exec", registry=registry)

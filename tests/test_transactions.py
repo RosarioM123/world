@@ -54,10 +54,10 @@ def _receipt(key, amount=10):
 def test_full_lifecycle(world):
     rec = _proposed(world)
     assert rec["status"] == tx.PROPOSED
-    assert rec["idempotency_key"] == "txkey-t1"
+    assert rec["idempotency_key"] == f"txkey-{world.world_id}-t1"
     tx.authorize(world, "t1", actor="agent-a")
     key = tx.begin_execution(world, "t1", actor="agent-a")
-    assert key == "txkey-t1"
+    assert key == f"txkey-{world.world_id}-t1"
     tx.record_observation(world, "t1", _receipt(key), actor="agent-a")
     out = tx.verify(world, "t1", lambda r, p: r["amount"] == 10, actor="agent-a")
     assert out["status"] == tx.VERIFIED
@@ -175,7 +175,7 @@ def test_reconcile_absent_receipt_marks_retryable(world):
     assert rec["status"] == tx.AUTHORIZED
     assert rec["reconciliations"] == 1
     key = tx.begin_execution(world, "t1", actor="agent-b")
-    assert key == "txkey-t1"
+    assert key == f"txkey-{world.world_id}-t1"
     assert tx.get_transaction(world, "t1")["attempts"] == 2
 
 
@@ -376,9 +376,9 @@ def test_reconcile_all_classifies_every_executing_transaction(world):
     _proposed(world, "not-started")
 
     def lookup(key):
-        if key == "txkey-found":
+        if key == f"txkey-{world.world_id}-found":
             return _receipt(key)
-        if key == "txkey-absent":
+        if key == f"txkey-{world.world_id}-absent":
             return None
         raise ConnectionError("external record down")
 

@@ -9,7 +9,10 @@ from __future__ import annotations
 import pytest
 
 from world import ed25519
+from world import transactions as tx
 from world.actors import Actor, ActorRegistry
+from world.core import World
+from world.receipts import InMemoryReceiptStore
 
 
 def _scalar_point(k: int) -> bytes:
@@ -58,3 +61,71 @@ def test_legit_keypair_unaffected_by_small_scalar_rejection():
     registry = ActorRegistry()
     registry.register(Actor("alice", public_key_hex=public.hex()))
     assert registry.get("alice") is not None
+
+
+# --- 2. Idempotency key must be bound to the world ---------------------
+
+
+
+def _executing(world, tx_id="t1"):
+    tx.propose(world, tx_id, "pay", {"amount": 1}, actor="agent-a")
+    tx.authorize(world, tx_id, actor="agent-a")
+    return tx.begin_execution(world, tx_id, actor="agent-a")
+
+
+def test_idempotency_key_includes_world_id(tmp_path):
+    world_a = World("world-a", dir=tmp_path)
+    world_b = World("world-b", dir=tmp_path)
+    key_a = _executing(world_a)
+    key_b = _executing(world_b)
+    assert world_a.world_id in key_a
+    assert world_b.world_id in key_b
+    assert key_a != key_b
+
+
+def test_cross_world_receipt_does_not_reconcile_foreign_tx(tmp_path):
+    world_a = World("world-a", dir=tmp_path)
+    world_b = World("world-b", dir=tmp_path)
+    key_a = _executing(world_a)
+    _executing(world_b)
+    store = InMemoryReceiptStore()
+    store.record({"idempotency_key": key_a, "status": "done"})
+    # World B never executed against this receipt; the shared
+    # store must not reconcile its same-named transaction.
+    result = tx.reconcile(
+        world_b, "t1", lambda key: None, actor="agent-a", receipt_store=store
+    )
+    assert result == "retryable"
+    assert tx.get_transaction(world_b, "t1")["status"] == tx.AUTHORIZED
+    # World A still reconciles against its own receipt.
+    result = tx.reconcile(
+        world_a, "t1", lambda key: None, actor="agent-a", receipt_store=store
+    )
+    assert result == "observed"
+
+
+def test_legacy_unbound_key_still_honored_on_reconcile(tmp_path):
+    # A record stored before world binding carries txkey-{tx_id};
+    # reading and reconciling it must keep working under that key.
+    world = World("legacy", dir=tmp_path)
+    _executing(world)
+    doc, version = world.read()
+    records = dict(doc[tx.TX_KEY])
+    record = dict(records["t1"])
+    record["idempotency_key"] = "txkey-t1"
+    records["t1"] = record
+    new_doc = dict(doc)
+    new_doc[tx.TX_KEY] = records
+    world.update(new_doc, actor="agent-a", note="legacy record",
+                 expected_version=version)
+    store = InMemoryReceiptStore()
+    store.record({"idempotency_key": "txkey-t1", "status": "done"})
+    result = tx.reconcile(
+        world, "t1", lambda key: None, actor="agent-a", receipt_store=store
+    )
+    assert result == "observed"
+    assert tx.get_transaction(world, "t1")["receipt"]["status"] == "done"
+    out = tx.verify(world, "t1", lambda r, p: True, actor="agent-a")
+    assert out["status"] == tx.VERIFIED
+    out = tx.commit(world, "t1", actor="agent-a")
+    assert out["status"] == tx.COMMITTED

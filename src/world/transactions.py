@@ -576,9 +576,16 @@ def propose(
 ) -> dict[str, Any]:
     """Record an intent to perform an external action.
 
-    The transaction receives a stable idempotency key derived from its
-    id; the same intent proposed again under the same tx_id is rejected
-    rather than silently duplicated.
+    The transaction receives a stable idempotency key derived from
+    the world identity and its id, so the same tx_id in two worlds
+    never names the same external action and a receipt recorded
+    for one world cannot reconcile the other world's transaction
+    through a shared receipt store. Records stored before world
+    binding carry the legacy ``txkey-{tx_id}`` key; that stored key
+    is honored as-is on read, observation, and reconciliation, so
+    existing records keep working under the key the external
+    system already saw. The same intent proposed again under the
+    same tx_id is rejected rather than silently duplicated.
     """
     _require_str(tx_id, "tx_id")
     _require_str(kind, "kind")
@@ -596,7 +603,7 @@ def propose(
         "kind": kind,
         "payload": payload,
         "actor": actor,
-        "idempotency_key": f"txkey-{tx_id}",
+        "idempotency_key": f"txkey-{w.world_id}-{tx_id}",
         "status": PROPOSED,
         "attempts": 0,
         "transitions": 0,

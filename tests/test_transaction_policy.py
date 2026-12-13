@@ -49,7 +49,7 @@ def test_contributor_proposes_approver_authorizes_executor_runs(world, registry)
     )
     authorize(world, "tx1", actor="bob", approver="bob", registry=registry)
     key = begin_execution(world, "tx1", actor="carol", registry=registry)
-    assert key == "txkey-tx1"
+    assert key == f"txkey-{world.world_id}-tx1"
 
 
 def test_contributor_cannot_authorize(world, registry):
@@ -68,7 +68,9 @@ def test_approver_cannot_begin_execution(world, registry):
 def test_without_registry_behavior_is_unchanged(world):
     propose(world, "tx1", "pay", {}, actor="anyone")
     authorize(world, "tx1", actor="anyone")
-    assert begin_execution(world, "tx1", actor="anyone") == "txkey-tx1"
+    assert begin_execution(world, "tx1", actor="anyone") == (
+        f"txkey-{world.world_id}-tx1"
+    )
 
 
 def test_denied_transition_writes_nothing(world, registry):
