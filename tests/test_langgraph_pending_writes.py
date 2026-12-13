@@ -82,10 +82,17 @@ def test_special_channel_write_can_be_overwritten(saver):
     ]
 
 
-def test_put_writes_unknown_checkpoint_is_refused(saver):
+def test_put_writes_before_checkpoint_lands_are_held(saver):
+    # Real LangGraph saves checkpoints on a background executor:
+    # put_writes for a checkpoint can arrive before its put
+    # lands (observed against langgraph 1.3.3). InMemorySaver
+    # holds such writes separately; refusing them breaks real
+    # graph execution. Held writes serve once the checkpoint
+    # exists and stay invisible before that.
+    saver.put_writes(_cfg("cp1"), [("n", 1)], task_id="task-a")
+    assert saver.get_tuple(_cfg()) is None
     saver.put(_cfg(), {"id": "cp1"}, {})
-    with pytest.raises(ValueError, match="does not exist"):
-        saver.put_writes(_cfg("ghost"), [("n", 1)], task_id="task-a")
+    assert saver.get_tuple(_cfg("cp1"))["pending_writes"] == [["task-a", "n", 1]]
 
 
 def test_put_writes_requires_checkpoint_id(saver):
