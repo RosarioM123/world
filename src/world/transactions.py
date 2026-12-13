@@ -662,6 +662,7 @@ def _mutate(
                 note=note,
                 expected_version=version,
                 idempotency_key=key,
+                _allow_reserved={TX_KEY},
             )
         except IdempotencyConflictError:
             # Deterministic key squatted by a different payload:
@@ -797,6 +798,7 @@ def propose(
                 note=f"propose transaction {tx_id}",
                 expected_version=version,
                 idempotency_key=key_override or f"tx:{tx_id}:proposed:0",
+                _allow_reserved={TX_KEY},
             )
         except IdempotencyConflictError:
             key_override = f"tx:{tx_id}:proposed:0:retry:{uuid.uuid4().hex}"

@@ -52,7 +52,8 @@ it as a one-line `error:` with exit 1.
   silently applied or silently dropped.
 - `world.core.ReservedKeyError`: a plain update tried to change
   a reserved trust-root key (`world.RESERVED_TRUST_KEYS`, the
-  `actors` registry and the `signed_events` log). Those keys
+  `actors` registry, the `signed_events` log, and the
+  `transactions` and `sagas` records). Those keys
   change only through their gated APIs.
 - `world.core.RedactedError`: a read touched a field whose key
   was crypto-shredded by redaction.

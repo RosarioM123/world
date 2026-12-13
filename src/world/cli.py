@@ -913,7 +913,7 @@ def cmd_import(args: argparse.Namespace) -> int:
                 row["state"],
                 actor=row.get("actor"),
                 note=note,
-                _allow_reserved={"actors", "signed_events"},
+                _allow_reserved={"actors", "signed_events", "transactions", "sagas"},
             )
         except InvariantViolation as e:
             print(
