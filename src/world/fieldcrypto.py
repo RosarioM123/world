@@ -107,6 +107,49 @@ def _unb64(s: str) -> bytes:
     return raw
 
 
+def _snapshot_envelope(envelope: dict) -> dict:
+    """Plain copy of an envelope dict through unbound slots.
+
+    A dict subclass overriding get() claimed world-enc-v2 while
+    storing a bogus version marker, and decrypt believed the
+    override. Stored items and plain key text decide.
+    """
+    out: dict = {}
+    for key, value in dict.items(envelope):
+        plain_key = str.__str__(key) if isinstance(key, str) else key
+        if plain_key in out:
+            raise DecryptionError("malformed envelope: duplicate keys")
+        out[plain_key] = value
+    return out
+
+
+def _annotation_error(envelope: dict) -> str | None:
+    """Why key_id/key_fp annotations are malformed, or None.
+
+    The annotations ride outside the MAC, so their shape is
+    checked strictly and decrypt additionally binds key_fp to
+    the actual key: a transplanted fingerprint must not make
+    callers select or trust the wrong key.
+    """
+    if "key_id" in envelope:
+        key_id = envelope["key_id"]
+        if type(key_id) is not str or not key_id:
+            return "malformed envelope: key_id must be a nonempty string"
+        try:
+            key_id.encode("utf-8")
+        except UnicodeEncodeError:
+            return "malformed envelope: key_id must not contain lone surrogates"
+    if "key_fp" in envelope:
+        key_fp = envelope["key_fp"]
+        if (
+            type(key_fp) is not str
+            or len(key_fp) != 16
+            or any(char not in "0123456789abcdef" for char in key_fp)
+        ):
+            return "malformed envelope: key_fp must be a 16-char hex fingerprint"
+    return None
+
+
 def encrypt(master_key: bytes, plaintext: bytes, aad: bytes) -> dict:
     """Encrypt; returns a JSON-serializable envelope dict."""
     master = _require_key(master_key)
@@ -141,6 +184,14 @@ def decrypt(master_key: bytes, envelope: dict, aad: bytes) -> bytes:
         # forged around a guessable key.
         raise ValueError("master key must be at least 16 bytes")
     aad_bytes = _require_bytes(aad, "aad")
+    envelope = _snapshot_envelope(envelope)
+    annotation_error = _annotation_error(envelope)
+    if annotation_error is not None:
+        raise DecryptionError(annotation_error)
+    if "key_fp" in envelope and envelope["key_fp"] != key_fingerprint(master):
+        raise DecryptionError(
+            "authentication failed: key_fp does not match the decryption key"
+        )
     version = envelope.get("__enc")
     if version not in ("world-enc-v1", "world-enc-v2"):
         raise DecryptionError("not a world-enc envelope")
@@ -188,7 +239,10 @@ def is_envelope(value) -> bool:
     instead of passing as plaintext. Encrypt paths use
     :func:`is_full_envelope` so marker-only plaintext still encrypts.
     """
-    return isinstance(value, dict) and value.get("__enc") in (
+    if not isinstance(value, dict):
+        return False
+    marker = dict.get(value, "__enc")
+    return isinstance(marker, str) and str.__str__(marker) in (
         "world-enc-v1",
         "world-enc-v2",
     )
@@ -198,7 +252,13 @@ def is_full_envelope(value) -> bool:
     """True only for a complete, well-formed envelope shape."""
     if not is_envelope(value):
         return False
+    try:
+        value = _snapshot_envelope(value)
+    except DecryptionError:
+        return False
     if set(value) - {"__enc", "nonce", "ct", "tag", "key_id", "key_fp"}:
+        return False
+    if _annotation_error(value) is not None:
         return False
     try:
         return (
@@ -224,15 +284,21 @@ def _reject_surrogates(value: str) -> None:
         raise ValueError("value must not contain lone surrogates") from None
 
 
-def _require_strict_json(value) -> None:
-    """Strict JSON only, iteratively.
+def _snapshot_strict_json(value):
+    """Plain strict-JSON copy, iteratively, or raise.
 
     ``json.dumps`` coerces int/bool keys to strings, tuples to
     lists, and emits NaN/Infinity as non-JSON tokens, so two
     different values could encrypt to identical plaintext bytes
     and decrypt to a third value. Reject instead of coercing.
+    Containers are read through unbound slots: a dict subclass
+    whose items() lied encoded a value it did not store.
+    Integers are capped at 4096 bits, matching the other
+    modules, so encoding never dies on the digit limit.
     """
     seen: set[int] = set()
+    copies: dict[int, object] = {}
+    order: list = []
     stack = [value]
     while stack:
         node = stack.pop()
@@ -240,33 +306,50 @@ def _require_strict_json(value) -> None:
             if id(node) in seen:
                 raise ValueError("value must not contain cycles or shared nodes")
             seen.add(id(node))
-        if isinstance(node, dict):
-            for key, item in node.items():
-                # Exact str only: a str subclass key used to pass
-                # here while a str subclass value was rejected, and
-                # a surrogate key encoded to an escaped form that
-                # decoded back to a lone surrogate.
-                if type(key) is not str:
-                    raise TypeError(
-                        f"value keys must be strings, got {type(key).__name__}"
-                    )
-                _reject_surrogates(key)
-                stack.append(item)
-        elif isinstance(node, list):
-            stack.extend(node)
+            order.append(node)
+            if isinstance(node, dict):
+                for key, item in dict.items(node):
+                    if type(key) is not str:
+                        raise TypeError(
+                            f"value keys must be strings, got {type(key).__name__}"
+                        )
+                    _reject_surrogates(key)
+                    stack.append(item)
+            else:
+                stack.extend(
+                    list.__getitem__(node, i) for i in range(list.__len__(node))
+                )
         elif type(node) is str:
             _reject_surrogates(node)
         elif isinstance(node, bool) or node is None or type(node) is int:
-            pass
+            if type(node) is int and node.bit_length() > 4096:
+                raise ValueError("value integer is too large to represent")
         elif type(node) is float:
             if not math.isfinite(node):
                 raise ValueError("value numbers must be finite")
         else:
             raise TypeError(f"value must be strict JSON, got {type(node).__name__}")
+    for node in reversed(order):
+        if isinstance(node, dict):
+            copies[id(node)] = {
+                key: copies.get(id(item), item) for key, item in dict.items(node)
+            }
+        else:
+            copies[id(node)] = [
+                copies.get(id(item), item)
+                for item in (
+                    list.__getitem__(node, i) for i in range(list.__len__(node))
+                )
+            ]
+    return copies.get(id(value), value)
+
+
+def _require_strict_json(value) -> None:
+    _snapshot_strict_json(value)
 
 
 def encode_value(value) -> bytes:
-    _require_strict_json(value)
+    value = _snapshot_strict_json(value)
     # Iterative encoding, byte-identical to
     # json.dumps(value, sort_keys=True) for strict JSON, so deep
     # values do not die with RecursionError.
@@ -304,6 +387,11 @@ def decode_value(raw: bytes):
     def reject_constant(name: str):
         raise ValueError(f"non-JSON constant {name} in encoded value")
 
+    def parse_int(text: str) -> int:
+        if len(text.lstrip("-")) > 1234:
+            raise ValueError("encoded value integer is too large to represent")
+        return int(text)
+
     def reject_duplicates(pairs):
         out = {}
         for key, item in pairs:
@@ -316,6 +404,7 @@ def decode_value(raw: bytes):
         value = json.loads(
             raw_bytes.decode("utf-8"),
             parse_constant=reject_constant,
+            parse_int=parse_int,
             object_pairs_hook=reject_duplicates,
         )
     except RecursionError as exc:

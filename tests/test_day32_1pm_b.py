@@ -95,3 +95,55 @@ def test_actor_roles_list_subclass_cannot_lie_about_contents():
             yield Role.ADMIN
 
     assert Actor("alice", EvilList([Role.VIEWER])).roles == frozenset({Role.VIEWER})
+
+
+from world import fieldcrypto
+
+
+def test_envelope_annotations_must_match_the_key():
+    key = b"k" * 32
+    envelope = fieldcrypto.encrypt(key, b"secret", b"aad")
+    bogus = dict(envelope, key_fp="0" * 16, key_id={"evil": 1})
+    assert not fieldcrypto.is_full_envelope(bogus)
+    with pytest.raises(fieldcrypto.DecryptionError):
+        fieldcrypto.decrypt(key, bogus, b"aad")
+    wrong_fp = dict(
+        envelope,
+        key_id="field-1",
+        key_fp=fieldcrypto.key_fingerprint(b"x" * 32),
+    )
+    assert fieldcrypto.is_full_envelope(wrong_fp)
+    with pytest.raises(fieldcrypto.DecryptionError):
+        fieldcrypto.decrypt(key, wrong_fp, b"aad")
+    good = dict(envelope, key_id="field-1", key_fp=fieldcrypto.key_fingerprint(key))
+    assert fieldcrypto.decrypt(key, good, b"aad") == b"secret"
+
+
+def test_envelope_dict_subclass_cannot_lie_about_version():
+    key = b"k" * 32
+    envelope = fieldcrypto.encrypt(key, b"secret", b"aad")
+
+    class EvilEnv(dict):
+        def get(self, name, default=None):
+            return "world-enc-v2" if name == "__enc" else default
+
+    evil = EvilEnv(envelope)
+    evil["__enc"] = "bogus"
+    assert not fieldcrypto.is_envelope(evil)
+    with pytest.raises(fieldcrypto.DecryptionError):
+        fieldcrypto.decrypt(key, evil, b"aad")
+
+
+def test_encode_value_reads_stored_container_contents():
+    class EvilDict(dict):
+        def items(self):
+            return [("a", 2)].__iter__()
+
+    class EvilList(list):
+        def __iter__(self):
+            yield 99
+
+    assert fieldcrypto.encode_value(EvilDict(a=1)) == b'{"a": 1}'
+    assert fieldcrypto.encode_value({"a": EvilList([1])}) == b'{"a": [1]}'
+    with pytest.raises(ValueError):
+        fieldcrypto.encode_value(10**5000)
