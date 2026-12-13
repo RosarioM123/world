@@ -588,3 +588,47 @@ def test_freshness_now_with_none_utcoffset_is_naive_value_error():
         evidence_freshness(state, now=bad_now)
     with pytest.raises(ValueError, match="UTC offset"):
         reverification_triggers(state, now=bad_now)
+def test_c3_mutated_string_fields_not_char_split():
+    from world.handoff import (
+        AgentState,
+        Claim,
+        Decision,
+        Task,
+        packet_from_state,
+        project_state,
+    )
+
+    state = AgentState(objective="o", open_questions=["real?"])
+    state.open_questions = "abc"
+    with pytest.raises(TypeError, match="open_questions"):
+        project_state(state)
+    with pytest.raises(TypeError, match="open_questions"):
+        packet_from_state(state, state_version=1)
+
+    state = AgentState(
+        objective="o",
+        decisions=[Decision("d", id="d1")],
+        claims=[Claim("c", id="c1")],
+        tasks=[Task("a", id="t1"), Task("b", id="t2")],
+    )
+    state.decisions[0].evidence_ids = "e1"
+    with pytest.raises(TypeError, match="evidence_ids"):
+        packet_from_state(state, state_version=1)
+    state.decisions[0].evidence_ids = []
+    state.decisions[0].claim_ids = "c1"
+    with pytest.raises(TypeError, match="claim_ids"):
+        packet_from_state(state, state_version=1)
+    state.decisions[0].claim_ids = []
+    state.claims[0].evidence_ids = "e1"
+    with pytest.raises(TypeError, match="evidence_ids"):
+        project_state(state)
+    state.claims[0].evidence_ids = []
+    state.tasks[1].depends_on = "t1"
+    with pytest.raises(TypeError, match="depends_on"):
+        packet_from_state(state, state_version=1)
+    state.tasks[1].depends_on = []
+    state.tasks[1].serves = "d1"
+    with pytest.raises(TypeError, match="serves"):
+        packet_from_state(state, state_version=1)
+    with pytest.raises(TypeError, match="serves"):
+        project_state(state)

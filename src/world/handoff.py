@@ -1403,6 +1403,28 @@ def load_state(
     return AgentState.from_dict(raw)
 
 
+def _require_str_list_fields(state: AgentState) -> None:
+    """Reject post-construction mutation of string-list fields.
+
+    Dataclass checks run only at construction, so a caller can set
+    ``open_questions = "abc"`` or ``task.depends_on = "t1"`` after
+    the fact and ``list(...)`` / ``set.update(...)`` then char-splits
+    the bare string into fabricated one-character entries instead of
+    failing. The reading views (projection, packet) check every
+    string-list field they consume before touching it.
+    """
+    _require_str_list(state.open_questions, "open_questions")
+    _require_str_list(state.next_actions, "next_actions")
+    for i, d in enumerate(_require_section(state.decisions, "decisions", Decision)):
+        _require_str_list(d.evidence_ids, f"decisions[{i}].evidence_ids")
+        _require_str_list(d.claim_ids, f"decisions[{i}].claim_ids")
+    for i, c in enumerate(_require_section(state.claims, "claims", Claim)):
+        _require_str_list(c.evidence_ids, f"claims[{i}].evidence_ids")
+    for i, t in enumerate(_require_section(state.tasks, "tasks", Task)):
+        _require_str_list(t.depends_on, f"tasks[{i}].depends_on")
+        _require_str_list(t.serves, f"tasks[{i}].serves")
+
+
 def _one_line(text: str, limit: int = 100) -> str:
     flat = " ".join(text.split())
     return flat if len(flat) <= limit else flat[: limit - 3] + "..."
@@ -1453,6 +1475,7 @@ def project_state(state: AgentState) -> AgentState:
     """
     if not isinstance(state, AgentState):
         raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
+    _require_str_list_fields(state)
     from copy import deepcopy
 
     decisions: list[Decision] = []
@@ -1781,11 +1804,10 @@ def packet_from_state(
     """
     if not isinstance(state, AgentState):
         raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
-    # Post-construction mutation can turn a string section into a
-    # bare string, which list(...) then char-splits into fabricated
-    # one-character actions/questions instead of failing.
-    _require_str_list(state.next_actions, "next_actions")
-    _require_str_list(state.open_questions, "open_questions")
+    # Post-construction mutation can turn a string-list field into
+    # a bare string, which list(...) then char-splits into
+    # fabricated one-character entries instead of failing.
+    _require_str_list_fields(state)
     if isinstance(state_version, bool) or not isinstance(state_version, int):
         raise TypeError(
             f"state_version must be an int, got {type(state_version).__name__}"
