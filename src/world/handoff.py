@@ -2305,9 +2305,19 @@ def packet_from_state(
         for a in state.assumptions
         if a.status == "invalidated"
     )
-    # A failed verification is a known error by definition: leaving
+    # An outstanding failed verification is a known error: leaving
     # it only in the verifications section let known_errors read
-    # empty over a record whose own check failed.
+    # empty over a record whose own check failed. A failure a later
+    # passed result for the same subject and check cleared is
+    # history, not a current error, matching provenance and
+    # freshness; listing it forever read as still broken.
+    outstanding: dict[tuple[str, str, str], list[VerificationResult]] = {}
+    for v in state.verifications:
+        key = (v.subject_kind, v.subject_id, v.check)
+        if v.outcome == "failed":
+            outstanding.setdefault(key, []).append(v)
+        elif v.outcome == "passed":
+            outstanding.pop(key, None)
     known_errors.extend(
         {
             "kind": "failed_verification",
@@ -2318,22 +2328,63 @@ def packet_from_state(
             "detail": v.detail,
         }
         for v in state.verifications
-        if v.outcome == "failed"
+        if v in outstanding.get((v.subject_kind, v.subject_id, v.check), [])
     )
+    passed_checks = {
+        (v.subject_kind, v.subject_id, v.check)
+        for v in state.verifications
+        if v.outcome == "passed"
+    }
     if projection is not None:
         present_failed = {
             (e.get("id"), e.get("subject_kind"), e.get("subject_id"), e.get("check"))
             for e in known_errors
             if e.get("kind") == "failed_verification"
         }
+        dropped = projection.get("dropped_verifications", [])
+        dropped_outstanding: set[tuple[Any, Any, Any, Any]] = set()
+        if isinstance(dropped, list):
+            # Replay dropped verifications in record order: a
+            # dropped pass after a dropped failure clears it, an
+            # earlier pass does not clear a later failure.
+            replay: dict[tuple[Any, Any, Any], set[tuple[Any, Any, Any, Any]]] = {}
+            for dropped_entry in dropped:
+                if not isinstance(dropped_entry, dict):
+                    continue
+                subject = (
+                    dropped_entry.get("subject_kind", ""),
+                    dropped_entry.get("subject_id", ""),
+                    dropped_entry.get("check", ""),
+                )
+                if dropped_entry.get("outcome") == "failed":
+                    replay.setdefault(subject, set()).add(
+                        (
+                            dropped_entry.get("id", ""),
+                            subject[0],
+                            subject[1],
+                            subject[2],
+                        )
+                    )
+                elif dropped_entry.get("outcome") == "passed":
+                    replay.pop(subject, None)
+            for keys in replay.values():
+                dropped_outstanding.update(keys)
         for entry in projection.get("dropped_failed_verifications", []):
-            key = (
+            dropped_key = (
                 entry.get("id", ""),
                 entry.get("subject_kind", ""),
                 entry.get("subject_id", ""),
                 entry.get("check", ""),
             )
-            if key not in present_failed:
+            if (
+                dropped_key[1],
+                dropped_key[2],
+                dropped_key[3],
+            ) in passed_checks and dropped_key not in dropped_outstanding:
+                continue
+            if dropped and dropped_key not in dropped_outstanding:
+                continue
+            if dropped_key not in present_failed:
                 known_errors.append(
                     {
                         "kind": "failed_verification",

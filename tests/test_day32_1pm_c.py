@@ -354,3 +354,49 @@ def test_validated_assumption_without_support_is_flagged():
         ]
         report = thesis_challenge_report(state)
         assert report["unsupported_assumptions"] == ["a1"]
+
+
+# Bug 10: packet known_errors listed every failed verification ever
+# recorded, including one a later passed re-verification cleared,
+# while provenance and freshness treat it as settled.
+def test_packet_known_errors_only_outstanding_failures():
+    def state_with(verifications):
+        return AgentState(
+            objective="o",
+            evidence=[Evidence(claim="sup", id="e1")],
+            decisions=[Decision(text="d", id="d1", evidence_ids=["e1"])],
+            verifications=verifications,
+        )
+
+    cleared = state_with(
+        [
+            _failed("e1", "evidence"),
+            VerificationResult(
+                subject_id="e1",
+                subject_kind="evidence",
+                check="hash",
+                outcome="passed",
+                id="v2",
+            ),
+        ]
+    )
+    packet = packet_from_state(cleared, state_version=1)
+    assert [
+        e for e in packet["known_errors"] if e["kind"] == "failed_verification"
+    ] == []
+    # A pass on a different check does not clear the failure.
+    other_check = state_with(
+        [
+            _failed("e1", "evidence"),
+            VerificationResult(
+                subject_id="e1",
+                subject_kind="evidence",
+                check="linkage",
+                outcome="passed",
+                id="v2",
+            ),
+        ]
+    )
+    packet = packet_from_state(other_check, state_version=1)
+    failed = [e for e in packet["known_errors"] if e["kind"] == "failed_verification"]
+    assert [e["id"] for e in failed] == ["v1"]
