@@ -2807,3 +2807,17 @@ identity reverted to preserve successor retry. Suite 2182 to
 Daily total so far 110 of 200, five sessions remain. Track
 state: T1, T2, T5, T7, T8, T9 touched; T3, T4, T6 at zero.
 Next: T6 real framework conformance or T3 fuzzing.
+
+Day 32 10:00 super hard session, T3 fuzzing plus T4 mutation
+testing and adversarial probe. fuzz/ harness: nine parser and
+verifier boundaries, committed corpus, seeded mutator, bounded
+CI pass (800 per target); recorded 180,000 mutations, zero
+crashes, after verify_inclusion unknown-key and uppercase-hex
+fixes. tools/mutation.py seeded AST runner: invariants 41/60 to
+60/60, freshness 22/40 to 39/40 killed after survivor tests.
+Three probes confirmed 27 bugs, all fixed test-first in parallel
+worktrees (approval str-subclass bypass, NFC identity policy,
+saga compensation order, planted schema, stored inf, CLI import
+pre-validation, verified-claim gate, and more). Suite 2271 to
+2429. Track state: T1, T2, T3, T4, T5, T7, T8, T9 touched; T6
+at zero. Next: T6 real framework conformance.

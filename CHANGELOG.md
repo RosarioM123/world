@@ -7,6 +7,20 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Day 32 10:00 super hard session (2026-12-13, T3 fuzzing plus
+  T4 mutation testing, suite 2271 to 2429): `fuzz/` structured
+  harness over nine parser and verifier boundaries with committed
+  corpus, seeded mutator, crash artifacts, and a bounded CI pass;
+  recorded run 180,000 mutations, zero crashes, after fixing
+  `verify_inclusion` unknown keys and uppercase hex.
+  `tools/mutation.py` seeded AST mutation runner; invariants
+  41/60 to 60/60 and freshness 22/40 to 39/40 mutants killed
+  after survivor tests. Three adversarial probes confirmed 27
+  bugs, all fixed test-first: approval-separation str-subclass
+  bypass, NFC identity policy, saga compensation order,
+  planted-schema validation, stored non-finite numbers, CLI
+  import pre-validation, verified-claim gate. Docs:
+  `docs/FUZZING.md`, `docs/MUTATION_TESTING.md`.
 - Day 32 07:00 super hard session (2026-12-13, T1 saga
   compensation verification plus T2 stateful differential,
   suite 2182 to 2271): `spec/saga_model_check.py` enumerates
