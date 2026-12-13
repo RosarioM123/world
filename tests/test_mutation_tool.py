@@ -84,3 +84,28 @@ def test_apply_mutant_nested_unary_counts_preorder():
     ]
     for mutant, fragment in zip(mutants, expected, strict=True):
         assert fragment in apply_mutant(source, mutant), mutant
+
+
+def test_apply_mutant_bool_constant_counts_once():
+    # bool is a subclass of int: visit_Constant must count a bool
+    # site once, not once per branch, or every mutant after the
+    # first bool literal lands on the wrong site while keeping
+    # the enumerated label. Survivor reports then lie.
+    source = "def f(a):\n    flag = True\n    return a + 1 if flag else a - 1\n"
+    mutants = enumerate_mutants(source)
+    assert [(m.kind, m.description) for m in mutants] == [
+        ("constant", "True -> False"),
+        ("binop", "Add -> Sub"),
+        ("constant", "1 -> 2"),
+        ("binop", "Sub -> Add"),
+        ("constant", "1 -> 2"),
+    ]
+    expected = [
+        "flag = False",
+        "return a - 1 if flag else a - 1",
+        "return a + 2 if flag else a - 1",
+        "return a + 1 if flag else a + 1",
+        "return a + 1 if flag else a - 2",
+    ]
+    for mutant, fragment in zip(mutants, expected, strict=True):
+        assert fragment in apply_mutant(source, mutant), mutant
