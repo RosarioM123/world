@@ -724,3 +724,52 @@ def test_c7_packet_rejects_duplicate_task_ids():
     anonymous = AgentState(objective="o", tasks=[Task("a"), Task("b")])
     packet = packet_from_state(anonymous, state_version=1)
     assert len(packet["remaining_tasks"]) == 2
+
+
+def test_c13_packet_transactions_must_be_strict_json():
+    import json
+    import math
+
+    from world.handoff import AgentState, packet_from_state
+
+    bad_payloads = [
+        {"s": {1, 2}},
+        {1: "int key"},
+        {"t": (1, 2)},
+        {"n": math.nan},
+        {"n": math.inf},
+        {"b": b"bytes"},
+    ]
+    for payload in bad_payloads:
+        with pytest.raises((TypeError, ValueError), match="transaction"):
+            packet_from_state(
+                AgentState(objective="o"),
+                state_version=1,
+                transactions=[{"tx_id": "t", "payload": payload}],
+            )
+    deep = current = {}
+    for _ in range(3000):
+        current["n"] = {}
+        current = current["n"]
+    with pytest.raises((TypeError, ValueError), match="transaction"):
+        packet_from_state(
+            AgentState(objective="o"),
+            state_version=1,
+            transactions=[{"tx_id": "t", "payload": deep}],
+        )
+    cyclic: dict = {}
+    cyclic["self"] = cyclic
+    with pytest.raises((TypeError, ValueError), match="transaction"):
+        packet_from_state(
+            AgentState(objective="o"),
+            state_version=1,
+            transactions=[{"tx_id": "t", "payload": cyclic}],
+        )
+    packet = packet_from_state(
+        AgentState(objective="o"),
+        state_version=1,
+        transactions=[{"tx_id": "t", "payload": {"a": [1, "x", None, True]}}],
+    )
+    assert json.loads(json.dumps(packet))["transactions"][0]["payload"] == {
+        "a": [1, "x", None, True]
+    }

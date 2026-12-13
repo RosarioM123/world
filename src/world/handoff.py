@@ -36,12 +36,14 @@ deterministic plain text (:func:`render_packet_text`).
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
 
-from .core import ConflictError, IdempotencyConflictError, World
+from .core import ConflictError, IdempotencyConflictError, World, _deepcopy_state
 from .transactions import live_transactions
 
 __all__ = [
@@ -1739,6 +1741,82 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
     return entries
 
 
+def _require_json_transaction(record: dict[str, Any]) -> None:
+    """Reject a transaction record that is not strict JSON.
+
+    The packet is plain JSON: a set payload used to pass into it,
+    breaking ``json.dumps(packet)`` for the successor and rendering
+    nondeterministically (set order) in the text view, and a deeply
+    nested payload crashed the copy with a raw RecursionError.
+    Iterative walk (no recursion to trip), then an encoder pass as
+    the depth backstop. Tuples, non-string keys, and non-finite
+    floats are rejected rather than silently coerced by the
+    encoder, matching the ledger write path.
+    """
+    ancestors: set[int] = set()
+    stack: list[tuple[Any, bool, int]] = [(record, False, 0)]
+    while stack:
+        node, exiting, depth = stack.pop()
+        if isinstance(node, (dict, list)):
+            if exiting:
+                ancestors.discard(id(node))
+                continue
+            if id(node) in ancestors:
+                raise ValueError(
+                    "transaction record must be strict JSON: cyclic value"
+                )
+            # Explicit cap, not just the encoder backstop below:
+            # encoder depth limits differ per interpreter, and a
+            # packet one interpreter builds must parse on another.
+            # 200 is far under every supported limit.
+            if depth > 200:
+                raise ValueError(
+                    "transaction record must be strict JSON: nested "
+                    "too deeply to serialize"
+                )
+            ancestors.add(id(node))
+            stack.append((node, True, depth))
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if not isinstance(key, str):
+                        raise TypeError(
+                            "transaction record must be strict JSON: "
+                            f"keys must be strings, got {type(key).__name__}"
+                        )
+                    stack.append((value, False, depth + 1))
+            else:
+                stack.extend((item, False, depth + 1) for item in node)
+        elif isinstance(node, str):
+            try:
+                node.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError(
+                    "transaction record must be strict JSON: "
+                    "string carries a lone surrogate"
+                ) from None
+        elif node is None or isinstance(node, (bool, int)):
+            continue
+        elif isinstance(node, float):
+            if not math.isfinite(node):
+                raise ValueError(
+                    "transaction record must be strict JSON: "
+                    "non-finite number"
+                )
+        else:
+            raise TypeError(
+                "transaction record must be strict JSON: values must "
+                "be JSON types (object, array, string, number, bool, "
+                f"null), got {type(node).__name__}"
+            )
+    try:
+        json.dumps(record, sort_keys=True, allow_nan=False)
+    except RecursionError:
+        raise ValueError(
+            "transaction record must be strict JSON: nested too "
+            "deeply to serialize"
+        ) from None
+
+
 def packet_from_state(
     state: AgentState,
     *,
@@ -1867,6 +1945,7 @@ def packet_from_state(
                 raise TypeError(
                     f"transaction records must be dicts, got {type(tx).__name__}"
                 )
+            _require_json_transaction(tx)
     completed: list[dict[str, Any]] = [
         {"kind": "task", "id": t.id, "title": t.title, "owner": t.owner}
         for t in state.tasks
@@ -2045,9 +2124,9 @@ def packet_from_state(
         "next_actions": list(state.next_actions),
     }
     if transactions is not None:
-        from copy import deepcopy as _deepcopy
-
-        packet["transactions"] = _deepcopy(list(transactions))
+        # Iterative copy: copy.deepcopy recurses per level and
+        # raises raw RecursionError on deep-but-valid payloads.
+        packet["transactions"] = _deepcopy_state(list(transactions))
     # Derived freshness view: a successor must see that evidence aged
     # out, and which claims need re-verification, without asking.
     from .freshness import evidence_freshness, reverification_triggers
