@@ -266,12 +266,16 @@ def test_saga_not_compensated_while_step_still_pending(world):
     _saga(world)
     _drive(world, "a0")
     tx.abort(world, "a1", actor="a")
-    assert sagas.begin_compensation(world, "sg", actor="a") == ["a0:compensate"]
-    _drive(world, "a0:compensate")
+    # Compensation must not begin while a2 is still proposed: it
+    # could execute after a0 is undone, breaking reverse order.
+    with pytest.raises(sagas.SagaError, match="a2"):
+        sagas.begin_compensation(world, "sg", actor="a")
     status = sagas.saga_status(world, "sg")
-    assert status["overall"] == "compensating"
+    assert status["overall"] == "needs_compensation"
     assert status["pending"] == ["a2"]
     tx.abort(world, "a2", actor="a")
+    assert sagas.begin_compensation(world, "sg", actor="a") == ["a0:compensate"]
+    _drive(world, "a0:compensate")
     assert sagas.saga_status(world, "sg")["overall"] == "compensated"
 
 
