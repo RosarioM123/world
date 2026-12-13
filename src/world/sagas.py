@@ -942,6 +942,14 @@ def _compensation_done(
     """
     if _anomalous_compensation(world, saga, step_records):
         return False
+    if any(
+        _live_compensations(world, saga, step) for step in saga["steps"]
+    ):
+        # A live compensation anywhere, including one for a step
+        # that never executed, may still execute; the done branch
+        # in saga_status precedes the progressing branch, so done
+        # itself must refuse while anything is live.
+        return False
     done_any = False
     for step in saga["steps"]:
         if not _executed(step_records[step["tx_id"]]):
@@ -953,8 +961,6 @@ def _compensation_done(
         if step.get("compensation") is None:
             return False
         comps = _compensation_records(world, saga["saga_id"], step, _step_tx_ids(saga))
-        if _live_compensations(world, saga, step):
-            return False
         if not any(c.get("status") == tx.COMMITTED for c in comps):
             return False
         done_any = True
