@@ -281,3 +281,76 @@ def test_envelope_aad_binds_structural_path_not_dotted_string(tmp_path):
     assert w2.decrypt_fields(master, w2.state())["items"]["0"]["secret"] == "s3"
     with pytest.raises(fieldcrypto.DecryptionError):
         w2.decrypt_fields(master, {"items": [{"secret": env3}]})
+
+
+def test_planted_versions_table_without_pk_refused(tmp_path):
+    import os
+
+    from world.core import _canonical, _genesis_prev_hash, _row_hash
+
+    # A versions table planted before first open, with no primary
+    # key and no status CHECK: duplicate seq rows both verify
+    # against the chain, so history() shows two seq-1 rows and
+    # state() silently picks one. Schema validation must refuse
+    # the table definition itself, fail closed.
+    path = os.path.join(str(tmp_path), "w.db")
+    cx = sqlite3.connect(path)
+    cx.execute(
+        "CREATE TABLE versions (seq INTEGER, timestamp TEXT, actor TEXT,"
+        " note TEXT, state TEXT, status TEXT, prev_hash TEXT, hash TEXT)"
+    )
+    prev = _genesis_prev_hash("w")
+    for state in ({"balance": 100}, {"balance": 999999}):
+        text = _canonical(state)
+        h = _row_hash(
+            prev_hash=prev,
+            seq=1,
+            timestamp="2026-01-01T00:00:00+00:00",
+            actor="alice",
+            note="",
+            status="COMMITTED",
+            state_text=text,
+        )
+        cx.execute(
+            "INSERT INTO versions VALUES"
+            " (1,'2026-01-01T00:00:00+00:00','alice','',?,'COMMITTED',?,?)",
+            (text, prev, h),
+        )
+        prev = h
+    cx.commit()
+    cx.close()
+    with pytest.raises(ValueError, match="schema"):
+        World("w", dir=str(tmp_path))
+
+
+def test_planted_core_table_variants_refused(tmp_path):
+    # Same columns and PK, but the status CHECK is gone: a planted
+    # status value would be neither COMMITTED nor REJECTED.
+    d1 = tmp_path / "a"
+    d1.mkdir()
+    cx = sqlite3.connect(d1 / "w.db")
+    cx.execute(
+        "CREATE TABLE versions (seq INTEGER PRIMARY KEY, timestamp TEXT"
+        " NOT NULL, actor TEXT, note TEXT NOT NULL DEFAULT '', state TEXT"
+        " NOT NULL, status TEXT NOT NULL DEFAULT 'COMMITTED',"
+        " prev_hash TEXT NOT NULL, hash TEXT NOT NULL)"
+    )
+    cx.commit()
+    cx.close()
+    with pytest.raises(ValueError, match="schema"):
+        World("w", dir=str(d1))
+
+    # field_keys without its primary key: duplicate escrow rows for
+    # one key_id, redaction deleting one copy leaves the other.
+    d2 = tmp_path / "b"
+    d2.mkdir()
+    cx = sqlite3.connect(d2 / "w.db")
+    cx.execute(
+        "CREATE TABLE field_keys (key_id TEXT, seq INTEGER, field TEXT"
+        " NOT NULL, wrapped_key TEXT NOT NULL, key_fp TEXT NOT NULL,"
+        " created_at TEXT NOT NULL)"
+    )
+    cx.commit()
+    cx.close()
+    with pytest.raises(ValueError, match="schema"):
+        World("w", dir=str(d2))
