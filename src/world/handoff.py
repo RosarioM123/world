@@ -949,6 +949,10 @@ def validate_state(state: AgentState) -> None:
       contradicting item cited alongside support, with no
       ``challenges`` target, does not by itself invalidate the
       mark; a later pass on the same check clears a failure.)
+      A failed check on the claim itself or on its support's
+      source invalidates the mark the same way, and an assumption
+      marked ``"validated"`` likewise may not rest on directly
+      challenged or check-failed evidence (or its source).
 
     - no link list (``evidence_ids``, ``claim_ids``,
       ``depends_on``, ``serves``) carries a duplicate entry, and no
@@ -1232,15 +1236,49 @@ def validate_state(state: AgentState) -> None:
         for e in state.evidence
         if e.challenges and e.stance == "contradicts"
     }
-    outstanding_failures: set[tuple[str, str]] = set()
+    outstanding_failures: set[tuple[str, str, str]] = set()
     for v in state.verifications:
-        if v.subject_kind != "evidence" or not v.subject_id:
+        if not v.subject_id:
             continue
+        key = (v.subject_kind, v.subject_id, v.check)
         if v.outcome == "failed":
-            outstanding_failures.add((v.subject_id, v.check))
+            outstanding_failures.add(key)
         elif v.outcome == "passed":
-            outstanding_failures.discard((v.subject_id, v.check))
-    failed_evidence = {subject_id for subject_id, _check in outstanding_failures}
+            outstanding_failures.discard(key)
+    failed_subjects = {
+        (kind, subject_id) for kind, subject_id, _check in outstanding_failures
+    }
+    failed_evidence = {
+        subject_id for kind, subject_id in failed_subjects if kind == "evidence"
+    }
+
+    def _basis_failed(evidence_ids: list[str]) -> list[str]:
+        return [
+            eid
+            for eid in evidence_ids
+            if eid in failed_evidence
+            or (
+                (item := evidence_by_id.get(eid)) is not None
+                and item.source_id is not None
+                and ("source", item.source_id) in failed_subjects
+            )
+        ]
+
+    for a in state.assumptions:
+        if a.status != "validated" or not a.validated_by:
+            continue
+        if a.validated_by in challenged_targets:
+            raise ValueError(
+                f"assumption {a.id or a.text!r} is marked validated "
+                f"by {a.validated_by!r}, which is directly challenged: "
+                "challenged evidence never reads as validation"
+            )
+        if _basis_failed([a.validated_by]):
+            raise ValueError(
+                f"assumption {a.id or a.text!r} is marked validated "
+                f"by {a.validated_by!r}, which has an outstanding "
+                "failed verification"
+            )
     for c in state.claims:
         if c.verification != "verified":
             continue
@@ -1268,12 +1306,17 @@ def validate_state(state: AgentState) -> None:
                 f"cited support {challenged} is directly challenged: "
                 "challenged support never reads as verified"
             )
-        failed = [eid for eid in supporting if eid in failed_evidence]
+        failed = _basis_failed(supporting)
         if failed:
             raise ValueError(
                 f"claim {c.id or c.text!r} is marked verified but its "
                 f"cited support {failed} has an outstanding failed "
                 "verification"
+            )
+        if c.id and ("claim", c.id) in failed_subjects:
+            raise ValueError(
+                f"claim {c.id or c.text!r} is marked verified but has "
+                "an outstanding failed verification on the claim itself"
             )
 
     subject_sections = {

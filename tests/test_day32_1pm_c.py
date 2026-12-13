@@ -130,3 +130,58 @@ def test_approve_blocks_failed_basis_subjects(subject_id, kind):
     )
     with pytest.raises(ValueError, match="failed verification"):
         approve_decision(state, "d1")
+
+
+# Bug 4: validate_state let a verified claim rest on a failed claim
+# or source check, and a validated assumption rest on challenged or
+# failed-check evidence, while the verified-claim rule already
+# rejected challenged or failed evidence support.
+def test_validate_verified_claim_rejects_failed_claim_and_source_checks():
+    from world.handoff import validate_state
+
+    for subject_id, kind in [("c1", "claim"), ("s1", "source")]:
+        state = AgentState(
+            objective="o",
+            sources=[Source(reference="r", id="s1")],
+            evidence=[Evidence(claim="sup", id="e1", source_id="s1")],
+            claims=[
+                Claim(
+                    text="c",
+                    id="c1",
+                    evidence_ids=["e1"],
+                    verification="verified",
+                )
+            ],
+            verifications=[_failed(subject_id, kind)],
+        )
+        with pytest.raises(ValueError, match="verified"):
+            validate_state(state)
+
+
+def test_validate_validated_assumption_rejects_challenged_or_failed_evidence():
+    from world.handoff import Assumption, validate_state
+
+    challenged = AgentState(
+        objective="o",
+        evidence=[
+            Evidence(claim="sup", id="e1"),
+            Evidence(claim="no", id="e2", stance="contradicts", challenges="e1"),
+        ],
+        assumptions=[
+            Assumption(text="a", id="a1", status="validated", validated_by="e1")
+        ],
+    )
+    with pytest.raises(ValueError, match="validated"):
+        validate_state(challenged)
+    for subject_id, kind in [("e1", "evidence"), ("s1", "source")]:
+        failed = AgentState(
+            objective="o",
+            sources=[Source(reference="r", id="s1")],
+            evidence=[Evidence(claim="sup", id="e1", source_id="s1")],
+            assumptions=[
+                Assumption(text="a", id="a1", status="validated", validated_by="e1")
+            ],
+            verifications=[_failed(subject_id, kind)],
+        )
+        with pytest.raises(ValueError, match="validated"):
+            validate_state(failed)
