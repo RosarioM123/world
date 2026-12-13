@@ -39,6 +39,7 @@ from .core import World
 
 __all__ = ["WorldCheckpointSaver"]
 
+
 class WorldCheckpointSaver(BaseCheckpointSaver):
     """LangGraph checkpointer backed by a WORLD ledger."""
 

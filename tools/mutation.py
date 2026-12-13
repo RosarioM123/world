@@ -236,9 +236,8 @@ class _Apply(ast.NodeTransformer):
         if isinstance(node.value, bool):
             if self._hit(node):
                 node.value = not node.value
-        elif isinstance(node.value, int):
-            if self._hit(node):
-                node.value = node.value + 1
+        elif isinstance(node.value, int) and self._hit(node):
+            node.value = node.value + 1
         return node
 
 
