@@ -113,9 +113,9 @@ def test_put_writes_validates_shape(saver):
 def test_put_writes_empty_is_noop_no_ledger_version(saver, tmp_path):
     saver.put(_cfg(), {"id": "cp1"}, {})
     world = World("pending", dir=tmp_path)
-    before = world.version()
+    before = world.version
     saver.put_writes(_cfg("cp1"), [], task_id="task-a")
-    assert World("pending", dir=tmp_path).version() == before
+    assert World("pending", dir=tmp_path).version == before
 
 
 def test_reput_checkpoint_preserves_pending_writes(saver):

@@ -42,6 +42,17 @@ __all__ = ["LangGraphCheckpointer", "LettaMemoryAdapter"]
 _CHECKPOINT_KEY = "langgraph_checkpoints"
 _BLOCK_KEY = "letta_memory_blocks"
 _MAX_WRITE_ATTEMPTS = 8
+# Mirrors langgraph-checkpoint WRITES_IDX_MAP (4.3.2, inspected
+# 2026-12-13): special channels take negative write indices and
+# always overwrite; ordinary writes are first-write-wins per
+# (task_id, idx) so a retried task cannot replace its first
+# recorded write.
+_WRITES_IDX_MAP = {
+    "__error__": -1,
+    "__scheduled__": -2,
+    "__interrupt__": -3,
+    "__resume__": -4,
+}
 
 
 def _strict_json_copy(value: Any, label: str) -> dict[str, Any]:
@@ -263,6 +274,54 @@ def _effective_parents(records: list[dict[str, Any]]) -> dict[str, str | None]:
     return parents
 
 
+def _validate_pending_writes(writes: Any, thread_id: str) -> list[dict[str, Any]]:
+    """Stored pending writes must match what put_writes writes.
+
+    A planted write with a mistyped task or channel used to be
+    the only shape a reader could meet once pending writes
+    exist; refuse corrupt state instead of serving it as the
+    writes a resumed graph would replay.
+    """
+    if not isinstance(writes, list):
+        raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
+    seen: set[tuple[str, int]] = set()
+    for write in writes:
+        if not isinstance(write, dict) or set(write) != {
+            "task_id",
+            "channel",
+            "value",
+            "task_path",
+            "idx",
+        }:
+            raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
+        try:
+            _require_id(write["task_id"], "task_id")
+            _require_id(write["channel"], "channel")
+        except (TypeError, ValueError):
+            raise TypeError(
+                f"malformed checkpoint record in thread {thread_id!r}"
+            ) from None
+        if (
+            not isinstance(write["task_path"], str)
+            or isinstance(write["idx"], bool)
+            or not isinstance(write["idx"], int)
+        ):
+            raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
+        # idx is derived from channel and position at write time;
+        # a special channel carrying a nonnegative idx (or the
+        # reverse) is not a write put_writes could have stored.
+        special = _WRITES_IDX_MAP.get(write["channel"])
+        if special is not None and write["idx"] != special:
+            raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
+        if special is None and write["idx"] < 0:
+            raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
+        key = (write["task_id"], write["idx"])
+        if key in seen:
+            raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
+        seen.add(key)
+    return writes
+
+
 def _validate_records(records: Any, thread_id: str) -> list[dict[str, Any]]:
     if not isinstance(records, list):
         raise TypeError(f"checkpoints for thread {thread_id!r} are not a list")
@@ -296,6 +355,8 @@ def _validate_records(records: Any, thread_id: str) -> list[dict[str, Any]]:
         for field in ("metadata", "new_versions"):
             if field in record and not isinstance(record[field], dict):
                 raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
+        if "pending_writes" in record:
+            _validate_pending_writes(record["pending_writes"], thread_id)
         parent = record.get("parent_checkpoint_id")
         if parent is not None:
             try:
@@ -416,6 +477,10 @@ class LangGraphCheckpointer:
                     # rather than deriving or erasing one.
                     if config_parent is None:
                         record["parent_checkpoint_id"] = parents[checkpoint_id]
+                    # A checkpoint re-put must not erase the
+                    # pending writes recorded against it.
+                    if "pending_writes" in existing:
+                        record["pending_writes"] = existing["pending_writes"]
                     if (
                         _canonical(existing["checkpoint"])
                         == _canonical(record["checkpoint"])
@@ -447,6 +512,91 @@ class LangGraphCheckpointer:
         )
         return _config_dict(thread_id, checkpoint_ns, checkpoint_id)
 
+    def put_writes(
+        self,
+        config: dict[str, Any],
+        writes: Any,
+        task_id: str,
+        task_path: str = "",
+    ) -> None:
+        """Store intermediate task writes against a checkpoint.
+
+        Semantics mirror langgraph-checkpoint's InMemorySaver
+        (4.3.2): ordinary writes are first-write-wins per
+        (task_id, position), special channels in _WRITES_IDX_MAP
+        always overwrite, and get_tuple serves the writes in
+        (task_path, task_id, idx) order. Values must be strict
+        JSON here; the real-package saver in
+        world.langgraph_saver encodes non-JSON values through
+        LangGraph serde before they reach this layer.
+        """
+        thread_id = _thread_id(config)
+        checkpoint_ns = _checkpoint_ns(config)
+        checkpoint_id = _configurable(config).get("checkpoint_id")
+        if checkpoint_id is None:
+            raise ValueError("config must carry configurable.checkpoint_id")
+        _require_id(checkpoint_id, "config checkpoint_id")
+        _require_id(task_id, "task_id")
+        if not isinstance(task_path, str):
+            raise TypeError(
+                f"task_path must be a string, got {type(task_path).__name__}"
+            )
+        if "\x00" in task_path:
+            raise ValueError("task_path must not contain NUL")
+        try:
+            task_path.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("task_path must not contain lone surrogates") from None
+        if isinstance(writes, (str, bytes)) or not isinstance(writes, (list, tuple)):
+            raise TypeError("writes must be a list of (channel, value) pairs")
+        prepared: list[dict[str, Any]] = []
+        for idx, write in enumerate(writes):
+            if not isinstance(write, (list, tuple)) or len(write) != 2:
+                raise TypeError("each write must be a (channel, value) pair")
+            channel, value = write
+            _require_id(channel, "channel")
+            copied = _strict_json_copy({"value": value}, "write value")["value"]
+            prepared.append(
+                {
+                    "task_id": task_id,
+                    "channel": channel,
+                    "value": copied,
+                    "task_path": task_path,
+                    "idx": _WRITES_IDX_MAP.get(channel, idx),
+                }
+            )
+        if not prepared:
+            return
+
+        def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
+            key = _section_key(thread_id, checkpoint_ns)
+            records = _validate_records(section.get(key, []), thread_id)
+            for record in records:
+                if record["checkpoint"].get("id") == checkpoint_id:
+                    existing = record.setdefault("pending_writes", [])
+                    by_key = {(w["task_id"], w["idx"]): w for w in existing}
+                    for write in prepared:
+                        wkey = (write["task_id"], write["idx"])
+                        if write["idx"] >= 0 and wkey in by_key:
+                            continue
+                        if wkey in by_key:
+                            existing[existing.index(by_key[wkey])] = write
+                        else:
+                            existing.append(write)
+                        by_key[wkey] = write
+                    return section, None
+            raise ValueError(
+                f"checkpoint {checkpoint_id!r} does not exist in thread {thread_id!r}"
+            )
+
+        _mutate_section(
+            self._world,
+            _CHECKPOINT_KEY,
+            self._actor,
+            f"langgraph writes {checkpoint_id} thread {thread_id} task {task_id}",
+            change,
+        )
+
     def _records(self, thread_id: str, checkpoint_ns: str = "") -> list[dict[str, Any]]:
         section = self._world.state().get(_CHECKPOINT_KEY, {})
         if not isinstance(section, dict):
@@ -476,6 +626,16 @@ class LangGraphCheckpointer:
             "metadata": _deepcopy_state(record.get("metadata", {})),
             "new_versions": _deepcopy_state(record.get("new_versions", {})),
             "parent_config": parent_config,
+            # writes_sort_key order (task_path, task_id, idx):
+            # the order live execution applies a super-step, so a
+            # resumed graph replays writes as they first ran.
+            "pending_writes": [
+                [write["task_id"], write["channel"], _deepcopy_state(write["value"])]
+                for write in sorted(
+                    record.get("pending_writes", []),
+                    key=lambda w: (w["task_path"], w["task_id"], w["idx"]),
+                )
+            ],
         }
 
     def get_tuple(self, config: dict[str, Any]) -> dict[str, Any] | None:
