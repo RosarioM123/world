@@ -2541,14 +2541,19 @@ class World:
         verifies, only the signer signs), use :meth:`sign_tip_ed25519` /
         :meth:`verify_tip_ed25519` instead.
 
-        ``kid`` labels the key; it defaults to the key fingerprint. It is
+        The key must be at least 16 bytes. ``kid`` labels the key; it
+        defaults to the key fingerprint. It is
         a routing hint, not a security boundary: the signature covers
         ``(name, seq, hash)`` only, so old tips without ``kid`` still
         verify. See :meth:`rotate_ed25519` for the rotation protocol.
         """
         raw = _coerce_key_bytes(key)
-        if not raw:
-            raise ValueError("signing key must not be empty")
+        if len(raw) < 16:
+            # A short HMAC key is brute-forceable offline from a
+            # single signed tip (a 1-byte key has 256 candidates),
+            # so the tip would prove nothing. Same floor as the
+            # field-encryption master key.
+            raise ValueError("signing key must be at least 16 bytes")
         _validate_kid(kid, "kid")
         with closing(self._connect()) as cx:
             row = cx.execute(
@@ -2589,10 +2594,12 @@ class World:
             return False
         raw = _coerce_key_bytes(key)
         _require_optional_str(expected_kid, "expected_kid")
-        if not raw:
-            # An empty HMAC key is forgeable by anyone; sign_tip
-            # refuses to create one, and verification must refuse
-            # to accept one.
+        if len(raw) < 16:
+            # A short HMAC key is forgeable by brute force;
+            # sign_tip refuses to create one, and verification
+            # must refuse to accept one. Tips signed with a short
+            # key before this floor no longer verify and must be
+            # re-signed with a real key.
             return False
         parsed = _parse_tip_fields(signed_tip)
         if parsed is None:
