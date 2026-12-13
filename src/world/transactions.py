@@ -84,9 +84,13 @@ _TRANSITIONS: dict[str, frozenset[str]] = {
     ABORTED: frozenset(),
     # NEEDS_REVIEW may re-verify when a receipt is present (the
     # resolution path for a failed verification) and may stay in
-    # review when that check fails again. Authorize and abort
-    # remain receipt-gated in their own functions.
-    NEEDS_REVIEW: frozenset({AUTHORIZED, ABORTED, VERIFIED, NEEDS_REVIEW}),
+    # review when that check fails again. It may also move to
+    # observed when a valid receipt for a begun attempt is
+    # recorded (record_observation gates that edge on no receipt
+    # yet and attempts >= 1, so a failed verification cannot be
+    # erased by re-recording). Authorize and abort remain
+    # receipt-gated in their own functions.
+    NEEDS_REVIEW: frozenset({AUTHORIZED, ABORTED, OBSERVED, VERIFIED, NEEDS_REVIEW}),
 }
 
 _MAX_WRITE_ATTEMPTS = 8
@@ -704,6 +708,31 @@ def _move(record: dict[str, Any], to_status: str) -> dict[str, Any]:
     return record
 
 
+def _is_flag_only_move(
+    record: dict[str, Any],
+    pinned_status: str,
+    pinned_transitions: int,
+    pinned_attempts: int,
+) -> bool:
+    """The record moved only by one flag into needs_review.
+
+    A receipt found for the pinned attempt may still land after
+    such a flag: the flag records uncertainty the receipt
+    resolves, and verification still gates commitment. Any other
+    move (a newer attempt, an authorization, a second flag)
+    means the pinned verdict is stale.
+    """
+    history = record.get("history") or []
+    return (
+        record.get("status") == NEEDS_REVIEW
+        and record.get("transitions") == pinned_transitions + 1
+        and record.get("attempts") == pinned_attempts
+        and bool(history)
+        and history[-1].get("from") == pinned_status
+        and history[-1].get("to") == NEEDS_REVIEW
+    )
+
+
 def propose(
     world: World | str,
     tx_id: str,
@@ -956,6 +985,14 @@ def record_observation(
 ) -> dict[str, Any]:
     """Move executing to observed, storing the external receipt.
 
+    Also recordable from needs_review when an attempt had begun
+    and no receipt is on record yet: a transaction flagged while
+    its outcome was unknown must be able to take the receipt
+    that resolves it, or re-authorization would invite a
+    duplicate execution. A needs_review transaction already
+    carrying a receipt (a failed verification) cannot be moved
+    back to observed by re-recording.
+
     The receipt must carry the transaction's idempotency key; a receipt
     naming any other key is rejected, so a stray or forged receipt for
     a different action cannot complete this transaction. Pass
@@ -973,10 +1010,18 @@ def record_observation(
     # Validate the transition and receipt before touching the
     # receipt store: a rejected observation must not plant its
     # receipt there and block the real one.
-    if current["status"] != EXECUTING:
+    if current["status"] == NEEDS_REVIEW and (
+        current.get("receipt") is not None or int(current["attempts"]) < 1
+    ):
+        raise TransactionError(
+            f"transaction {tx_id!r} cannot move from {current['status']} "
+            f"to {OBSERVED}: no begun attempt is awaiting a receipt"
+        )
+    if current["status"] not in (EXECUTING, NEEDS_REVIEW):
         raise TransactionError(
             f"transaction {tx_id!r} cannot move from {current['status']} to {OBSERVED}"
         )
+    pinned = (current["status"], current["transitions"], current["attempts"])
     if receipt.get("idempotency_key") != current["idempotency_key"]:
         raise TransactionError("receipt idempotency key does not match the transaction")
     if set(receipt) <= {"idempotency_key"}:
@@ -1341,7 +1386,13 @@ def reconcile(
         _record_receipt_store(receipt, receipt_store)
 
         def found(record: dict[str, Any]) -> dict[str, Any]:
-            check_pin(record)
+            # A flag raised during the lookup does not block the
+            # receipt: it resolves the flag's uncertainty, the
+            # review reason stays until verification passes, and
+            # authorize can no longer invite a duplicate. Any
+            # other move makes the verdict stale.
+            if not _is_flag_only_move(record, *pinned):
+                check_pin(record)
             _check_existing_receipt(record, receipt)
             record = _move(record, OBSERVED)
             record["receipt"] = _deepcopy_state(receipt)

@@ -21,7 +21,12 @@ Each action mirrors one public function and its guards:
   escalates to needs_review and raises; the model has the same
   state move (``begin_at_cap``) because the escalation is a real
   transition a caller observes.
-- ``record_observation``: executing -> observed, receipt set.
+- ``record_observation``: executing -> observed, receipt set;
+  also needs_review with no receipt and a begun attempt
+  (attempts >= 1) -> observed, so a receipt found after a flag
+  lands instead of leaving re-authorization open to a duplicate.
+  Needs_review with a receipt cannot re-record: that would erase
+  a failed verification.
 - ``verify_pass`` / ``verify_fail``: observed or needs_review with
   a receipt -> verified / needs_review.
 - ``commit``: verified with a receipt -> committed.
@@ -134,6 +139,10 @@ def actions(state: State, *, inject_bug: bool = False) -> list[tuple[str, State]
                 ("begin_execution", state.replace(status=EXECUTING, attempts=attempts))
             )
 
+    if status == NEEDS_REVIEW and not state.has_receipt and state.attempts >= 1:
+        out.append(
+            ("record_observation", state.replace(status=OBSERVED, has_receipt=True))
+        )
     if status == EXECUTING:
         out.append(
             ("record_observation", state.replace(status=OBSERVED, has_receipt=True))

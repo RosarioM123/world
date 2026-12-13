@@ -68,6 +68,9 @@ def _drive(world, target):
     key = begin_execution(world, "tx1", actor="carol")
     if target == "executing":
         return
+    if target == "needs_review_executed_no_receipt":
+        flag_for_review(world, "tx1", actor="vera")
+        return
     record_observation(
         world, "tx1", {"idempotency_key": key, "outcome": "paid"}, actor="carol"
     )
@@ -94,6 +97,7 @@ SETUPS = {
     "aborted": State("aborted", False, 0, None, False),
     "needs_review_no_receipt": State("needs_review", False, 0, None, False),
     "needs_review_receipt": State("needs_review", True, 1, None, False),
+    "needs_review_executed_no_receipt": State("needs_review", False, 1, None, False),
 }
 
 

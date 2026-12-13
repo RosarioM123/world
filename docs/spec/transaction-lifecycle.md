@@ -40,8 +40,11 @@ configuration.
 
 Exploration sizes, reproducible with
 `.venv/bin/python spec/tx_model_check.py`: cap None 40 states and
-96 edges, cap 1 13 states and 29 edges, cap 2 22 states and 51
-edges, cap 3 31 states and 73 edges.
+100 edges, cap 1 13 states and 30 edges, cap 2 22 states and 53
+edges, cap 3 31 states and 76 edges. Record_observation also
+lands from needs_review with no receipt and a begun attempt, so
+a receipt found after a flag is recordable instead of leaving
+re-authorization open to a duplicate execution.
 
 ## Properties
 
@@ -71,8 +74,9 @@ the T9 counterexample trace
 The guards are transcribed from the implementation, so on its own
 the proof is about the lifecycle design. The conformance half of
 `tests/test_tx_model.py` closes that gap: it drives the real API
-into all nine status and receipt setups (needs_review with and
-without a receipt are distinct), tries all eleven public actions
+into all ten status and receipt setups (needs_review with a
+receipt, without one before execution, and without one after a
+begun attempt are distinct), tries all eleven public actions
 from each, and compares enabled-or-refused plus the landing status
 against the model. A refused action must also leave the status
 unmoved. Cap-boundary conformance covers the begin_at_cap
