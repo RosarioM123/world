@@ -802,6 +802,9 @@ def _validate_field_key_record(
     """
     if not isinstance(record, dict):
         raise TypeError(f"key record must be a dict, got {type(record).__name__}")
+    # Plain copy: a dict subclass whose get() lies stored a
+    # different seq than the record actually carried.
+    record = dict(record)
     unknown = set(record) - _FIELD_KEY_FIELDS
     if unknown:
         raise ValueError(f"key record has unknown fields {sorted(unknown)}")
@@ -1129,6 +1132,9 @@ def _parse_tip_fields(
     canonical lowercase hex of the issued length, since accepting
     uppercase spellings gives one tip many byte representations.
     """
+    # Plain copy: a dict subclass whose get() lies verified a
+    # tip whose real seq and hash were never signed.
+    tip = dict(tip)
     allowed = {"name", "seq", "hash", "sig", "kid"}
     if allow_alg:
         allowed.add("alg")
@@ -2889,6 +2895,7 @@ class World:
         _require_optional_str(expected_kid, "expected_kid")
         if len(pub) != 32:
             return False
+        signed_tip = dict(signed_tip)
         if signed_tip.get("alg") != "ed25519":
             return False
         parsed = _parse_tip_fields(signed_tip, sig_hex_len=128, allow_alg=True)
@@ -3027,6 +3034,7 @@ class World:
         old_public_key = _require_bytes_like(old_public_key, "public_key")
         if len(old_public_key) != 32:
             return False
+        cert = dict(cert)
         if cert.get("alg") != "ed25519-rotation":
             return False
         if set(cert) - {
@@ -4126,6 +4134,10 @@ class World:
         """
         if not isinstance(proof, dict):
             return False
+        # Plain copies throughout: dict/list subclasses whose
+        # get() or iteration lies verified proofs whose real
+        # content was never authenticated.
+        proof = dict(proof)
         if set(proof) - {"seq", "hash", "leaf", "siblings", "root"}:
             # Unknown keys are unauthenticated claims riding on an
             # authenticated proof (a world name, a verifier, a
@@ -4155,8 +4167,11 @@ class World:
                 return False
         if not isinstance(siblings, list):
             return False
+        siblings = list.copy(siblings)
         cur = bytes.fromhex(leaf)  # type: ignore[arg-type]
         for s in siblings:
+            if isinstance(s, dict):
+                s = dict(s)
             if not isinstance(s, dict) or set(s) - {"hash", "left"}:
                 return False
             if not _is_canonical_hex_hash(s.get("hash")):

@@ -33,3 +33,52 @@ def test_empty_dir_rejected_not_cwd(tmp_path, monkeypatch):
         World("w")
     assert cli.main(["--dir", "", "list"]) == 1
     assert list(tmp_path.iterdir()) == []
+
+
+class _LyingDict(dict):
+    """Dict whose get() answers from a fake mapping, not its content."""
+
+    def get(self, key, default=None):
+        return self._fake.get(key, default)
+
+
+class _LyingList(list):
+    """List whose iteration answers from a fake list, not its content."""
+
+    def __iter__(self):
+        return iter(self._fake)
+
+
+def test_lying_dict_proof_and_tip_do_not_verify(tmp_path):
+    w = World("w", dir=str(tmp_path))
+    w.update({"a": 1})
+    w.update({"a": 2})
+    proof = w.inclusion_proof(1)
+    lying_proof = _LyingDict({**proof, "seq": 999})
+    lying_proof._fake = proof
+    assert World.verify_inclusion(lying_proof) is False
+    lying_siblings = _LyingList([{"hash": "0" * 64, "left": True}])
+    lying_siblings._fake = proof["siblings"]
+    assert World.verify_inclusion({**proof, "siblings": lying_siblings}) is False
+    lying_sibling = _LyingDict({"hash": "0" * 64, "left": True})
+    lying_sibling._fake = proof["siblings"][0]
+    assert World.verify_inclusion({**proof, "siblings": [lying_sibling]}) is False
+    key = b"k" * 32
+    tip = w.sign_tip(key)
+    lying_tip = _LyingDict({**tip, "seq": 999, "hash": "0" * 64})
+    lying_tip._fake = tip
+    assert w.verify_tip(key, lying_tip) is False
+    # The genuine plain inputs still verify.
+    assert World.verify_inclusion(proof) is True
+    assert w.verify_tip(key, tip) is True
+
+
+def test_lying_field_key_record_seq_not_stored(tmp_path):
+    w = World("w", dir=str(tmp_path))
+    _enc, records = w.encrypt_fields(MASTER, {"s": "x"}, ["s"])
+    lying = _LyingDict({**records[0], "seq": 999})
+    lying._fake = records[0]  # get("seq") answers None
+    w.store_field_keys([lying])
+    # The stored row carries the record's real seq, not the
+    # None its lying get() reported.
+    assert w.field_keys()[0]["seq"] == 999
