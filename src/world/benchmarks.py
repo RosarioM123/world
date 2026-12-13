@@ -37,13 +37,16 @@ __all__ = [
     "Bench",
     "BenchTask",
     "bootstrap_mean_ci",
+    "compare_arms",
     "dataset_fingerprint",
+    "paired_bootstrap_diff",
     "run_simulated",
     "score_drift",
     "score_evidence",
     "score_handoff",
     "score_recovery",
     "seed_tasks",
+    "sign_flip_permutation_p",
     "validate_dataset",
     "wilson_interval",
 ]
@@ -612,6 +615,191 @@ def bootstrap_mean_ci(
     lo = means[min(resamples - 1, int(alpha * resamples))]
     hi = means[min(resamples - 1, int((1.0 - alpha) * resamples))]
     return (round(lo, 12), round(hi, 12))
+
+
+def _clean_paired_scores(a: list[float], b: list[float]) -> list[float]:
+    """Per-task differences a-b after strict score validation.
+
+    Arms run identical tasks in identical order, so element i of
+    each list is the same task. A length mismatch means the pairing
+    is broken and any difference statistic would be fiction.
+    """
+    cleaned: list[list[float]] = []
+    for name, values in (("a", a), ("b", b)):
+        if isinstance(values, (str, bytes)) or not isinstance(values, (list, tuple)):
+            raise TypeError(f"{name} must be a list of scores")
+        if not values:
+            raise ValueError(f"{name} must not be empty")
+        row: list[float] = []
+        for value in values:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError(f"{name} values must be numbers")
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                finite = False
+            if not finite or not 0.0 <= value <= 1.0:
+                raise ValueError(f"{name} values must be finite scores in [0, 1]")
+            row.append(float(value))
+        cleaned.append(row)
+    if len(cleaned[0]) != len(cleaned[1]):
+        raise ValueError(
+            "paired scores must have equal length: "
+            f"{len(cleaned[0])} != {len(cleaned[1])}"
+        )
+    return [x - y for x, y in zip(cleaned[0], cleaned[1], strict=True)]
+
+
+def paired_bootstrap_diff(
+    a: list[float],
+    b: list[float],
+    *,
+    seed: int = 0,
+    resamples: int = 2000,
+    confidence: float = 0.95,
+) -> tuple[float, float]:
+    """Bootstrap CI for the mean paired difference a - b.
+
+    Resamples tasks (pairs), not arms independently, so shared task
+    difficulty cancels instead of inflating the interval. This is
+    the interval an arm comparison should quote; two unpaired CIs
+    overlapping or not is not a test of the difference.
+    """
+    diffs = _clean_paired_scores(a, b)
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise TypeError("seed must be an int")
+    if (
+        isinstance(resamples, bool)
+        or not isinstance(resamples, int)
+        or not 100 <= resamples <= 100_000
+    ):
+        raise ValueError("resamples must be an int between 100 and 100000")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        raise TypeError("confidence must be a number")
+    if not 0.0 < confidence < 1.0:
+        raise ValueError("confidence must lie between 0 and 1")
+    if all(d == diffs[0] for d in diffs):
+        return (diffs[0], diffs[0])
+    rng = random.Random(seed)
+    n = len(diffs)
+    means = sorted(
+        sum(diffs[rng.randrange(n)] for _ in range(n)) / n for _ in range(resamples)
+    )
+    alpha = (1.0 - confidence) / 2.0
+    lo = means[min(resamples - 1, int(alpha * resamples))]
+    hi = means[min(resamples - 1, int((1.0 - alpha) * resamples))]
+    return (round(lo, 12), round(hi, 12))
+
+
+def sign_flip_permutation_p(
+    a: list[float],
+    b: list[float],
+    *,
+    seed: int = 0,
+    monte_carlo_resamples: int = 20_000,
+) -> float:
+    """Two-sided sign-flip permutation p-value for paired scores.
+
+    Under the null that the arms are interchangeable per task, the
+    sign of each task difference is a fair coin. Exact enumeration
+    of all 2^n sign assignments for n <= 20; seeded Monte Carlo
+    with the plus-one correction above that, so p is never
+    reported as exactly 0 from finite resampling. Zero differences
+    carry no sign information and are dropped, as in the sign test;
+    all-zero differences give p = 1.
+    """
+    diffs = [d for d in _clean_paired_scores(a, b) if d != 0.0]
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise TypeError("seed must be an int")
+    if (
+        isinstance(monte_carlo_resamples, bool)
+        or not isinstance(monte_carlo_resamples, int)
+        or not 100 <= monte_carlo_resamples <= 1_000_000
+    ):
+        raise ValueError("monte_carlo_resamples must be an int between 100 and 1000000")
+    if not diffs:
+        return 1.0
+    observed = abs(sum(diffs))
+    # Compare sums, not means: the divisor n is common to every
+    # assignment. The small epsilon keeps float summation order
+    # from excluding the observed assignment itself.
+    eps = 1e-12 * max(1.0, observed)
+    n = len(diffs)
+    if n <= 20:
+        extreme = 0
+        for mask in range(1 << n):
+            total = 0.0
+            for i, d in enumerate(diffs):
+                total += d if (mask >> i) & 1 else -d
+            if abs(total) >= observed - eps:
+                extreme += 1
+        return extreme / (1 << n)
+    rng = random.Random(seed)
+    extreme = 0
+    for _ in range(monte_carlo_resamples):
+        total = 0.0
+        for d in diffs:
+            total += d if rng.random() < 0.5 else -d
+        if abs(total) >= observed - eps:
+            extreme += 1
+    return (extreme + 1) / (monte_carlo_resamples + 1)
+
+
+def compare_arms(
+    report: dict[str, Any],
+    arm_a: str,
+    arm_b: str,
+    *,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Paired comparison of two arms in a run report.
+
+    Reads per_task scores from a run_simulated report (or any report
+    with the same shape), aligns them by task id, and returns the
+    mean difference with its paired bootstrap CI and sign-flip
+    permutation p-value. The simulated label is carried through so
+    a comparison of scripted arms cannot shed it.
+    """
+    if not isinstance(report, dict):
+        raise TypeError("report must be a dict")
+    arms = report.get("arms")
+    if not isinstance(arms, dict):
+        raise TypeError("report must carry an arms dict")
+    if arm_a == arm_b:
+        raise ValueError("arm_a and arm_b must differ")
+    for arm in (arm_a, arm_b):
+        if arm not in arms:
+            raise ValueError(f"arm {arm!r} not in report")
+    per_task: list[dict[str, Any]] = []
+    for arm in (arm_a, arm_b):
+        entry = arms[arm]
+        scores = entry.get("per_task") if isinstance(entry, dict) else None
+        if not isinstance(scores, dict) or not scores:
+            raise ValueError(f"arm {arm!r} carries no per_task scores")
+        per_task.append(scores)
+    if set(per_task[0]) != set(per_task[1]):
+        raise ValueError("arms were not scored on identical task sets")
+    task_ids = sorted(per_task[0])
+    a = [per_task[0][task_id] for task_id in task_ids]
+    b = [per_task[1][task_id] for task_id in task_ids]
+    diffs = _clean_paired_scores(a, b)
+    lo, hi = paired_bootstrap_diff(a, b, seed=seed)
+    return {
+        "arm_a": arm_a,
+        "arm_b": arm_b,
+        "tasks": len(task_ids),
+        "mean_diff": sum(diffs) / len(diffs),
+        "mean_diff_ci95": [lo, hi],
+        "ci_method": (f"paired bootstrap percentile, seed {seed}, 2000 resamples"),
+        "ci_degenerate": lo == hi,
+        "permutation_p": sign_flip_permutation_p(a, b, seed=seed),
+        "permutation_method": (
+            "sign-flip, exact enumeration"
+            if sum(1 for d in diffs if d != 0.0) <= 20
+            else "sign-flip, seeded Monte Carlo, plus-one correction"
+        ),
+        "simulated": bool(report.get("simulated", False)),
+    }
 
 
 def dataset_fingerprint(tasks: list[BenchTask]) -> str:
