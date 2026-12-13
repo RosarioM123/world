@@ -326,3 +326,34 @@ def test_thesis_report_flags_validated_assumption_on_challenged_evidence():
     )
     report = thesis_challenge_report(state)
     assert report["challenged_assumptions"] == ["a1"]
+
+
+def test_state_diff_diffs_handoff_removal_and_addition(tmp_path):
+    from world.core import World
+    from world.handoff import save_state
+    from world.provenance import state_diff
+
+    world = World("w1", dir=str(tmp_path))
+    world.update({"other": 0}, actor="a", note="no handoff yet")
+    v0 = world.version
+    save_state(
+        world,
+        AgentState(objective="o", decisions=[Decision(text="d", id="d1")]),
+        actor="a",
+        note="save",
+    )
+    v1 = world.version
+    world.update({"other": 1}, actor="a", note="remove handoff")
+    v2 = world.version
+    removed = state_diff(world, v1, v2)
+    assert [d["id"] for d in removed["decisions"]["removed"]] == ["d1"]
+    assert removed["scalars"]["objective"] == {
+        "before": "o",
+        "after": "",
+        "changed": True,
+    }
+    added = state_diff(world, v0, v1)
+    assert [d["id"] for d in added["decisions"]["added"]] == ["d1"]
+    assert added["scalars"]["objective"]["before"] == ""
+    with pytest.raises(KeyError):
+        state_diff(world, v1, 99)
