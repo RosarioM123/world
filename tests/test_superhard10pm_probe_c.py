@@ -236,3 +236,40 @@ def test_letta_import_blocks_validates_existing_section(world):
     with pytest.raises(ValueError, match="malformed memory block"):
         mem.import_blocks([{"label": "new", "value": "v"}])
     assert world.version == version
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [{"checkpoint": {"id": "a"}, "parent_checkpoint_id": "a"}],
+        [{"checkpoint": {"id": "b"}, "parent_checkpoint_id": "ghost"}],
+        [{"checkpoint": {"id": "c\x00d"}}],
+        [
+            {"checkpoint": {"id": "a"}, "parent_checkpoint_id": "b"},
+            {"checkpoint": {"id": "b"}, "parent_checkpoint_id": "a"},
+        ],
+        [
+            {"checkpoint": {"id": "a"}, "parent_checkpoint_id": "b\x00c"},
+            {"checkpoint": {"id": "b"}},
+        ],
+    ],
+)
+def test_langgraph_stored_lineage_lies_rejected_on_read(world, records):
+    from world.adapters import LangGraphCheckpointer
+
+    world.update({"langgraph_checkpoints": {"t": records}})
+    cp = LangGraphCheckpointer(world)
+    with pytest.raises((TypeError, ValueError), match="malformed checkpoint record"):
+        list(cp.list({"configurable": {"thread_id": "t"}}))
+    with pytest.raises((TypeError, ValueError), match="malformed checkpoint record"):
+        cp.get_tuple({"configurable": {"thread_id": "t"}})
+
+
+@pytest.mark.parametrize("key", ["\x00ns", "a\x00b\x00c", "\x00", "a\x00"])
+def test_langgraph_unaddressable_section_keys_rejected_on_list(world, key):
+    from world.adapters import LangGraphCheckpointer
+
+    world.update({"langgraph_checkpoints": {key: [{"checkpoint": {"id": "x"}}]}})
+    cp = LangGraphCheckpointer(world)
+    with pytest.raises((TypeError, ValueError)):
+        list(cp.list())

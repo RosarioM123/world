@@ -239,8 +239,15 @@ def _validate_records(records: Any, thread_id: str) -> list[dict[str, Any]]:
         # trusted corrupt state. Legacy records may omit the
         # optional fields; present fields must be well-typed.
         checkpoint_id = record["checkpoint"].get("id")
-        if not isinstance(checkpoint_id, str) or not checkpoint_id:
-            raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
+        try:
+            # Same id rules as the put path: a stored NUL or
+            # surrogate id was listed as fact even though no config
+            # can address it.
+            _require_id(checkpoint_id, "checkpoint id")
+        except (TypeError, ValueError):
+            raise TypeError(
+                f"malformed checkpoint record in thread {thread_id!r}"
+            ) from None
         if checkpoint_id in seen_ids:
             raise TypeError(
                 f"duplicate checkpoint id {checkpoint_id!r} in thread {thread_id!r}"
@@ -250,8 +257,35 @@ def _validate_records(records: Any, thread_id: str) -> list[dict[str, Any]]:
             if field in record and not isinstance(record[field], dict):
                 raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
         parent = record.get("parent_checkpoint_id")
-        if parent is not None and (not isinstance(parent, str) or not parent):
+        if parent is not None:
+            try:
+                _require_id(parent, "parent_checkpoint_id")
+            except (TypeError, ValueError):
+                raise TypeError(
+                    f"malformed checkpoint record in thread {thread_id!r}"
+                ) from None
+    # Lineage must be real: the put path refuses self-parents,
+    # ghost parents, and cycles, so a stored record carrying one
+    # is corrupt state, not a lineage to serve. Legacy records
+    # without the field take the previous record as parent.
+    parents: dict[str, str | None] = {}
+    for index, record in enumerate(records):
+        if "parent_checkpoint_id" in record:
+            parents[record["checkpoint"]["id"]] = record["parent_checkpoint_id"]
+        elif index > 0:
+            parents[record["checkpoint"]["id"]] = records[index - 1]["checkpoint"]["id"]
+        else:
+            parents[record["checkpoint"]["id"]] = None
+    for checkpoint_id, parent in parents.items():
+        if parent is not None and parent not in seen_ids:
             raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
+        seen: set[str] = set()
+        cursor: str | None = checkpoint_id
+        while cursor is not None:
+            if cursor in seen:
+                raise TypeError(f"malformed checkpoint record in thread {thread_id!r}")
+            seen.add(cursor)
+            cursor = parents.get(cursor)
     return records
 
 
@@ -431,7 +465,22 @@ class LangGraphCheckpointer:
                 # Same clean error as the per-thread path; a corrupt
                 # section used to read as an empty listing here.
                 raise TypeError(f"document key {_CHECKPOINT_KEY!r} is not a mapping")
-            lineages = [_split_section_key(key) for key in sorted(section)]
+            lineages = []
+            for key in sorted(section):
+                thread_id, checkpoint_ns = _split_section_key(key)
+                # A stored key no config can address (empty thread,
+                # NUL inside the namespace, or a trailing separator
+                # for the default namespace) was listed with a
+                # config get_tuple then rejected. Reject it here,
+                # under the same id rules as the config path.
+                _require_id(thread_id, "thread_id")
+                if "\x00" in key and not checkpoint_ns:
+                    raise ValueError(
+                        "checkpoint section key carries an empty namespace"
+                    )
+                if checkpoint_ns:
+                    _require_id(checkpoint_ns, "checkpoint_ns")
+                lineages.append((thread_id, checkpoint_ns))
         else:
             lineages = [(_thread_id(config), _checkpoint_ns(config))]
 
