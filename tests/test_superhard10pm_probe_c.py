@@ -470,3 +470,33 @@ def test_provenance_corrupt_handoff_snapshot_raises_not_removal(world, tmp_path)
     record = reconstruct_provenance(other)["decisions"]["d1"]
     assert record["removed_seqs"] == [2]
     assert not record["present"]
+
+
+@pytest.mark.parametrize("stance", ["context", "contradicts"])
+def test_freshness_no_duplicate_decision_trigger_for_nonsupporting_direct(stance):
+    from datetime import UTC, datetime, timedelta
+
+    from world.freshness import reverification_triggers
+    from world.handoff import AgentState, Claim, Decision, Evidence
+
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    fresh = (now - timedelta(hours=1)).isoformat()
+    stale = (now - timedelta(days=30)).isoformat()
+    state = AgentState(
+        objective="o",
+        evidence=[
+            Evidence("old", id="e1", observed_at=stale, valid_until=stale),
+            Evidence("side", id="e2", stance=stance, observed_at=fresh),
+        ],
+        claims=[Claim("c", id="c1", evidence_ids=["e1"])],
+        decisions=[Decision("d", id="d1", evidence_ids=["e2"], claim_ids=["c1"])],
+    )
+    triggers = reverification_triggers(state, now=now)
+    assert [(t["subject_kind"], t["subject_id"]) for t in triggers] == [("claim", "c1")]
+    assert triggers[0]["decision_ids"] == ["d1"]
+    # A missing direct citation is new information: decision emits.
+    state.decisions[0].evidence_ids = ["ghost"]
+    triggers = reverification_triggers(state, now=now)
+    assert ("decision", "d1") in [
+        (t["subject_kind"], t["subject_id"]) for t in triggers
+    ]

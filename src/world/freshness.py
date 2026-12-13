@@ -260,16 +260,25 @@ def reverification_triggers(
             verdict = ("cited claim missing", supporting, [])
         if verdict is None:
             continue
+        direct_adds_support = any(
+            eid in freshness and stance.get(eid) == "supports"
+            for eid in decision.evidence_ids
+        )
+        direct_missing = any(eid not in freshness for eid in decision.evidence_ids)
         if (
             not missing_claim_ids
-            and not decision.evidence_ids
+            and not direct_adds_support
+            and not direct_missing
             and live_claims
             and all(claim.id in triggered_claim_ids for claim in live_claims)
         ):
             # The claim triggers already name this decision; a second
-            # decision trigger would only duplicate them. A decision
-            # whose claims are all dead reaches here with no claim
-            # trigger and does emit.
+            # decision trigger would only duplicate them. Direct
+            # citations that add no support (context or contradicting
+            # items) do not change that; a supporting or missing
+            # direct citation is new information and does emit. A
+            # decision whose claims are all dead reaches here with
+            # no claim trigger and does emit.
             continue
         reason, supporting, missing = verdict
         trigger = {
