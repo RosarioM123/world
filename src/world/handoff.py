@@ -1090,15 +1090,21 @@ def validate_state(state: AgentState) -> None:
             cur = nxt.supersedes if nxt is not None else None
     for d in state.decisions:
         if d.status == "accepted" and d.supersedes is not None:
-            predecessor = by_id[d.supersedes]
-            if predecessor.status in ("proposed", "accepted"):
-                raise ValueError(
-                    f"decision {d.id!r} is accepted and supersedes "
-                    f"{d.supersedes!r}, which is still "
-                    f"{predecessor.status!r}: retire the predecessor "
-                    "('superseded' or 'reversed') so the chain has "
-                    "one live revision"
-                )
+            # Walk the whole chain: a superseded intermediate must
+            # not hide a still-accepted ancestor, or the chain
+            # carries two live revisions.
+            ancestor_id: str | None = d.supersedes
+            while ancestor_id is not None:
+                ancestor = by_id[ancestor_id]
+                if ancestor.status in ("proposed", "accepted"):
+                    raise ValueError(
+                        f"decision {d.id!r} is accepted and supersedes "
+                        f"{ancestor_id!r} through its chain, which is still "
+                        f"{ancestor.status!r}: retire the predecessor "
+                        "('superseded' or 'reversed') so the chain has "
+                        "one live revision"
+                    )
+                ancestor_id = ancestor.supersedes
     evidence_stance = {e.id: e.stance for e in state.evidence if e.id}
     for a in state.assumptions:
         if a.validated_by is not None and a.validated_by not in evidence_ids:
@@ -1191,15 +1197,18 @@ def validate_state(state: AgentState) -> None:
 
     for c in state.claims:
         if c.status in ("asserted", "contested") and c.supersedes is not None:
-            claim_predecessor = claims_by_id[c.supersedes]
-            if claim_predecessor.status in ("asserted", "contested"):
-                raise ValueError(
-                    f"claim {c.id!r} is {c.status!r} and supersedes "
-                    f"{c.supersedes!r}, which is still "
-                    f"{claim_predecessor.status!r}: retire the predecessor "
-                    "('superseded' or 'retracted') so the chain has "
-                    "one live revision"
-                )
+            ancestor_id = c.supersedes
+            while ancestor_id is not None:
+                claim_ancestor = claims_by_id[ancestor_id]
+                if claim_ancestor.status in ("asserted", "contested"):
+                    raise ValueError(
+                        f"claim {c.id!r} is {c.status!r} and supersedes "
+                        f"{ancestor_id!r} through its chain, which is still "
+                        f"{claim_ancestor.status!r}: retire the predecessor "
+                        "('superseded' or 'retracted') so the chain has "
+                        "one live revision"
+                    )
+                ancestor_id = claim_ancestor.supersedes
 
     evidence_by_id = {e.id: e for e in state.evidence if e.id}
     for c in state.claims:
