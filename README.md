@@ -55,7 +55,9 @@ mypy in a separate lint job on Python 3.12). Research
 documentation: `research/RESEARCH_OVERVIEW.md`. Guarantees and
 limitations, each claim with its evidence:
 `docs/GUARANTEES_AND_LIMITATIONS.md`. Reproduction:
-`REPRODUCE.md`. Two-process demonstration: `demo/`.
+`REPRODUCE.md`. Two-process demonstration: `demo/`. Duplicate-action
+and tamper-detection demo: `examples/demo_duplicate_and_tamper.py`
+(script: `docs/demo-script.md`). Architecture: `docs/architecture.md`.
 
 ## How it works
 
@@ -216,6 +218,7 @@ pip install -e ".[test]"    # optional: full test suite (server + property tests
 
 python examples/quickstart.py   # minimal example, self-contained
 python examples/handoff_quickstart.py  # agent handoff: save, load, continue
+python examples/demo_duplicate_and_tamper.py  # duplicate refused, tamper caught
 python -m pytest tests/ -q      # requires ".[test]": without it the
                             # extras guard test fails instead of the
                             # server and property tests skipping silently
