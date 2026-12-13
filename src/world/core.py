@@ -16,6 +16,7 @@ import copy
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -405,11 +406,22 @@ def _loads_state(text: str) -> dict[str, Any]:
     def reject_constant(name: str):
         raise ValueError(f"non-JSON constant {name} in stored state")
 
+    def reject_nonfinite(raw: str) -> float:
+        # 1e999 is valid JSON text but overflows to inf, which then
+        # leaked through state() and re-serialized as the non-JSON
+        # token Infinity in exports and HTTP responses. Reject at
+        # parse time, matching fieldcrypto.decode_value.
+        value = float(raw)
+        if not math.isfinite(value):
+            raise ValueError(f"non-finite number {raw} in stored state")
+        return value
+
     try:
         parsed = json.loads(
             text,
             object_pairs_hook=reject_duplicates,
             parse_constant=reject_constant,
+            parse_float=reject_nonfinite,
         )
     except RecursionError as e:
         raise ValueError(
