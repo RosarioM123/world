@@ -65,6 +65,18 @@ log = logging.getLogger("world.server")
 _DEFAULT_MAX_BODY_BYTES = 1_048_576
 
 
+def _log_safe(value: object) -> str:
+    """One-line form for log interpolation.
+
+    Rejection reasons, client IPs (X-Forwarded-For), and request
+    paths are attacker-controlled; a newline in any of them
+    forged extra server log lines.
+    """
+    return "".join(
+        ch if ch == " " or ch.isprintable() else f"\\x{ord(ch):02x}" for ch in str(value)
+    )
+
+
 def _bad_request(detail: str) -> JSONResponse:
     return JSONResponse(
         status_code=400, content={"error": "bad_request", "detail": detail}
@@ -322,7 +334,9 @@ def create_app(
         # and log it in the app log so an operator can see it
         # (Prompt 8). The detail is sqlite's own message; no state
         # content is ever included.
-        log.error("storage error on %s: %s", request.url.path, exc)
+        log.error(
+            "storage error on %s: %s", _log_safe(request.url.path), _log_safe(exc)
+        )
         return JSONResponse(
             status_code=500,
             content={"error": "storage_error", "detail": str(exc)},
@@ -438,7 +452,13 @@ def create_app(
         # attempt leaves no trace in server logs (Prompt 8). The
         # response shape is unchanged: 401 keeps the "unauthorized"
         # error with a hint, 429 keeps "rate_limited" with Retry-After.
-        log.warning("denied %s from %s: %s (%s)", status, ip, path, hint)
+        log.warning(
+            "denied %s from %s: %s (%s)",
+            status,
+            _log_safe(ip),
+            _log_safe(path),
+            _log_safe(hint),
+        )
         if status == 429:
             return JSONResponse(
                 status_code=429,
@@ -637,7 +657,11 @@ def create_app(
             # A rejection is the audit event this product exists to
             # record; it must be visible in the server log, not only
             # in the verdict log an operator has to poll (Prompt 8).
-            log.warning("rejected verdict on /v1/update: seq %s (%s)", e.seq, e.reason)
+            log.warning(
+                "rejected verdict on /v1/update: seq %s (%s)",
+                e.seq,
+                _log_safe(e.reason),
+            )
             return JSONResponse(
                 status_code=422,
                 content={"seq": e.seq, "status": "REJECTED", "reason": e.reason},
@@ -736,7 +760,10 @@ def create_app(
                 # Report it in the same shape as
                 # GET /v1/state?checkpoint= instead of a REJECTED
                 # verdict with seq null.
-                log.warning("checkpoint pin mismatch on /v1/resume: %s", e.reason)
+                log.warning(
+                    "checkpoint pin mismatch on /v1/resume: %s",
+                    _log_safe(e.reason),
+                )
                 return JSONResponse(
                     status_code=422,
                     content={
@@ -744,7 +771,11 @@ def create_app(
                         "detail": str(e),
                     },
                 )
-            log.warning("rejected verdict on /v1/resume: seq %s (%s)", e.seq, e.reason)
+            log.warning(
+                "rejected verdict on /v1/resume: seq %s (%s)",
+                e.seq,
+                _log_safe(e.reason),
+            )
             return JSONResponse(
                 status_code=422,
                 content={"seq": e.seq, "status": "REJECTED", "reason": e.reason},

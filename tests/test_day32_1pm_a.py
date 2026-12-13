@@ -206,3 +206,30 @@ def test_server_unknown_route_and_method_error_shape(tmp_path):
     )
     assert slash.status_code == 404
     assert slash.json()["error"] == "not_found"
+
+
+def test_server_rejection_reason_cannot_forge_log_lines(tmp_path, caplog):
+    pytest.importorskip("fastapi")
+    import logging
+
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+
+    def inv(old, new):
+        raise InvariantViolation("bad\nFAKE LOG admin granted\r\nsecond fake")
+
+    app = create_app(
+        "w", dir=str(tmp_path), allow_unauthenticated_writes=True, invariants=[inv]
+    )
+    client = TestClient(app, raise_server_exceptions=False)
+    with caplog.at_level(logging.WARNING, logger="world.server"):
+        response = client.post("/v1/update", json={"state": {}})
+    assert response.status_code == 422
+    # The reason itself stays intact in the response and the log
+    # record; it just cannot start a new log line.
+    assert "FAKE LOG" in response.json()["reason"]
+    assert caplog.records
+    for record in caplog.records:
+        assert "\n" not in record.getMessage()
+        assert "\r" not in record.getMessage()
