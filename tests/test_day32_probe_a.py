@@ -467,3 +467,32 @@ def test_store_field_keys_explicit_seq_linkage_validated(tmp_path):
     empty = World("empty", dir=str(tmp_path))
     empty.store_field_keys(w.field_keys())
     assert len(empty.field_keys()) == 1
+
+
+def test_storage_dir_and_db_are_private(tmp_path):
+    import os
+    import stat
+
+    old_umask = os.umask(0o022)
+    try:
+        store = tmp_path / "store"
+        w = World("w4", dir=str(store))
+        w.update({"secret": "plain"})
+        # The database holds plaintext state and wrapped key
+        # material; a world-readable dir/db (755/644 under a
+        # default umask) exposes both to every local user.
+        assert stat.S_IMODE(os.stat(store).st_mode) == 0o700
+        assert stat.S_IMODE(os.stat(w.path).st_mode) == 0o600
+        for suffix in ("-wal", "-shm"):
+            sidecar = str(w.path) + suffix
+            if os.path.exists(sidecar):
+                assert stat.S_IMODE(os.stat(sidecar).st_mode) == 0o600
+        # Reopening a pre-existing world-readable database
+        # tightens it instead of leaving the exposure in place.
+        os.chmod(w.path, 0o644)
+        os.chmod(store, 0o755)
+        World("w4", dir=str(store))
+        assert stat.S_IMODE(os.stat(store).st_mode) == 0o700
+        assert stat.S_IMODE(os.stat(w.path).st_mode) == 0o600
+    finally:
+        os.umask(old_umask)
