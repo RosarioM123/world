@@ -39,6 +39,7 @@ __all__ = [
     "bootstrap_mean_ci",
     "compare_arms",
     "dataset_fingerprint",
+    "minimum_detectable_effect",
     "paired_bootstrap_diff",
     "run_simulated",
     "score_drift",
@@ -800,6 +801,48 @@ def compare_arms(
         ),
         "simulated": bool(report.get("simulated", False)),
     }
+
+
+def minimum_detectable_effect(
+    n: int,
+    sd: float,
+    *,
+    alpha: float = 0.05,
+    power: float = 0.80,
+) -> float:
+    """Smallest paired mean difference detectable at given power.
+
+    Normal approximation for the paired design:
+    (z_{1-alpha/2} + z_{power}) * sd / sqrt(n), where sd is the
+    standard deviation of per-task score differences between arms.
+    This is the number that keeps a 48-task run honest: at
+    sd = 0.25 it detects about a 0.10 mean-score gap, so a 0.02
+    gap is noise at this dataset size whatever the point scores say.
+    """
+    from statistics import NormalDist
+
+    if isinstance(n, bool) or not isinstance(n, int):
+        raise TypeError("n must be an int")
+    if n <= 0:
+        raise ValueError("n must be positive")
+    for name, value in (("sd", sd), ("alpha", alpha), ("power", power)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TypeError(f"{name} must be a number")
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            finite = False
+        if not finite:
+            raise ValueError(f"{name} must be finite")
+    if sd <= 0:
+        raise ValueError("sd must be positive")
+    if not 0.0 < alpha < 1.0:
+        raise ValueError("alpha must lie between 0 and 1")
+    if not 0.0 < power < 1.0:
+        raise ValueError("power must lie between 0 and 1")
+    dist = NormalDist()
+    z = dist.inv_cdf(1.0 - alpha / 2.0) + dist.inv_cdf(power)
+    return z * float(sd) / math.sqrt(n)
 
 
 def dataset_fingerprint(tasks: list[BenchTask]) -> str:
