@@ -1631,6 +1631,14 @@ class World:
                 # surface the conflict.
                 cx.commit()
                 raise
+            except Exception:
+                # Same sequential-equivalence rule for a crashing
+                # invariant or judge: sequential calls keep earlier
+                # items and append nothing for the crashing one.
+                # Rolling back erased history the contract promised
+                # would stay. Commit what landed, then re-raise.
+                cx.commit()
+                raise
             except BaseException:
                 cx.rollback()
                 raise

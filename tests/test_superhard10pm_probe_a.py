@@ -105,3 +105,17 @@ def test_export_is_a_snapshot_under_concurrent_writer(tmp_path):
     finally:
         stop.set()
         thread.join()
+
+
+def test_update_many_invariant_crash_keeps_earlier_items(tmp_path):
+    def inv(old, new):
+        if new.get("boom"):
+            raise RuntimeError("invariant crash")
+        return None
+
+    world = World("w", dir=tmp_path, invariants=[inv])
+    with pytest.raises(RuntimeError, match="invariant crash"):
+        world.update_many([{"a": 1}, {"boom": True}, {"a": 3}])
+    # Sequential update() calls would leave {"a": 1} committed.
+    assert world.version == 1
+    assert world.state() == {"a": 1}
