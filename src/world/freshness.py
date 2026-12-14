@@ -152,6 +152,7 @@ def reverification_triggers(
                 seen_subject_ids.add(item.id)
     stance = {e.id: e.stance for e in state.evidence if e.id}
     source_of = {e.id: e.source_id for e in state.evidence if e.id}
+    source_ids = {src.id for src in state.sources if src.id}
     from .provenance import _challenged_evidence, _failed_verification_subjects
 
     challenged_map = _challenged_evidence(state)
@@ -194,6 +195,15 @@ def reverification_triggers(
             # the source it was drawn from: it needs re-verification
             # however fresh it is.
             return "supporting evidence failed verification", supporting, missing
+        if any(
+            source_of.get(eid) is not None and source_of[eid] not in source_ids
+            for eid in supporting
+        ):
+            # Support drawn from a source no longer in state:
+            # provenance flags source_missing on the same state,
+            # and missing evidence/claim already trigger here.
+            # A dangling source link must not read as fresh.
+            return "supporting evidence source missing", supporting, missing
         if any(eid in challenged_map for eid in supporting):
             # Fresh but contradicted support is not settled support.
             # Age reasons keep priority when both hold, preserving
