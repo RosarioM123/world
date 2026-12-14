@@ -647,3 +647,29 @@ def test_update_encrypted_deep_state_no_recursion(tmp_path):
     back, problem = _run_without_raw_recursion(lambda: w.decrypt_fields(MASTER, stored))
     assert problem is None, "decrypt_fields raised a raw RecursionError"
     assert _deep_equal(back, state)
+
+
+def test_encrypt_overlap_check_scales_and_still_rejects(tmp_path, monkeypatch):
+    """Overlap rejection must not be quadratic in the field count.
+
+    8000 absent fields took 9.5 s in the pairwise check (measured
+    2026-12-13); the sorted-adjacency check is milliseconds. The
+    bound is generous (100x headroom) so it pins the complexity
+    class, not the machine.
+    """
+    import time
+
+    monkeypatch.setenv("WORLD_DIR", str(tmp_path))
+    w = World("overlap-scale")
+    fields = [f"absent{i}.x" for i in range(8000)]
+    start = time.perf_counter()
+    w.encrypt_fields(MASTER, {}, fields)
+    assert time.perf_counter() - start < 2.0
+    # Overlap anywhere in a large list is still caught, in any
+    # order: ancestor after descendant, and exact duplicates.
+    with pytest.raises(ValueError, match="overlap"):
+        w.encrypt_fields(MASTER, {}, fields + ["absent7"])
+    with pytest.raises(ValueError, match="overlap"):
+        w.encrypt_fields(MASTER, {}, ["a.b.c", *fields, "a.b"])
+    with pytest.raises(ValueError, match="overlap"):
+        w.encrypt_fields(MASTER, {}, [*fields, "absent7.x"])
