@@ -150,6 +150,8 @@ def _read_input(path_str: str, *, max_bytes: int) -> str:
     """
     if path_str == "-":
         source = "stdin"
+        if sys.stdin is None:
+            raise ValueError("stdin is closed; cannot read input from stdin")
         buf = getattr(sys.stdin, "buffer", None)
         if buf is not None:
             raw = buf.read(max_bytes + 1)
@@ -703,7 +705,10 @@ def cmd_import(args: argparse.Namespace) -> int:
     checkpoint_records: list[dict[str, Any]] = []
     rows: list[dict[str, Any]] = []
     seen_content = False
-    for line in text.splitlines():
+    # split("\n"), not splitlines(): U+2028/U+2029/U+0085 inside
+    # a JSON string are data, not line breaks (update-many
+    # already learned this; import had not).
+    for line in text.split("\n"):
         if not line.strip():
             continue
         row = _parse_json(line)
@@ -1264,9 +1269,11 @@ def _load_invariants(spec: str) -> list[Invariant]:
         raise ValueError("use --invariants module:attribute")
     try:
         mod = importlib.import_module(mod_name)
-    except ImportError as e:
+    except Exception as e:
         # Prompt 7: an unimportable module is a config error naming
-        # the module, not a ModuleNotFoundError traceback.
+        # the module, not a traceback. That includes a module that
+        # raises at import time or does not parse, not only a
+        # missing one.
         raise ValueError(f"cannot import invariants module {mod_name!r}: {e}") from e
     try:
         invs = getattr(mod, attr)
@@ -1320,6 +1327,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     for host in getattr(args, 'allowed_host', None) or []:
         if not host.strip():
             raise ValueError("--allowed-host must not be empty")
+    invariants = _load_invariants(args.invariants) if args.invariants else []
     try:
         import uvicorn  # lazy: `world` works without server deps installed
 
@@ -1331,7 +1339,6 @@ def cmd_serve(args: argparse.Namespace) -> int:
         )
         return 2
 
-    invariants = _load_invariants(args.invariants) if args.invariants else []
     api_key = args.api_key or os.environ.get("WORLD_API_KEY")
     app = create_app(
         args.name,
