@@ -1,12 +1,17 @@
 """Per-field authenticated encryption for WORLD states (stdlib-only).
 
 Construction (documented, not novel):
-  - Subkeys: ``k_enc = HMAC(master, b"world-enc-v1")``,
-    ``k_mac = HMAC(master, b"world-mac-v1")`` (domain separation).
+  - Subkeys: ``k_enc = HMAC(SHA256(master), b"world-enc-v1")``,
+    ``k_mac = HMAC(SHA256(master), b"world-mac-v1")`` (domain
+    separation). The master is hashed first because HMAC
+    zero-pads short keys to the block size: used raw, distinct
+    keys differing only by trailing zero bytes were equivalent
+    while their fingerprints differed (envelope v3; v2/v1
+    envelopes still decrypt under the legacy raw derivation).
   - Stream cipher: ``keystream_i = HMAC(k_enc, nonce || i)`` (CTR mode
     with HMAC-SHA256 as the block function), XORed with the plaintext.
   - Authentication: ``tag = HMAC(k_mac, len-prefixed nonce, ciphertext,
-    and aad)`` (encrypt-then-MAC, envelope version ``world-enc-v2``).
+    and aad)`` (encrypt-then-MAC, envelope version ``world-enc-v3``).
     The length prefixes stop a truncated ciphertext from authenticating
     under an extended AAD, which the v1 concatenation allowed. Decrypt
     still accepts v1 envelopes so stored ciphertext stays readable;
@@ -64,13 +69,20 @@ def _require_key(value: bytes, label: str = "master_key") -> bytes:
     return _require_bytes(value, label)
 
 
-def _subkey(master_key: bytes, label: bytes) -> bytes:
-    return hmac.new(_require_key(master_key), label, hashlib.sha256).digest()
+def _subkey(master_key: bytes, label: bytes, *, legacy: bool = False) -> bytes:
+    master = _require_key(master_key)
+    if not legacy:
+        # Normalize: HMAC zero-pads keys shorter than the block
+        # size, so b"K"*16 and b"K"*16 + 48 zero bytes derived
+        # identical subkeys. Hashing first makes every distinct
+        # master key derive distinct subkeys.
+        master = hashlib.sha256(master).digest()
+    return hmac.new(master, label, hashlib.sha256).digest()
 
 
-def _mac_input(nonce: bytes, ct: bytes, aad: bytes) -> bytes:
-    """Length-prefixed MAC input (v2): field boundaries are unambiguous."""
-    out = bytearray(b"world-enc-v2")
+def _mac_input(nonce: bytes, ct: bytes, aad: bytes, version: bytes = b"world-enc-v3") -> bytes:
+    """Length-prefixed MAC input: field boundaries are unambiguous."""
+    out = bytearray(version)
     for part in (nonce, ct, aad):
         out += len(part).to_bytes(8, "big") + part
     return bytes(out)
@@ -163,7 +175,7 @@ def encrypt(master_key: bytes, plaintext: bytes, aad: bytes) -> dict:
     ct = bytes(a ^ b for a, b in zip(plain, _keystream(k_enc, nonce, len(plain))))
     tag = hmac.new(k_mac, _mac_input(nonce, ct, aad_bytes), hashlib.sha256).digest()
     return {
-        "__enc": "world-enc-v2",
+        "__enc": "world-enc-v3",
         "nonce": _b64(nonce),
         "ct": _b64(ct),
         "tag": _b64(tag),
@@ -193,7 +205,7 @@ def decrypt(master_key: bytes, envelope: dict, aad: bytes) -> bytes:
             "authentication failed: key_fp does not match the decryption key"
         )
     version = envelope.get("__enc")
-    if version not in ("world-enc-v1", "world-enc-v2"):
+    if version not in ("world-enc-v1", "world-enc-v2", "world-enc-v3"):
         raise DecryptionError("not a world-enc envelope")
     unknown = set(envelope) - {"__enc", "nonce", "ct", "tag", "key_id", "key_fp"}
     if unknown:
@@ -216,10 +228,11 @@ def decrypt(master_key: bytes, envelope: dict, aad: bytes) -> bytes:
         raise DecryptionError(f"malformed envelope: {e}") from e
     if len(nonce) != NONCE_BYTES or len(tag) != MAC_BYTES:
         raise DecryptionError("malformed envelope fields")
-    k_enc = _subkey(master, b"world-enc-v1")
-    k_mac = _subkey(master, b"world-mac-v1")
-    if version == "world-enc-v2":
-        mac_data = _mac_input(nonce, ct, aad_bytes)
+    legacy = version != "world-enc-v3"
+    k_enc = _subkey(master, b"world-enc-v1", legacy=legacy)
+    k_mac = _subkey(master, b"world-mac-v1", legacy=legacy)
+    if version in ("world-enc-v2", "world-enc-v3"):
+        mac_data = _mac_input(nonce, ct, aad_bytes, version.encode("ascii"))
     else:
         # Legacy v1 concatenation, accepted only for stored envelopes.
         mac_data = nonce + ct + aad_bytes
@@ -245,6 +258,7 @@ def is_envelope(value) -> bool:
     return isinstance(marker, str) and str.__str__(marker) in (
         "world-enc-v1",
         "world-enc-v2",
+        "world-enc-v3",
     )
 
 
