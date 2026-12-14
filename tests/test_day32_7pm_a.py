@@ -100,3 +100,13 @@ def test_serve_empty_api_key_refused_not_env_fallback(tmp_path):
     code, out = _serve(["--api-key", ""], tmp_path)
     assert code == 1, out
     assert "api-key" in out or "api_key" in out
+
+
+def test_encode_lying_actor_note_do_not_break_chain(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORLD_DIR", str(tmp_path))
+    w = World("lying-meta")
+    w.update({"a": 1}, actor=_LyingEncode("alice"), note=_LyingEncode("seed"))
+    assert w.verify()
+    row = w.history()[0]
+    assert row["actor"] == "alice"
+    assert type(row["actor"]) is str
