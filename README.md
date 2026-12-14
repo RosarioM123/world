@@ -49,7 +49,7 @@ sub-claims, and falsifiability conditions: `research/HYPOTHESIS.md`.
 ![Python 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)
 
 **Status:** v0.1.0 primitive. Working prototype, not deployed,
-not production-ready, no external users. 2583 tests in the suite
+not production-ready, no external users. 2620 tests in the suite
 (count as of 2026-12-13; pytest on Python 3.11 to 3.13, ruff and
 mypy in a separate lint job on Python 3.12). Research
 documentation: `research/RESEARCH_OVERVIEW.md`. Guarantees and
@@ -140,7 +140,7 @@ mapping each claim to its source artifact, is
   holding throughout, with a mutation test proving the checker
   can fail. **VERIFIED** (`spec/model_check.py`,
   `docs/spec/protocol-verification.md`).
-- The suite is 2583 tests passing (2026-12-13), covering the
+- The suite is 2620 tests passing (2026-12-13), covering the
   protocol, invariant judging, tamper fuzzing (500 of 500 seeded
   mutations detected, DOCUMENTED), Hypothesis stateful testing
   against a reference model (DOCUMENTED), crash injection, and an
@@ -465,7 +465,7 @@ just documentation:
 
 Boundary, stated plainly: tamper-evident, not immutable, and the
 database cannot name the rule set that judged a historical
-version (see Current limitations). The 2583-test suite exercises
+version (see Current limitations). The 2620-test suite exercises
 each guarantee above, and the commit protocol behind them is
 model-checked separately (`docs/spec/protocol-verification.md`).
 
@@ -591,7 +591,7 @@ none.
 
 ```bash
 pip install -e ".[test]"
-python -m pytest tests/ -q                       # full suite (2583 tests on the current tree)
+python -m pytest tests/ -q                       # full suite (2620 tests on the current tree)
 python3 spec/model_check.py                      # model checker + mutation test
 python tools/bench_world.py                      # primitive benchmarks
 python tools/bench_contention.py                 # contention profile
@@ -635,7 +635,7 @@ Pointers: `src/world_engine/` (kernel), `src/world_sdk/`,
                       signing, field crypto, transcript producer
 /src/world_engine     legacy demo kernel (see above)
 /src/world_sdk        legacy offline client SDK (docs/SDK.md)
-/tests                2583 tests: primitive, kernel, SDK, API, security
+/tests                2620 tests: primitive, kernel, SDK, API, security
 /spec                 protocol model checker, TLA+ transcription,
                       linearizability and deterministic-simulation checkers
 /research             research overview, hypothesis, limitations, related

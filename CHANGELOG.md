@@ -7,6 +7,39 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Day 32 19:00 super hard session (2026-12-13, T9 showcase and
+  adoption plus adversarial probe, suite 2583 to 2620):
+  doc-surface guard tests (every export and module documented,
+  one suite count and date across README, STATUS, and the demo
+  page); `tools/verify_quickstart.py` fresh-venv quickstart
+  verification, recorded run in `REPRODUCE.md`;
+  `world.producers` documented in `docs/API.md`; Host-header
+  allowlist (`allowed_hosts`, 403 `forbidden_host`, `/health`
+  exempt) with `world serve` deriving loopback names and
+  refusing empty `--host`/`--api-key`/`--invariants`; field
+  envelopes `world-enc-v3` (master key hashed before subkey
+  derivation; zero-padded key variants are no longer
+  equivalent; v2/v1 still decrypt); `encrypt_fields` overlap
+  check sorted-adjacency instead of pairwise quadratic (8000
+  fields: 9.5 s to 0.02 s). Three adversarial probes confirmed
+  25-plus bugs, fixed test-first: encode-lying actor/note
+  breaking the chain after a normal write, invariants
+  container subclass silently dropping all invariants,
+  `immutable_fields()` with no paths a silent no-op, receipt
+  DDL spelling variants (`ON\nCONFLICT REPLACE`,
+  `WITHOUT/**/ROWID`) overwriting or dropping first receipts,
+  UTF-16 receipt database poisoning on first write, receipt
+  removed after observed/verified reopening duplicate
+  execution, executing record with foreign receipt bricking
+  the transaction, `append_event` signing with an unvalidated
+  secret snapshot, registry snapshot race, saver `prune("abc")`
+  splintering into per-character thread ids, `put_writes`
+  unpacking dict writes into their keys, recovered saga step
+  exempt from compensation while the saga terminally failed,
+  bootstrap CIs rounding inward past the mean, freshness
+  ignoring dangling source links, CLI import breaking on
+  U+2028 inside JSON strings, closed stdin traceback,
+  invariants module load traceback.
 - Day 32 16:00 super hard session (2026-12-13, T8 benchmark
   rigor plus T7 security, suite 2526 to 2583): seed tasks
   expanded 24 to 48 (twelve per bench, truth sizes 1 to 5)
