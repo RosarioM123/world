@@ -79,8 +79,8 @@ def build_steps(venv_python: Path, venv_bin: Path, workdir: Path) -> list[Step]:
                 str(venv_bin / "world"),
                 "update",
                 "quickstart-check",
-                "--json",
-                '{"task": "verify", "balance": 100}',
+                "--file",
+                str(workdir / "state.json"),
             ],
         ),
         Step(
