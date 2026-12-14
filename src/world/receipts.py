@@ -34,7 +34,7 @@ import time
 import unicodedata
 from typing import Any, Protocol, Self
 
-from .core import _BUSY_TIMEOUT_MS, _deepcopy_state
+from .core import _BUSY_TIMEOUT_MS, _ddl_scan_forms, _deepcopy_state
 
 
 class ReceiptConflictError(Exception):
@@ -690,6 +690,15 @@ class SqliteReceiptStore:
             # file at the same time. Once in WAL mode the pragma is
             # a no-op, so the retry converges.
             self._conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+            encoding = self._conn.execute("PRAGMA encoding").fetchone()
+            if encoding and str(encoding[0]).lower() not in ("utf-8", "utf8"):
+                # A pre-created UTF-16 database opens and writes,
+                # then every readback is corrupt: the key is
+                # poisoned by evidence the store itself wrote.
+                raise ValueError(
+                    f"incompatible receipts database encoding "
+                    f"{encoding[0]!r}: expected UTF-8"
+                )
             for attempt in range(50):
                 try:
                     self._conn.execute("PRAGMA journal_mode=WAL")
@@ -732,16 +741,21 @@ class SqliteReceiptStore:
         if len(master) != 1 or master[0][0] != "table":
             problems.append("receipts is not a table")
         table_sql = (master[0][1] or "") if master else ""
-        if "collate" in table_sql.lower():
+        # Normalized scan: ON\nCONFLICT, ON/**/CONFLICT, and
+        # WITHOUT/**/ROWID spellings slipped past raw substring
+        # checks while SQLite honored the clause, silently
+        # overwriting or dropping the first receipt for a key.
+        scan = _ddl_scan_forms(table_sql)[1].lower()
+        if "collate" in scan:
             problems.append("receipts table declares a collation")
-        if "on conflict" in table_sql.lower():
+        if "on conflict" in scan:
             # ON CONFLICT REPLACE silently overwrites the first
             # receipt for a key; IGNORE returns a receipt that was
             # never stored. Either breaks one-receipt-per-key.
             problems.append("receipts table declares an on conflict clause")
-        if "without rowid" in table_sql.lower():
+        if "without rowid" in scan:
             problems.append("receipts table is without rowid")
-        if "check" in table_sql.lower():
+        if "check" in scan:
             # A CHECK constraint can reject legitimate receipts
             # at insert, where the IntegrityError was misreported
             # as a receipt conflict against a nonexistent original.

@@ -1065,7 +1065,7 @@ def _coerce_key_bytes(value: Any, label: str = "key") -> bytes:
     """
     if isinstance(value, str):
         try:
-            return value.encode("utf-8")
+            return str.encode(value, "utf-8")
         except UnicodeEncodeError:
             raise ValueError(f"{label} must not contain lone surrogates") from None
     if isinstance(value, (bytes, bytearray)):
@@ -1073,7 +1073,10 @@ def _coerce_key_bytes(value: Any, label: str = "key") -> bytes:
     if isinstance(value, memoryview):
         # Raw bytes, not element-wise truncation: bytes() on a
         # memoryview over array('I') mangles non-byte formats.
-        return value.tobytes()
+        try:
+            return value.tobytes()
+        except ValueError:
+            raise ValueError(f"{label} is a released memoryview") from None
     raise TypeError(f"{label} must be bytes or str, got {type(value).__name__}")
 
 
@@ -1087,7 +1090,10 @@ def _require_bytes_like(value: Any, label: str) -> bytes:
     if isinstance(value, (bytes, bytearray)):
         return bytes(value)
     if isinstance(value, memoryview):
-        return value.tobytes()
+        try:
+            return value.tobytes()
+        except ValueError:
+            raise ValueError(f"{label} is a released memoryview") from None
     raise TypeError(f"{label} must be bytes, got {type(value).__name__}")
 
 
@@ -1179,7 +1185,16 @@ def _parse_tip_fields(
         return None
     if kid is not None and _has_surrogate(kid):
         return None
-    return name, seq, tip_hash, sig, kid
+    # Plain copies: kid is not covered by the signature, so a
+    # lying str subclass kid compared equal to the expected
+    # fingerprint and verified a tip it should not.
+    return (
+        str.__str__(name),
+        seq,
+        str.__str__(tip_hash),
+        str.__str__(sig),
+        str.__str__(kid) if kid is not None else None,
+    )
 
 
 def _require_tip_hash(value: Any) -> str:
@@ -2900,7 +2915,10 @@ class World:
         """
         if not isinstance(signed_tip, dict):
             return False
-        raw = _coerce_key_bytes(key)
+        try:
+            raw = _coerce_key_bytes(key)
+        except (TypeError, ValueError):
+            return False
         _require_optional_str(expected_kid, "expected_kid")
         if len(raw) < 16:
             # A short HMAC key is forgeable by brute force;
