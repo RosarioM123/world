@@ -129,3 +129,40 @@ def test_executing_foreign_receipt_refused_in_place(tmp_path):
     # needs_review state by the refused reconcile.
     doc = w.state()
     assert doc[tx.TX_KEY]["t1"]["status"] == tx.EXECUTING
+
+
+def test_append_event_signs_with_validated_secret_snapshot(tmp_path):
+    from world import ed25519
+    from world.actors import Actor, ActorRegistry, Role, save_registry
+    from world.signed_events import append_event, load_events, verify_chain
+
+    sk_a = bytes(range(32))
+    sk_b = bytes(range(32, 64))
+    w = World("events", dir=str(tmp_path))
+    registry = ActorRegistry()
+    registry.register(
+        Actor(
+            "alice",
+            roles={Role.CONTRIBUTOR},
+            public_key_hex=ed25519.publickey(sk_a).hex(),
+        )
+    )
+    save_registry(w, registry, actor="alice")
+
+    class FlippingBytes(bytes):
+        calls = 0
+
+        def __bytes__(self):
+            type(self).calls += 1
+            return sk_a if type(self).calls == 1 else sk_b
+
+    append_event(
+        w,
+        actor_id="alice",
+        secret_key=FlippingBytes(sk_a),
+        event_type="note",
+        payload={"x": 1},
+        timestamp="2026-12-13T19:00:00Z",
+    )
+    report = verify_chain(load_events(w), registry)
+    assert report.ok, report.failures
