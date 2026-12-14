@@ -253,6 +253,7 @@ def create_app(
     trust_forwarded_for: bool = False,
     allow_unauthenticated_writes: bool = False,
     actor: str | None = None,
+    allowed_hosts: list[str] | tuple[str, ...] | None = None,
 ) -> FastAPI:
     # Fail fast on configuration that would otherwise surface as a
     # per-request 500 (a string rate limit crashes the limiter's
@@ -284,8 +285,9 @@ def create_app(
             "authentication; pass None for no key"
         )
     if api_key is not None:
+        api_key = str.__str__(api_key)
         try:
-            api_key.encode("utf-8")
+            str.encode(api_key, "utf-8")
         except UnicodeEncodeError:
             # No HTTP header can carry a lone surrogate, so this
             # key could never match and every write would 401
@@ -302,14 +304,35 @@ def create_app(
     if actor is not None and not isinstance(actor, str):
         raise TypeError(f"actor must be a string or None, got {type(actor).__name__}")
     if actor is not None:
+        actor = str.__str__(actor)
         if not actor:
             raise ValueError("actor must not be empty")
         try:
-            actor.encode("utf-8")
+            str.encode(actor, "utf-8")
         except UnicodeEncodeError:
             # A surrogate actor fails every write at the core
             # metadata check; name it at configuration time.
             raise ValueError("actor must not contain lone surrogates") from None
+    host_allowlist: frozenset[str] | None = None
+    if allowed_hosts is not None:
+        # DNS rebinding: a site resolving to 127.0.0.1 reaches a
+        # loopback server same-origin, reading state (reads are
+        # unauthenticated) and writing in unauthenticated mode.
+        # The Host header still names the attacker's domain, so
+        # an allowlist closes it. None keeps the old behavior
+        # for embedders behind their own proxy checks.
+        if isinstance(allowed_hosts, (str, bytes)) or not isinstance(
+            allowed_hosts, (list, tuple)
+        ):
+            raise TypeError("allowed_hosts must be a list or tuple of hostnames")
+        if not allowed_hosts:
+            raise ValueError("allowed_hosts must not be empty; pass None to disable")
+        cleaned = []
+        for host in allowed_hosts:
+            if not isinstance(host, str) or not str.__str__(host).strip():
+                raise ValueError("allowed_hosts entries must be nonempty strings")
+            cleaned.append(str.__str__(host).strip().lower())
+        host_allowlist = frozenset(cleaned)
     work = World(name, dir=dir, invariants=invariants)
     # No docs/openapi routes: they were unauthenticated and
     # un-rate-limited surface area describing the API to anyone.
@@ -324,6 +347,29 @@ def create_app(
         # their API key and body) to a second request.
         redirect_slashes=False,
     )
+
+    if host_allowlist is not None:
+
+        @app.middleware("http")
+        async def _host_guard(request: Request, call_next):
+            if request.url.path == "/health":
+                return await call_next(request)
+            raw = request.headers.get("host", "")
+            host = raw.strip().lower()
+            if host.startswith("["):
+                host = host[1:].split("]", 1)[0]
+            elif ":" in host:
+                host = host.rsplit(":", 1)[0]
+            if host not in host_allowlist:
+                log.warning("rejected request with Host %r", _log_safe(raw))
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "error": "forbidden_host",
+                        "detail": "Host header is not in the allowlist",
+                    },
+                )
+            return await call_next(request)
 
     @app.exception_handler(sqlite3.Error)
     async def _storage_error_handler(

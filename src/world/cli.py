@@ -1285,7 +1285,41 @@ def _load_invariants(spec: str) -> list[Invariant]:
     return list(invs)
 
 
+def _serve_allowed_hosts(args: argparse.Namespace) -> list[str] | None:
+    """Host allowlist for `world serve` (DNS-rebinding guard).
+
+    Explicit --allowed-host wins. A loopback bind allows only
+    loopback names. A wildcard bind (0.0.0.0/::) is the operator
+    choosing exposure, so no allowlist is imposed; any other
+    bind host allows itself plus loopback names.
+    """
+    explicit = getattr(args, "allowed_host", None)
+    if explicit:
+        return list(explicit)
+    host = args.host.strip().lower()
+    if host in ("0.0.0.0", "::", "[::]"):
+        return None
+    if host in ("127.0.0.1", "localhost", "::1", "[::1]"):
+        return ["127.0.0.1", "localhost", "::1"]
+    return [host, "127.0.0.1", "localhost", "::1"]
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
+    # Validate flags before the server-extra import, so a bad
+    # flag fails the same way with or without uvicorn installed.
+    # Empty strings are the dangerous case: --host "" binds all
+    # interfaces in uvicorn, --api-key "" (an unset shell
+    # variable) silently fell back to the environment or to no
+    # key at all, and --invariants "" silently dropped them.
+    if not args.host or not args.host.strip():
+        raise ValueError("--host must not be empty (empty binds all interfaces)")
+    if args.api_key is not None and args.api_key == "":
+        raise ValueError("--api-key must not be empty; omit it for no key")
+    if args.invariants is not None and args.invariants == "":
+        raise ValueError("--invariants must not be empty; omit it for none")
+    for host in getattr(args, 'allowed_host', None) or []:
+        if not host.strip():
+            raise ValueError("--allowed-host must not be empty")
     try:
         import uvicorn  # lazy: `world` works without server deps installed
 
@@ -1308,6 +1342,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         read_limit_per_min=args.read_rate_limit,
         max_body_bytes=args.max_body_bytes,
         allow_unauthenticated_writes=args.allow_unauthenticated,
+        allowed_hosts=_serve_allowed_hosts(args),
     )
     uvicorn.run(app, host=args.host, port=args.port)
     return 0
@@ -1522,6 +1557,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=_positive_int,
         default=1048576,
         help="largest write body accepted in bytes (413 over it)",
+    )
+    s.add_argument(
+        "--allowed-host",
+        action="append",
+        default=None,
+        help="Host header value to allow (repeatable); default: "
+        "loopback names for a loopback bind, none for 0.0.0.0",
     )
     s.add_argument(
         "--allow-unauthenticated",
