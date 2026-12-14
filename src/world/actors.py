@@ -178,7 +178,15 @@ def _plain_registry(registry: ActorRegistry) -> ActorRegistry:
     if not isinstance(actors, dict):
         raise TypeError("registry must be an ActorRegistry")
     plain = ActorRegistry()
-    for actor in dict.values(actors):
+    # Snapshot under the registry lock: concurrent registration
+    # crashed verify_chain/save_registry with a raw RuntimeError
+    # (dictionary changed size during iteration).
+    lock = vars(registry).get("_lock")
+    snapshot = list(dict.values(actors)) if lock is None else None
+    if lock is not None:
+        with lock:
+            snapshot = list(dict.values(actors))
+    for actor in snapshot:
         if not isinstance(actor, Actor):
             raise TypeError("registry must contain only Actor records")
         plain.register(_plain_actor(actor))
