@@ -58,3 +58,20 @@ def test_readme_count_date_matches_status_date():
     status = re.search(r"\*\*Updated (\d{4}-\d{2}-\d{2})\*\*", _read("STATUS.md"))
     assert status, "STATUS updated date not found"
     assert readme.group(1) == status.group(1)
+
+
+def test_current_surfaces_have_no_em_dashes():
+    surfaces = [
+        "README.md",
+        "STATUS.md",
+        "pyproject.toml",
+        "docs/API.md",
+        "docs/GUARANTEES_AND_LIMITATIONS.md",
+        "docs/architecture.md",
+        "docs/index.html",
+    ]
+    surfaces += [
+        str(p.relative_to(ROOT)) for p in sorted((ROOT / "src/world").rglob("*.py"))
+    ]
+    offenders = [rel for rel in surfaces if "\u2014" in _read(rel)]
+    assert offenders == [], f"em dashes in current surfaces: {offenders}"
