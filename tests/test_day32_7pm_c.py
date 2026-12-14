@@ -47,3 +47,17 @@ def test_saver_put_rejects_non_dict_metadata_and_checkpoint(tmp_path):
         saver.put(_cfg(), {"id": "cp1"}, [("source", "input")], {})
     with pytest.raises(TypeError):
         saver.put(_cfg(), [("id", "cp1")], {}, {})
+
+
+def test_bootstrap_ci_rounding_never_excludes_mean():
+    from world.benchmarks import bootstrap_mean_ci, paired_bootstrap_diff
+
+    values = [0.1234567890123, 0.1234567890124]
+    lo, hi = bootstrap_mean_ci(values)
+    mean = sum(values) / len(values)
+    assert lo <= mean <= hi
+    assert lo < hi
+    lo, hi = bootstrap_mean_ci([0.0, 1e-13])
+    assert hi > 0.0
+    lo, hi = paired_bootstrap_diff([0.5, 0.5 + 1e-13], [0.5, 0.5])
+    assert hi >= 5e-14
