@@ -50,7 +50,7 @@ sub-claims, and falsifiability conditions: `research/HYPOTHESIS.md`.
 
 **Status:** v0.1.0 primitive. Working prototype, not deployed,
 not production-ready, no external users. 2583 tests in the suite
-(count as of 2026-12-12; pytest on Python 3.11 to 3.13, ruff and
+(count as of 2026-12-13; pytest on Python 3.11 to 3.13, ruff and
 mypy in a separate lint job on Python 3.12). Research
 documentation: `research/RESEARCH_OVERVIEW.md`. Guarantees and
 limitations, each claim with its evidence:
