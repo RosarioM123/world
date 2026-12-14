@@ -213,3 +213,15 @@ metadata gaps were observed and are recorded in
 `experiments/prompt6/RELEASE_READINESS.md`: `pip show` reports an
 empty Author field (pyproject declares no `authors`) and an empty
 Home-page line in this pip version despite `[project.urls]`.
+
+Re-verified 2026-12-13 as a committed, rerunnable script
+(`tools/verify_quickstart.py`, T9): throwaway venv, `pip install`
+from the tree (not editable, no PYTHONPATH), import smoke from a
+working directory outside the repo, `examples/quickstart.py`,
+`examples/demo_duplicate_and_tamper.py`, and the installed
+`world` CLI update/verify roundtrip, each pinned to its
+documented output markers. Recorded run, Python 3.12.3: all six
+steps PASS, `QUICKSTART OK`, about 8.5 s total including the
+install. The first run of the script caught a real defect in
+itself (it passed a nonexistent `--json` flag to `world update`);
+the CLI contract it now exercises is the `--file` form.
