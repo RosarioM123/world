@@ -653,9 +653,7 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
     # that defensive case) and needs_review may or may not.
     status = record.get("status")
     receipt = record.get("receipt")
-    raw_history = record.get("history")
-    history: list[Any] = raw_history if isinstance(raw_history, list) else []
-    reached_outcome = any(
+    reached_outcome = isinstance(history, list) and any(
         isinstance(entry, dict) and entry.get("to") in (OBSERVED, VERIFIED, COMMITTED)
         for entry in history
     )
