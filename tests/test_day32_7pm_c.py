@@ -61,3 +61,28 @@ def test_bootstrap_ci_rounding_never_excludes_mean():
     assert hi > 0.0
     lo, hi = paired_bootstrap_diff([0.5, 0.5 + 1e-13], [0.5, 0.5])
     assert hi >= 5e-14
+
+
+def test_freshness_dangling_source_triggers():
+    from datetime import UTC, datetime
+
+    from world.freshness import reverification_triggers
+    from world.handoff import AgentState, Claim, Evidence
+
+    state = AgentState(
+        objective="diligence",
+        claims=[Claim(text="x", id="c1", evidence_ids=["e1"])],
+        evidence=[
+            Evidence(
+                claim="filing",
+                id="e1",
+                stance="supports",
+                source_id="ghost",
+                observed_at="2026-12-13T00:00:00+00:00",
+            )
+        ],
+    )
+    triggers = reverification_triggers(
+        state, now=datetime(2026, 12, 13, 1, tzinfo=UTC)
+    )
+    assert triggers and "source" in triggers[0]["reason"]
