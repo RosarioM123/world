@@ -554,6 +554,23 @@ def immutable_fields(*paths: str) -> Invariant:
     paths = _validate_paths(paths)
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:
+        if not paths:
+            # No patterns means every leaf (module contract, as
+            # the other helpers honor via _targets). Iterating
+            # the empty tuple made immutable_fields() a silent
+            # no-op: a=1 then a=2 both committed.
+            old_vals = dict(_walk_all(old))
+            new_vals = dict(_walk_all(new))
+            for path, old_value in old_vals.items():
+                if path not in new_vals:
+                    raise InvariantViolation(
+                        f"immutable_fields: {_display(path)} removed after being set"
+                    )
+                if not _canon_equal(new_vals[path], old_value):
+                    raise InvariantViolation(
+                        f"immutable_fields: {_display(path)} changed after being set"
+                    )
+            return
         for pattern in paths:
             old_vals = dict(_resolve(old, pattern.split(".")))
             new_vals = dict(_resolve(new, pattern.split(".")))

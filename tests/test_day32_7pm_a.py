@@ -36,7 +36,7 @@ def test_surrogate_subclass_rejected_cleanly(tmp_path, monkeypatch):
     ):
         with pytest.raises(ValueError, match="surrogate"):
             w.update({"a": 1}, **kwargs)
-    assert w.version() == 0
+    assert w.version == 0
 
 
 def test_zero_padded_master_key_is_not_equivalent():

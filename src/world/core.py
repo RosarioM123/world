@@ -274,7 +274,10 @@ def _reject_surrogates(value: str, label: str) -> None:
     an actor with one crashed the row hash. Reject at write time.
     """
     try:
-        value.encode("utf-8")
+        # Unbound: a str subclass with a lying encode() bypassed
+        # this check and crashed (or corrupted the row hash)
+        # downstream. The stored bytes decide.
+        str.encode(value, "utf-8")
     except UnicodeEncodeError:
         raise ValueError(f"{label} must not contain lone surrogates") from None
 
@@ -925,7 +928,7 @@ def _row_hash(
         if field is None:
             out += b"N"
         else:
-            raw = field.encode("utf-8")
+            raw = str.encode(field, "utf-8")
             out += b"S" + len(raw).to_bytes(8, "big") + raw
     return hashlib.sha256(bytes(out)).hexdigest()
 
@@ -987,7 +990,9 @@ def _require_optional_str(value: Any, label: str) -> str | None:
         return None
     if not isinstance(value, str):
         raise TypeError(f"{label} must be a string or None, got {type(value).__name__}")
-    return value
+    # Plain copy: subclass dunders (encode, eq, len) must not
+    # decide validation, hashing, or storage downstream.
+    return str.__str__(value)
 
 
 def _validate_kid(value: Any, label: str) -> str | None:
@@ -997,7 +1002,7 @@ def _validate_kid(value: Any, label: str) -> str | None:
     verification rejected, and a surrogate kid crashed message
     encoding or JSON serialization downstream.
     """
-    _require_optional_str(value, label)
+    value = _require_optional_str(value, label)
     if value is not None:
         if not value:
             raise ValueError(f"{label} must not be empty")
@@ -1007,7 +1012,7 @@ def _validate_kid(value: Any, label: str) -> str | None:
 
 def _has_surrogate(value: str) -> bool:
     try:
-        value.encode("utf-8")
+        str.encode(value, "utf-8")
     except UnicodeEncodeError:
         return True
     return False
@@ -1016,7 +1021,7 @@ def _has_surrogate(value: str) -> bool:
 def _require_str(value: Any, label: str) -> str:
     if not isinstance(value, str):
         raise TypeError(f"{label} must be a string, got {type(value).__name__}")
-    return value
+    return str.__str__(value)
 
 
 def _validate_write_metadata(
@@ -1025,12 +1030,18 @@ def _validate_write_metadata(
     note: Any,
     expected_version: Any,
     idempotency_key: Any,
-) -> None:
-    """Validate the non-state arguments shared by write methods."""
-    _require_optional_str(actor, "actor")
-    _require_str(note, "note")
+) -> tuple[str | None, str, str | None]:
+    """Validate write arguments; return plain copies for storage.
+
+    The returned actor/note/idempotency_key are plain strings:
+    an encode-lying subclass committed a row whose hash covered
+    fake bytes, so the chain failed verify() immediately after a
+    normal write. Callers must store the returned values.
+    """
+    actor = _require_optional_str(actor, "actor")
+    note = _require_str(note, "note")
     _require_optional_int(expected_version, "expected_version")
-    _require_optional_str(idempotency_key, "idempotency_key")
+    idempotency_key = _require_optional_str(idempotency_key, "idempotency_key")
     if actor is not None:
         if not actor:
             raise ValueError("actor must not be empty")
@@ -1040,6 +1051,7 @@ def _validate_write_metadata(
         _reject_surrogates(idempotency_key, "idempotency_key")
         if not idempotency_key:
             raise ValueError("idempotency_key must not be empty")
+    return actor, note, idempotency_key
 
 
 def _coerce_key_bytes(value: Any, label: str = "key") -> bytes:
@@ -1307,7 +1319,7 @@ class World:
         dir: str | Path | None = None,
         invariants: list[Invariant] | tuple[Invariant, ...] | None = None,
     ) -> None:
-        _require_str(name, "name")
+        name = _require_str(name, "name")
         if len(name) > 200:
             # The name becomes a filename; past the filesystem limit
             # this used to surface as a raw OSError from sqlite.
@@ -1322,6 +1334,14 @@ class World:
                     "invariants must be a list or tuple of callables, "
                     f"got {type(invariants).__name__}"
                 )
+            # Copy through unbound slots: a list/tuple subclass
+            # with a lying __iter__ silently dropped every
+            # invariant, so the handle judged nothing.
+            invariants = tuple(
+                list.__iter__(invariants)
+                if isinstance(invariants, list)
+                else tuple.__iter__(invariants)
+            )
             for inv in invariants:
                 if not callable(inv):
                     raise TypeError(
@@ -1372,7 +1392,7 @@ class World:
             except OSError:
                 pass  # sqlite will surface a real storage error
         _tighten_mode(self._path, 0o600)
-        self._invariants = tuple(invariants or ())
+        self._invariants = invariants or ()
         with closing(self._connect(_require_tables=False)) as cx:
             cx.executescript(_SCHEMA)
             # Migration for databases created before Prompt 3 F3a: the
@@ -1746,7 +1766,7 @@ class World:
         two reads returned one checkpoint's state labeled with
         another seq. Pin verification is state()'s, unchanged.
         """
-        _require_str(checkpoint, "checkpoint")
+        checkpoint = _require_str(checkpoint, "checkpoint")
         # Binding a surrogate name in sqlite raised a raw
         # UnicodeEncodeError instead of the clean ValueError
         # every other name check raises.
@@ -1852,7 +1872,7 @@ class World:
         allowed_reserved = _validate_allow_reserved(_allow_reserved)
         if not isinstance(state, dict):
             raise TypeError(f"state must be a dict, got {type(state).__name__}")
-        _validate_write_metadata(
+        actor, note, idempotency_key = _validate_write_metadata(
             actor=actor,
             note=note,
             expected_version=expected_version,
@@ -1999,7 +2019,7 @@ class World:
         the batch stay committed, matching sequential :meth:`update` calls.
         """
         allowed_reserved = _validate_allow_reserved(_allow_reserved)
-        _validate_write_metadata(
+        actor, note, _ = _validate_write_metadata(
             actor=actor,
             note=note,
             expected_version=expected_version,
@@ -2842,7 +2862,7 @@ class World:
             # so the tip would prove nothing. Same floor as the
             # field-encryption master key.
             raise ValueError("signing key must be at least 16 bytes")
-        _validate_kid(kid, "kid")
+        kid = _validate_kid(kid, "kid")
         with closing(self._connect()) as cx:
             row = cx.execute(
                 "SELECT seq, hash FROM versions ORDER BY seq DESC LIMIT 1"
@@ -2932,7 +2952,7 @@ class World:
         public-key fingerprint; see :meth:`rotate_ed25519` for rotation.
         """
         private_key = _require_bytes_like(private_key, "private_key")
-        _validate_kid(kid, "kid")
+        kid = _validate_kid(kid, "kid")
         if len(private_key) != 32:
             raise ValueError("Ed25519 private key must be 32 bytes")
         with closing(self._connect()) as cx:
@@ -3032,7 +3052,7 @@ class World:
         """
         out = bytearray(b"world-rotate-v2")
         for field in (name, str(seq), tip_hash, old_kid, new_kid, new_pub_hex):
-            raw = field.encode("utf-8")
+            raw = str.encode(field, "utf-8")
             out += len(raw).to_bytes(8, "big") + raw
         return bytes(out)
 
@@ -3073,8 +3093,8 @@ class World:
         """
         old_sk = _require_bytes_like(old_private_key, "old private_key")
         new_sk = _require_bytes_like(new_private_key, "new private_key")
-        _validate_kid(old_kid, "old_kid")
-        _validate_kid(new_kid, "new_kid")
+        old_kid = _validate_kid(old_kid, "old_kid")
+        new_kid = _validate_kid(new_kid, "new_kid")
         if len(old_sk) != 32 or len(new_sk) != 32:
             raise ValueError("Ed25519 private keys must be 32 bytes")
         old_pub = _ed25519.publickey(old_sk)
@@ -3317,9 +3337,16 @@ class World:
         _require_string_keys(state)
         if isinstance(fields, (str, bytes)):
             raise TypeError("fields must not be a string or bytes")
-        field_list = list(fields)
+        # Unbound copy for list/tuple subclasses: a lying
+        # __iter__ returned the plaintext secret unencrypted.
+        if isinstance(fields, list):
+            field_list = list(list.__iter__(fields))
+        elif isinstance(fields, tuple):
+            field_list = list(tuple.__iter__(fields))
+        else:
+            field_list = list(fields)
+        field_list = [_require_str(field, "field") for field in field_list]
         for field in field_list:
-            _require_str(field, "field")
             _reject_surrogates(field, "field")
             if not field:
                 # An empty field produced key records that
@@ -3574,7 +3601,7 @@ class World:
             raise TypeError(
                 f"update_encrypted got unexpected arguments: {sorted(unknown)}"
             )
-        _validate_write_metadata(
+        kw["actor"], kw["note"], _ = _validate_write_metadata(
             actor=kw.get("actor"),
             note=kw.get("note", ""),
             expected_version=kw.get("expected_version"),
