@@ -108,9 +108,14 @@ class WorldCheckpointSaver(BaseCheckpointSaver):
         before: dict[str, Any] | None = None,
         limit: int | None = None,
     ) -> Iterator[CheckpointTuple]:
-        for record in self._inner.list(
-            config, filter=filter, before=before, limit=limit
-        ):
+        # Validate eagerly: as a generator function, bad
+        # arguments (limit=-1) raised nothing until iteration,
+        # defeating the inner layer's eager validation.
+        records = self._inner.list(config, filter=filter, before=before, limit=limit)
+        return self._convert_records(records)
+
+    def _convert_records(self, records) -> Iterator[CheckpointTuple]:
+        for record in records:
             converted = self._to_tuple(record)
             assert converted is not None
             yield converted
@@ -122,6 +127,15 @@ class WorldCheckpointSaver(BaseCheckpointSaver):
         metadata: dict[str, Any],
         new_versions: dict[str, Any],
     ) -> dict[str, Any]:
+        for label, mapping in (
+            ("checkpoint", checkpoint),
+            ("metadata", metadata),
+            ("new_versions", new_versions),
+        ):
+            if not isinstance(mapping, dict):
+                raise TypeError(
+                    f"{label} must be a dict, got {type(mapping).__name__}"
+                )
         return self._inner.put(
             config,
             self._encode_checkpoint(checkpoint),
@@ -136,12 +150,24 @@ class WorldCheckpointSaver(BaseCheckpointSaver):
         task_id: str,
         task_path: str = "",
     ) -> None:
-        self._inner.put_writes(
-            config,
-            [(channel, self._encode(value)) for channel, value in writes],
-            task_id,
-            task_path,
-        )
+        # Validate before unpacking: a dict write unpacked into
+        # its two keys (channel, value) discarding the real
+        # values, and a two-character string write stored as
+        # (first char, second char). The inner layer rejects
+        # both; this layer must not defeat that guard.
+        if isinstance(writes, (str, bytes)) or not isinstance(writes, (list, tuple)):
+            raise TypeError("writes must be a list of (channel, value) pairs")
+        pairs = []
+        for write in writes:
+            if not isinstance(write, (list, tuple)) or len(write) != 2:
+                raise TypeError("each write must be a (channel, value) pair")
+            channel, value = write
+            if not isinstance(channel, str):
+                raise TypeError(
+                    f"channel must be a string, got {type(channel).__name__}"
+                )
+            pairs.append((str.__str__(channel), self._encode(value)))
+        self._inner.put_writes(config, pairs, task_id, task_path)
 
     def delete_thread(self, thread_id: str) -> None:
         self._inner.delete_thread(thread_id)
@@ -152,9 +178,21 @@ class WorldCheckpointSaver(BaseCheckpointSaver):
     def prune(
         self, thread_ids: Sequence[str], *, strategy: str = "keep_latest"
     ) -> None:
+        # list("abc") splinters into per-character thread ids:
+        # prune("abc") pruned threads a, b, c and left abc
+        # untouched. The inner layer rejects bare strings; do
+        # not defeat that guard by converting first.
+        if isinstance(thread_ids, (str, bytes)) or not isinstance(
+            thread_ids, (list, tuple)
+        ):
+            raise TypeError("thread_ids must be a list of thread ids")
         self._inner.prune(list(thread_ids), strategy=strategy)
 
     def delete_for_runs(self, run_ids: Sequence[str]) -> None:
+        if isinstance(run_ids, (str, bytes)) or not isinstance(
+            run_ids, (list, tuple)
+        ):
+            raise TypeError("run_ids must be a list of run ids")
         self._inner.delete_for_runs(list(run_ids))
 
     # -- async surface --------------------------------------------------
