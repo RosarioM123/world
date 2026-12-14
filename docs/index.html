@@ -5,148 +5,332 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>World: checkpoint and resume for AI agents</title>
 <meta name="description" content="World is a hash-chained ledger that lets one AI agent hand unfinished work to another. This page is a working demo that runs in your browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..700;1,9..144,300..700&family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-  :root {
-    --paper:#f6f4ee; --ink:#16150f; --muted:#6b675a; --line:#d9d4c5; --line-dark:#16150f;
-    --green:#166534; --red:#b91c1c; --wash:#efece2; --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  :root{
+    --ink:#111009; --ink2:#1a1912; --paper:#f4f0e6; --paper2:#ece5d3;
+    --muted:#6f6a58; --muted-dark:#a49d88; --line:#d8d0ba; --line-dark:rgba(244,240,230,.16);
+    --accent:#ff4d00; --accent-soft:#ff7a3c; --green:#1c7a45; --green-bright:#4ade80; --red:#b91c1c; --red-bright:#ff7a66;
+    --serif:"Fraunces",Georgia,serif; --sans:"Space Grotesk",-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;
+    --mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    --pad:clamp(20px,5vw,72px);
   }
-  * { box-sizing:border-box; }
-  html { -webkit-text-size-adjust:100%; }
-  body { margin:0; background:var(--paper); color:var(--ink);
-         font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif; font-size:16px; line-height:1.5; }
-  .wrap { max-width:1060px; margin:0 auto; padding:0 20px 72px; }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+  body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:17px;line-height:1.55;overflow-x:hidden}
+  ::selection{background:var(--accent);color:#fff}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+  a{color:inherit}
+  .mono{font-family:var(--mono);font-size:.85em}
 
-  .topbar { display:flex; justify-content:space-between; align-items:baseline; gap:16px; flex-wrap:wrap;
-            border-bottom:2px solid var(--line-dark); padding:14px 0 10px;
-            font-family:var(--mono); font-size:12.5px; letter-spacing:.04em; }
-  .topbar a { color:var(--ink); text-decoration:underline; text-underline-offset:3px; }
-  .topbar .right { color:var(--muted); }
+  /* ---------- reveal on scroll ---------- */
+  [data-reveal]{opacity:0;transform:translateY(30px);transition:opacity .9s cubic-bezier(.22,1,.36,1),transform .9s cubic-bezier(.22,1,.36,1);transition-delay:var(--d,0s)}
+  [data-reveal].in{opacity:1;transform:none}
 
-  header { padding:34px 0 8px; max-width:780px; }
-  h1 { font-family:Georgia,"Times New Roman",serif; font-weight:400; font-size:40px; line-height:1.15;
-       letter-spacing:-0.01em; margin:0 0 14px; }
-  .lede { font-size:17.5px; line-height:1.55; margin:0 0 10px; }
+  /* ---------- hero ---------- */
+  .hero{position:relative;background:var(--ink);color:var(--paper);min-height:100svh;display:flex;flex-direction:column;
+        padding:clamp(22px,4vw,44px) var(--pad) clamp(28px,4vw,48px);overflow:hidden}
+  .hero::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.5;mix-blend-mode:overlay;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.28'/%3E%3C/svg%3E")}
+  .hero-glow{position:absolute;width:70vmax;height:70vmax;right:-28vmax;top:-34vmax;border-radius:50%;pointer-events:none;
+    background:radial-gradient(circle,rgba(255,77,0,.28),rgba(255,77,0,0) 62%)}
+  .hero-top{position:relative;z-index:2;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
+    font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted-dark)}
+  .hero-top .dot{color:var(--accent)}
+  .wordmark{position:relative;z-index:2;margin:auto 0 0;font-family:var(--serif);font-weight:340;
+    font-size:clamp(6.5rem,23vw,21rem);line-height:.82;letter-spacing:-.035em;padding-top:.12em}
+  .wordmark .ch{display:inline-block;animation:rise 1s cubic-bezier(.22,1,.36,1) both}
+  .wordmark .ch:nth-child(2){animation-delay:.07s}.wordmark .ch:nth-child(3){animation-delay:.14s}
+  .wordmark .ch:nth-child(4){animation-delay:.21s}.wordmark .ch:nth-child(5){animation-delay:.28s}
+  .wordmark .o{font-style:italic;color:var(--accent);font-weight:400}
+  .wordmark .fullstop{color:var(--accent)}
+  @keyframes rise{from{opacity:0;transform:translateY(.35em) rotate(2deg)}to{opacity:1;transform:none}}
+  .hero-grid{position:relative;z-index:2;display:grid;grid-template-columns:1.25fr .75fr;gap:clamp(28px,5vw,80px);
+    align-items:end;margin-top:clamp(28px,4.5vw,56px)}
+  h1{font-family:var(--serif);font-weight:380;font-size:clamp(2rem,4.4vw,3.9rem);line-height:1.04;letter-spacing:-.015em;margin:0}
+  h1 em{font-style:italic;color:var(--accent-soft)}
+  .lede{font-size:clamp(1rem,1.35vw,1.13rem);line-height:1.65;color:#d9d3bf;margin:0 0 14px}
+  .lede:last-child{margin-bottom:0;color:var(--paper)}
+  .chain{position:relative;z-index:2;margin-top:clamp(36px,5vw,64px)}
+  .chain-track{position:relative;height:2px;background:linear-gradient(90deg,var(--accent),rgba(255,77,0,.15));overflow:visible}
+  .chain-track::after{content:"";position:absolute;inset:0;
+    background:repeating-linear-gradient(90deg,transparent 0 26px,var(--ink) 26px 32px);animation:dash 1.6s linear infinite}
+  @keyframes dash{to{transform:translateX(32px)}}
+  .chain-nodes{display:flex;justify-content:space-between;margin-top:-7px;position:relative}
+  .node{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+  .node i{width:12px;height:12px;border-radius:50%;background:var(--ink);border:2px solid var(--accent);display:block;
+    animation:pulse 2.6s ease-in-out infinite}
+  .node:nth-child(2) i{animation-delay:.4s}.node:nth-child(3) i{animation-delay:.8s}
+  .node:nth-child(4) i{animation-delay:1.2s}.node:nth-child(5) i{animation-delay:1.6s}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,77,0,.45)}50%{box-shadow:0 0 0 9px rgba(255,77,0,0)}}
+  .node .hash-tick{font-family:var(--mono);font-size:11px;letter-spacing:.06em;color:var(--muted-dark)}
+  .node .kind-label{font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--paper)}
+  .scroll-cue{position:relative;z-index:2;margin-top:clamp(26px,4vw,44px);font-family:var(--mono);font-size:11.5px;
+    letter-spacing:.18em;text-transform:uppercase;color:var(--muted-dark);display:flex;align-items:center;gap:12px}
+  .scroll-cue::after{content:"";flex:0 0 56px;height:1px;background:var(--muted-dark)}
+  .scroll-cue .arr{display:inline-block;animation:bob 1.8s ease-in-out infinite;color:var(--accent)}
+  @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(4px)}}
 
-  section { border-top:1px solid var(--line-dark); margin-top:34px; padding-top:18px; }
-  .kicker { font-family:var(--mono); font-size:12.5px; color:var(--muted); margin:0 0 8px; }
-  h2 { font-family:Georgia,"Times New Roman",serif; font-weight:400; font-size:26px; margin:0 0 10px; }
-  p { max-width:720px; }
-  .small { font-size:14.5px; color:var(--muted); max-width:720px; }
+  /* ---------- marquee ---------- */
+  .marquee{background:var(--accent);color:var(--ink);overflow:hidden;padding:14px 0;border-block:2px solid var(--ink)}
+  .marquee-track{display:flex;width:max-content;animation:scroll 22s linear infinite}
+  .marquee span{font-family:var(--sans);font-weight:700;font-size:clamp(1.1rem,2.4vw,1.7rem);letter-spacing:.02em;
+    text-transform:uppercase;padding-right:.9em;white-space:nowrap}
+  .marquee .sep{font-family:var(--serif);font-style:italic;text-transform:none;font-weight:400}
+  @keyframes scroll{to{transform:translateX(-50%)}}
 
-  table { border-collapse:collapse; width:100%; max-width:760px; font-size:15px; }
-  th, td { text-align:left; padding:8px 12px 8px 0; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { font-family:var(--mono); font-size:12px; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); font-weight:400; }
-  td.num { font-family:var(--mono); }
-  .note { font-size:14px; color:var(--muted); max-width:720px; margin-top:10px; line-height:1.6; }
+  /* ---------- sections ---------- */
+  .section{padding:clamp(72px,11vw,150px) var(--pad)}
+  .inner{max-width:1440px;margin:0 auto}
+  .kicker{font-family:var(--mono);font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);
+    margin:0 0 22px;display:flex;align-items:center;gap:14px}
+  .kicker::after{content:"";flex:1;height:1px;background:var(--line)}
+  .kicker b{color:var(--accent);font-weight:600}
+  h2{font-family:var(--serif);font-weight:380;font-size:clamp(2.5rem,6vw,5.4rem);line-height:.98;letter-spacing:-.02em;margin:0 0 clamp(28px,4vw,48px);max-width:14ch}
+  h2 em{font-style:italic;color:var(--accent)}
+  .intro{font-size:clamp(1.05rem,1.6vw,1.3rem);line-height:1.65;max-width:62ch;margin:0 0 clamp(40px,6vw,72px)}
 
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:36px; align-items:start; }
-  @media (max-width:840px){ .grid { grid-template-columns:1fr; } h1 { font-size:31px; } }
-  .step { border-top:1px solid var(--line); padding:16px 0 6px; }
-  .step:first-child { border-top:0; padding-top:2px; }
-  .step h3 { font-family:var(--mono); font-size:14px; font-weight:700; margin:0 0 6px; }
-  .step h3 .no { color:var(--muted); font-weight:400; }
-  .step p { font-size:14.5px; color:#3c392f; margin:0 0 10px; }
-  label { display:block; font-family:var(--mono); font-size:11.5px; letter-spacing:.05em;
-          text-transform:uppercase; color:var(--muted); margin:12px 0 4px; }
-  input[type=text], textarea { width:100%; padding:9px 10px; border:1px solid #b9b3a1; border-radius:2px;
-          font-size:15px; font-family:inherit; background:#fffdf7; color:var(--ink); }
-  textarea { min-height:56px; resize:vertical; }
-  button { appearance:none; border:1px solid var(--line-dark); border-radius:2px; background:var(--ink); color:#fff;
-           padding:9px 14px; font-family:var(--mono); font-size:13px; cursor:pointer; margin:10px 8px 0 0; }
-  button.ghost { background:transparent; color:var(--ink); }
-  button.warn { background:transparent; color:var(--red); border-color:var(--red); }
-  button:disabled { opacity:.35; cursor:default; }
-  .status { font-size:14.5px; margin-top:10px; min-height:1.4em; }
-  .ok { color:var(--green); font-weight:700; }
-  .bad { color:var(--red); font-weight:700; }
-  .gone { opacity:.35; }
+  /* ---------- the test ---------- */
+  .results{width:100%;border-collapse:collapse}
+  .results th{font-family:var(--mono);font-size:11.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);
+    font-weight:500;text-align:left;padding:0 16px 14px 0;border-bottom:2px solid var(--ink)}
+  .results td{padding:clamp(18px,3vw,34px) 16px clamp(18px,3vw,34px) 0;border-bottom:1px solid var(--line);vertical-align:middle}
+  .results .method{font-size:clamp(1.05rem,2vw,1.5rem);font-weight:500;max-width:22ch}
+  .results .pct{font-family:var(--serif);font-weight:380;font-size:clamp(3.6rem,10vw,9rem);line-height:.9;letter-spacing:-.03em;white-space:nowrap}
+  .results tr.summary .method{color:var(--muted)}
+  .results tr.summary .pct{color:transparent;-webkit-text-stroke:2px var(--muted)}
+  .results tr.world-row .pct{color:var(--accent)}
+  .results tr.world-row .pct em{font-style:italic}
+  .results .score{font-family:var(--mono);font-size:clamp(1rem,2vw,1.4rem);white-space:nowrap}
+  .results tr.summary .score{color:var(--muted)}
+  .bars{margin-top:clamp(28px,4vw,44px);display:grid;gap:12px}
+  .bar{height:14px;background:var(--paper2);border:1px solid var(--line);border-radius:999px;overflow:hidden}
+  .bar i{display:block;height:100%;border-radius:999px;transform:scaleX(0);transform-origin:left;
+    transition:transform 1.4s cubic-bezier(.22,1,.36,1) .2s}
+  .bar.summary i{width:30%;background:repeating-linear-gradient(45deg,var(--muted) 0 8px,transparent 8px 16px)}
+  .bar.world-bar i{width:100%;background:linear-gradient(90deg,var(--accent),var(--accent-soft))}
+  .bars.in .bar i{transform:scaleX(1)}
+  .note{font-size:1.02rem;line-height:1.7;color:#45412f;max-width:68ch;margin:clamp(32px,5vw,52px) 0 0;
+    border-left:3px solid var(--accent);padding-left:22px}
 
-  .ledger-wrap { position:sticky; top:16px; }
-  .ledger-head { display:flex; justify-content:space-between; align-items:baseline; border-bottom:2px solid var(--line-dark); padding-bottom:6px; }
-  .ledger-head .t { font-family:var(--mono); font-size:13px; font-weight:700; }
-  .ledger-head .c { font-family:var(--mono); font-size:12.5px; color:var(--muted); }
-  table.ledger { max-width:none; font-size:13.5px; }
-  table.ledger td { padding:8px 10px 8px 0; }
-  td.idx { font-family:var(--mono); color:var(--muted); width:28px; }
-  td.kind { font-family:var(--mono); font-size:11.5px; text-transform:uppercase; width:86px; color:#3c392f; }
-  td.hash { font-family:var(--mono); font-size:11.5px; color:var(--muted); word-break:break-all; width:150px; }
-  tr.broken td { background:#fbeae8; }
-  tr.broken td.kind, tr.broken td.hash { color:var(--red); }
-  .ledger-empty { font-size:14.5px; color:var(--muted); padding:12px 0; }
-  .packet { background:var(--wash); border-left:3px solid var(--line-dark); padding:12px 14px; font-size:14.5px; line-height:1.6; margin-top:12px; }
-  .packet strong { font-family:var(--mono); font-size:12px; display:block; margin-bottom:4px; }
+  /* ---------- demo ---------- */
+  .demo-panel{background:var(--ink);color:var(--paper);border-radius:clamp(20px,3vw,36px);
+    margin:clamp(8px,1.6vw,22px);padding:clamp(56px,8vw,110px) var(--pad);position:relative;overflow:hidden}
+  .demo-panel .kicker{color:var(--muted-dark)}
+  .demo-panel .kicker::after{background:var(--line-dark)}
+  .demo-panel h2{color:var(--paper)}
+  .demo-intro{font-size:clamp(1.02rem,1.5vw,1.22rem);line-height:1.65;color:#d9d3bf;max-width:62ch;margin:0 0 clamp(44px,6vw,76px)}
+  .grid{display:grid;grid-template-columns:1.05fr .95fr;gap:clamp(40px,5.5vw,84px);align-items:start}
+  .step{position:relative;border-top:1px solid var(--line-dark);padding:38px 0 34px;overflow:hidden}
+  .step:first-child{border-top:0;padding-top:6px}
+  .step .ghost{position:absolute;top:-.18em;right:-.05em;font-family:var(--serif);font-style:italic;font-weight:300;
+    font-size:clamp(6rem,11vw,10rem);line-height:1;color:transparent;-webkit-text-stroke:1px rgba(244,240,230,.14);
+    pointer-events:none;user-select:none}
+  .step h3{font-family:var(--sans);font-weight:600;font-size:clamp(1.25rem,2.2vw,1.65rem);letter-spacing:-.01em;margin:0 0 10px;position:relative}
+  .step h3 .no{font-family:var(--mono);font-size:.72em;color:var(--accent);font-weight:600;margin-right:.6em;vertical-align:.12em}
+  .step p{color:#cfc9b2;line-height:1.65;margin:0 0 8px;max-width:56ch;position:relative}
+  label{display:block;font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--muted-dark);margin:22px 0 8px}
+  input[type=text],textarea{width:100%;padding:14px 16px;border:1px solid rgba(244,240,230,.22);border-radius:14px;
+    font-size:16px;font-family:var(--sans);background:var(--ink2);color:var(--paper);transition:border-color .25s,box-shadow .25s}
+  textarea{min-height:84px;resize:vertical;line-height:1.55}
+  input[type=text]:hover,textarea:hover{border-color:rgba(244,240,230,.4)}
+  input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(255,77,0,.25)}
+  button{appearance:none;border:1px solid var(--accent);border-radius:999px;background:var(--accent);color:#fff;
+    padding:13px 24px;font-family:var(--sans);font-weight:600;font-size:15px;cursor:pointer;margin:20px 10px 0 0;
+    transition:transform .2s,background .2s,color .2s,border-color .2s}
+  button:hover:not(:disabled){transform:translateY(-2px)}
+  button:active:not(:disabled){transform:translateY(0)}
+  button.ghost{background:transparent;color:var(--paper);border-color:rgba(244,240,230,.4)}
+  button.ghost:hover:not(:disabled){border-color:var(--paper)}
+  button.warn{background:transparent;color:var(--red-bright);border-color:rgba(255,122,102,.55)}
+  button.warn:hover:not(:disabled){border-color:var(--red-bright)}
+  button:disabled{opacity:.28;cursor:default}
+  .status{font-size:1rem;margin-top:16px;min-height:1.5em;color:#d9d3bf}
+  .ok{color:var(--green-bright);font-weight:600}
+  .bad{color:var(--red-bright);font-weight:600}
+  .gone{opacity:.22;filter:grayscale(.6);transition:opacity .6s,filter .6s}
+  #extraList{margin:14px 0 0;padding-left:20px;color:#d9d3bf;line-height:1.6}
+  .packet{background:var(--ink2);border:1px solid var(--line-dark);border-left:3px solid var(--accent);
+    border-radius:14px;padding:20px 22px;font-size:1rem;line-height:1.75;margin-top:20px;color:var(--paper)}
+  .packet strong{font-family:var(--mono);font-size:11.5px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--accent-soft);display:block;margin-bottom:10px;font-weight:600}
 
-  ul.issues { max-width:760px; padding-left:18px; line-height:1.6; font-size:15px; }
-  ul.issues li { margin-bottom:8px; }
+  .ledger-wrap{position:sticky;top:24px;background:var(--paper);color:var(--ink);border-radius:24px;
+    padding:clamp(22px,3vw,34px);box-shadow:0 30px 80px rgba(0,0,0,.45)}
+  .ledger-head{display:flex;justify-content:space-between;align-items:center;gap:14px;
+    border-bottom:2px solid var(--ink);padding-bottom:16px;margin-bottom:6px}
+  .ledger-head .t{font-family:var(--serif);font-style:italic;font-weight:420;font-size:1.9rem;line-height:1}
+  .ledger-head .c{font-family:var(--mono);font-size:12px;letter-spacing:.08em;border:1.5px solid var(--accent);
+    color:var(--accent);border-radius:999px;padding:5px 13px;white-space:nowrap}
+  table.ledger{width:100%;border-collapse:collapse;font-size:14px}
+  table.ledger th{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;
+    color:var(--muted);font-weight:500;text-align:left;padding:12px 10px 8px 0}
+  table.ledger td{padding:13px 10px 13px 0;border-top:1px solid var(--line);vertical-align:top;line-height:1.5}
+  td.idx{font-family:var(--mono);color:var(--muted);width:30px}
+  td.kind{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;width:92px;color:var(--accent);font-weight:600}
+  td.hash{font-family:var(--mono);font-size:11.5px;color:var(--muted);word-break:break-all;width:128px}
+  tr.broken td{background:#fde9e2}
+  tr.broken td.kind,tr.broken td.hash{color:var(--red)}
+  .ledger-empty{font-size:1rem;color:var(--muted);line-height:1.65;padding:22px 0 14px}
+  .ledger-wrap .note{font-size:.94rem;margin-top:22px;padding-left:18px}
+  .ledger-wrap .ok{color:var(--green)} .ledger-wrap .bad{color:var(--red)}
+  .packet .ok{color:var(--green-bright)} .packet .bad{color:var(--red-bright)}
 
-  footer { border-top:2px solid var(--line-dark); margin-top:44px; padding-top:16px;
-           font-size:14px; color:#3c392f; line-height:1.65; }
-  footer .cols { display:grid; grid-template-columns:1fr 1fr; gap:8px 36px; max-width:900px; }
-  @media (max-width:840px){ footer .cols { grid-template-columns:1fr; } }
-  footer h4 { font-family:var(--mono); font-size:12px; color:var(--muted); margin:14px 0 4px; font-weight:400; }
-  footer p { margin:0 0 8px; }
-  footer a { color:var(--ink); }
-  .mono { font-family:var(--mono); font-size:12.5px; }
+  /* ---------- warts ---------- */
+  ul.issues{list-style:none;margin:0;padding:0;counter-reset:wart;max-width:980px}
+  ul.issues li{counter-increment:wart;position:relative;border-top:1px solid var(--line);
+    padding:26px 0 26px 92px;font-size:clamp(1.02rem,1.6vw,1.22rem);line-height:1.65}
+  ul.issues li::before{content:"0" counter(wart);position:absolute;left:0;top:22px;
+    font-family:var(--serif);font-style:italic;font-size:2rem;color:var(--accent);line-height:1}
+
+  /* ---------- footer ---------- */
+  footer{background:var(--ink);color:var(--paper);border-radius:clamp(20px,3vw,36px);
+    margin:clamp(8px,1.6vw,22px);padding:clamp(56px,8vw,100px) var(--pad) clamp(24px,3vw,40px);overflow:hidden}
+  footer .cols{display:grid;grid-template-columns:1fr 1fr;gap:12px clamp(40px,6vw,96px);max-width:1240px}
+  footer h4{font-family:var(--mono);font-size:11.5px;letter-spacing:.18em;text-transform:uppercase;
+    color:var(--accent-soft);margin:26px 0 10px;font-weight:600}
+  footer h4:first-child{margin-top:0}
+  footer p{margin:0 0 10px;color:#d9d3bf;line-height:1.7;max-width:52ch}
+  footer a{color:var(--paper);text-decoration:underline;text-decoration-color:var(--accent);
+    text-decoration-thickness:2px;text-underline-offset:4px}
+  footer a:hover{color:var(--accent-soft)}
+  .footer-word{font-family:var(--serif);font-weight:340;font-size:clamp(6rem,21.5vw,20rem);line-height:.82;
+    letter-spacing:-.035em;margin:clamp(48px,7vw,90px) 0 0;white-space:nowrap}
+  .footer-word .o{font-style:italic;color:var(--accent)}
+  .footer-word .fullstop{color:var(--accent)}
+
+  /* ---------- responsive ---------- */
+  @media (max-width:900px){
+    .hero-grid{grid-template-columns:1fr;align-items:start}
+    .grid{display:flex;flex-direction:column}
+    .ledger-wrap{order:-1;position:sticky;top:12px;z-index:6;width:100%;
+      max-height:46svh;overflow-y:auto;box-shadow:0 18px 50px rgba(0,0,0,.5)}
+    footer .cols{grid-template-columns:1fr}
+    .results .method{max-width:16ch}
+    ul.issues li{padding-left:64px}
+    .node .hash-tick{display:none}
+    .node:nth-child(odd) .hash-tick{display:block}
+  }
+  @media (max-width:560px){
+    .results th:nth-child(3),.results td.score{display:none}
+    .hero-top{font-size:10.5px}
+    button{padding:12px 20px}
+    td.hash{width:92px}
+    td.kind{width:76px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    html{scroll-behavior:auto}
+    *,*::before,*::after{animation:none!important;transition:none!important}
+    [data-reveal]{opacity:1;transform:none}
+    .bar i{transform:scaleX(1)}
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
 
-  <header>
-    <h1>When an agent stops mid-job, the next one starts over. World is the record it leaves behind.</h1>
-    <p class="lede">An agent's work lives in its context window. The window closes, the work goes with it, and whoever picks the job up next gets a short summary and a confident tone. World moves the work into a ledger instead. Entries are committed as the agent goes, each one hashed against the entry before it. A fresh agent reads the ledger and continues from there.</p>
-    <p class="lede">That is the whole idea. The rest of this page is a demo of it, running in your tab.</p>
-  </header>
+<header class="hero">
+  <div class="hero-glow" aria-hidden="true"></div>
+  <div class="hero-top">
+    <span>checkpoint and resume <span class="dot">·</span> for AI agents</span>
+    <span>a working demo, in your tab</span>
+  </div>
 
-  <section>
-    <p class="kicker">first, the test</p>
-    <h2>What happened when I tested summaries against packets</h2>
-    <p>September 2026. I wrote my predictions down first, then ran five handoff trials on work this project actually needed. One trial, the third, I threw out: I had already settled its open question in the same session, so it could not prove anything either way. In the other four, a person scored the continuation. The model doing the work never scored its own.</p>
-    <table>
+  <p class="wordmark" aria-label="World"><span class="ch">W</span><span class="ch o">o</span><span class="ch">r</span><span class="ch">l</span><span class="ch">d</span><span class="ch fullstop">.</span></p>
+
+  <div class="hero-grid">
+    <h1 data-reveal>When an agent stops mid-job, the next one starts over. <em>World</em> is the record it leaves behind.</h1>
+    <div data-reveal style="--d:.12s">
+      <p class="lede">An agent's work lives in its context window. The window closes, the work goes with it, and whoever picks the job up next gets a short summary and a confident tone. World moves the work into a ledger instead. Entries are committed as the agent goes, each one hashed against the entry before it. A fresh agent reads the ledger and continues from there.</p>
+      <p class="lede">That is the whole idea. The rest of this page is a demo of it, running in your tab.</p>
+    </div>
+  </div>
+
+  <div class="chain" aria-hidden="true">
+    <div class="chain-track"></div>
+    <div class="chain-nodes">
+      <div class="node"><i></i><span class="kind-label">decision</span><span class="hash-tick">9f2ac41b</span></div>
+      <div class="node"><i></i><span class="kind-label">evidence</span><span class="hash-tick">41d07be2</span></div>
+      <div class="node"><i></i><span class="kind-label">constraint</span><span class="hash-tick">c83f19aa</span></div>
+      <div class="node"><i></i><span class="kind-label">task</span><span class="hash-tick">07e5b6d3</span></div>
+      <div class="node"><i></i><span class="kind-label">resume</span><span class="hash-tick">b51a90f7</span></div>
+    </div>
+  </div>
+
+  <p class="scroll-cue">scroll <span class="arr">↓</span></p>
+</header>
+
+<div class="marquee" aria-hidden="true">
+  <div class="marquee-track">
+    <span>commit <span class="sep">/</span> chain <span class="sep">/</span> wipe <span class="sep">/</span> resume <span class="sep">/</span> commit <span class="sep">/</span> chain <span class="sep">/</span> wipe <span class="sep">/</span> resume <span class="sep">/</span>&nbsp;</span>
+    <span>commit <span class="sep">/</span> chain <span class="sep">/</span> wipe <span class="sep">/</span> resume <span class="sep">/</span> commit <span class="sep">/</span> chain <span class="sep">/</span> wipe <span class="sep">/</span> resume <span class="sep">/</span>&nbsp;</span>
+  </div>
+</div>
+
+<section class="section">
+  <div class="inner">
+    <p class="kicker" data-reveal><b>( 01 )</b> first, the test</p>
+    <h2 data-reveal>What happened when I tested summaries against <em>packets</em></h2>
+    <p class="intro" data-reveal>September 2026. I wrote my predictions down first, then ran five handoff trials on work this project actually needed. One trial, the third, I threw out: I had already settled its open question in the same session, so it could not prove anything either way. In the other four, a person scored the continuation. The model doing the work never scored its own.</p>
+
+    <table class="results" data-reveal>
       <tr><th>Handoff method</th><th>Critical evidence kept</th><th>Score</th></tr>
-      <tr><td>Summary written by Agent A</td><td class="num">30%</td><td class="num">0.30</td></tr>
-      <tr><td>World packet, from the ledger</td><td class="num">100%</td><td class="num">1.00</td></tr>
+      <tr class="summary"><td class="method">Summary written by Agent A</td><td class="pct">30%</td><td class="score">0.30</td></tr>
+      <tr class="world-row"><td class="method">World packet, from the ledger</td><td class="pct"><em>100%</em></td><td class="score">1.00</td></tr>
     </table>
-    <p class="note">Small numbers, and the operator was me, so read the 1.00 the way you would read any founder-run test. What survives the caveats is narrower and, I think, more useful: the summary dropped evidence the packet kept, and it dropped the pieces that turned out to matter two steps later. The rubric and the trial notes, including the thrown-out one, are in the research folder of the repo.</p>
-  </section>
 
-  <section>
-    <p class="kicker">the demo</p>
-    <h2>Try a handoff</h2>
-    <p class="small">The job below is a diligence memo. It is invented, but the shape is not: a decision taken on a Tuesday, the letter it rests on, a rule the next person may not break, and work still open. Change any of the text. The table on the right fills in as entries are committed.</p>
+    <div class="bars" data-reveal aria-hidden="true">
+      <div class="bar summary"><i></i></div>
+      <div class="bar world-bar"><i></i></div>
+    </div>
+
+    <p class="note" data-reveal>Small numbers, and the operator was me, so read the 1.00 the way you would read any founder-run test. What survives the caveats is narrower and, I think, more useful: the summary dropped evidence the packet kept, and it dropped the pieces that turned out to matter two steps later. The rubric and the trial notes, including the thrown-out one, are in the research folder of the repo.</p>
+  </div>
+</section>
+
+<section class="demo-panel">
+  <div class="inner">
+    <p class="kicker" data-reveal><b>( 02 )</b> the demo</p>
+    <h2 data-reveal>Try a <em>handoff</em></h2>
+    <p class="demo-intro" data-reveal>The job below is a diligence memo. It is invented, but the shape is not: a decision taken on a Tuesday, the letter it rests on, a rule the next person may not break, and work still open. Change any of the text. The table on the right fills in as entries are committed.</p>
 
     <div class="grid">
       <div>
         <div class="step" id="stepA">
-          <h3><span class="no">01</span> Agent A writes it down before it stops</h3>
+          <span class="ghost" aria-hidden="true">01</span>
+          <h3><span class="no">01</span>Agent A writes it down before it stops</h3>
           <p>Not a recap written at the end. The record itself, entry by entry, while the work is happening.</p>
-          <label>The job</label>
+          <label for="objective">The job</label>
           <input type="text" id="objective" value="Write the investment memo on two data-center sites for Friday's committee">
-          <label>A decision, committed</label>
+          <label for="decision">A decision, committed</label>
           <input type="text" id="decision" value="Reject Site B: its power delivery slips to Q3 2028">
-          <label>The evidence for it</label>
+          <label for="evidence">The evidence for it</label>
           <textarea id="evidence">Utility letter, Nov 12: Site B is #41 in the interconnect queue, energization estimated Q3 2028. Site A is #9, estimated Q1 2027.</textarea>
-          <label>A rule for whoever continues</label>
+          <label for="constraint">A rule for whoever continues</label>
           <input type="text" id="constraint" value="Recommend no site without a signed utility letter on file">
-          <label>Work still open</label>
+          <label for="task">Work still open</label>
           <input type="text" id="task" value="Get Site A's executed interconnect agreement and confirm the 200 MW figure">
           <div>
             <button id="saveBtn">Commit to World</button>
             <button id="addExtra" class="ghost">Add a decision</button>
           </div>
-          <ul id="extraList" style="margin:8px 0; padding-left:18px; font-size:14.5px;"></ul>
+          <ul id="extraList"></ul>
           <p class="status" id="saveMsg">Nothing committed yet.</p>
         </div>
 
         <div class="step" id="stepB">
-          <h3><span class="no">02</span> Agent A closes the laptop</h3>
+          <span class="ghost" aria-hidden="true">02</span>
+          <h3><span class="no">02</span>Agent A closes the laptop</h3>
           <p>Session over, context gone. In production this happens because a chat ended, a run timed out, or someone switched models mid-task. Here it happens because you press the button.</p>
           <button id="leaveBtn" class="ghost" disabled>Wipe Agent A</button>
           <p class="status" id="leaveMsg">Agent A is still here.</p>
         </div>
 
         <div class="step" id="stepC">
-          <h3><span class="no">03</span> A second agent reads the ledger</h3>
+          <span class="ghost" aria-hidden="true">03</span>
+          <h3><span class="no">03</span>A second agent reads the ledger</h3>
           <p>It has not seen step 01. It gets the entries, checks the hashes, and says what it can continue.</p>
           <button id="resumeBtn" disabled>Read the ledger as Agent B</button>
           <div id="packet"></div>
@@ -154,7 +338,8 @@
         </div>
 
         <div class="step" id="stepD">
-          <h3><span class="no">04</span> Change an entry and see what happens</h3>
+          <span class="ghost" aria-hidden="true">04</span>
+          <h3><span class="no">04</span>Change an entry and see what happens</h3>
           <p>Flip the decision, the way a sloppy summary flips one by accident. Then verify.</p>
           <button id="tamperBtn" class="warn" disabled>Flip the decision</button>
           <button id="verifyBtn" class="ghost" disabled>Verify</button>
@@ -176,39 +361,40 @@
         <p class="note">Hashes are SHA-256, computed in this tab from three things: the hash before it, the kind of entry, and the text. The Python version does the same job server-side. Change one character in one entry and the check fails at that entry, which is the part Agent B actually depends on.</p>
       </div>
     </div>
-  </section>
+  </div>
+</section>
 
-  <section>
-    <p class="kicker">warts</p>
-    <h2>Known issues</h2>
+<section class="section">
+  <div class="inner">
+    <p class="kicker" data-reveal><b>( 03 )</b> warts</p>
+    <h2 data-reveal>Known <em>issues</em></h2>
     <ul class="issues">
-      <li>This page keeps the ledger in your browser's local storage. Clear site data and it is gone. The server version writes to disk and survives a restart.</li>
-      <li>The rule entry (the constraint) is stored here but not enforced. Enforcement is in the Python constraint engine. Porting it to this page is on the list, below two server bugs.</li>
-      <li>The demo hashes a simplified entry format, so the bytes differ from the server's. The chain property is the same. The bytes are not.</li>
-      <li>On a phone the ledger drops below the form instead of sitting beside it. Known. Fix pending.</li>
+      <li data-reveal>This page keeps the ledger in your browser's local storage. Clear site data and it is gone. The server version writes to disk and survives a restart.</li>
+      <li data-reveal style="--d:.08s">The rule entry (the constraint) is stored here but not enforced. Enforcement is in the Python constraint engine. Porting it to this page is on the list, below two server bugs.</li>
+      <li data-reveal style="--d:.16s">The demo hashes a simplified entry format, so the bytes differ from the server's. The chain property is the same. The bytes are not.</li>
     </ul>
-  </section>
+  </div>
+</section>
 
-  <footer>
-    <div class="cols">
-      <div>
-        <h4>what this page is</h4>
-        <p>One HTML file. No build step, nothing sent to a server, nothing tracked. It does the same four operations the real system does: commit, chain, wipe, resume.</p>
-        <h4>what it is not</h4>
-        <p>The product. The product is the Python service in the repo (app.py, the world package, an API, a constraint engine) with 2620 tests passing as of Dec 13, 2026.</p>
-      </div>
-      <div>
-        <h4>the code</h4>
-        <p><a href="https://github.com/RosarioM123/world">World on GitHub</a></p>
-        <p>If you find a case where the chain verifies and the record is still wrong, open an issue. That is the bug I care about.</p>
-        <h4>changelog</h4>
-        <p>Dec 3, 2026: this rewrite. The Nov 30 version read like a template, so the example job was replaced, the ledger put on screen, and the test results moved onto the page where they belong.<br>
-        Nov 30, 2026: first public version.</p>
-      </div>
+<footer>
+  <div class="cols">
+    <div>
+      <h4>what this page is</h4>
+      <p>One HTML file. No build step, nothing sent to a server, nothing tracked. It does the same four operations the real system does: commit, chain, wipe, resume.</p>
+      <h4>what it is not</h4>
+      <p>The product. The product is the Python service in the repo (app.py, the world package, an API, a constraint engine) with 2620 tests passing as of Dec 13, 2026.</p>
     </div>
-  </footer>
-
-</div>
+    <div>
+      <h4>the code</h4>
+      <p><a href="https://github.com/RosarioM123/world">World on GitHub</a></p>
+      <p>If you find a case where the chain verifies and the record is still wrong, open an issue. That is the bug I care about.</p>
+      <h4>changelog</h4>
+      <p>Dec 3, 2026: this rewrite. The Nov 30 version read like a template, so the example job was replaced, the ledger put on screen, and the test results moved onto the page where they belong.<br>
+      Nov 30, 2026: first public version.</p>
+    </div>
+  </div>
+  <p class="footer-word" aria-hidden="true">W<span class="o">o</span>rld<span class="fullstop">.</span></p>
+</footer>
 
 <script>
 "use strict";
@@ -379,6 +565,35 @@ function escapeHtml(s) {
       afterSave("Loaded the job you committed earlier in this browser.");
     }
   } catch (e) { /* fresh start */ }
+})();
+</script>
+<script>
+"use strict";
+// Design layer only: scroll reveals + hero hash ticker. Demo logic above is untouched.
+(function () {
+  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var els = document.querySelectorAll("[data-reveal]");
+  if (reduced || !("IntersectionObserver" in window)) {
+    els.forEach(function (el) { el.classList.add("in"); });
+  } else {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+      });
+    }, { threshold: 0.15, rootMargin: "0px 0px -6% 0px" });
+    els.forEach(function (el) { io.observe(el); });
+  }
+  if (!reduced) {
+    var ticks = document.querySelectorAll(".hash-tick");
+    var hex = "0123456789abcdef";
+    setInterval(function () {
+      ticks.forEach(function (t) {
+        var s = "";
+        for (var i = 0; i < 8; i++) s += hex[Math.floor(Math.random() * 16)];
+        t.textContent = s;
+      });
+    }, 1500);
+  }
 })();
 </script>
 </body>
