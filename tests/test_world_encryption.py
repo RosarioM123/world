@@ -116,8 +116,8 @@ def test_unreadable_without_key(tmp_path):
     w.update_encrypted(MASTER, {"secret": "s3cr3t"}, ["secret"])
     stored, _ = w.read()
     env = stored["secret"]
-    # New envelopes are v2 (length-prefixed MAC); v1 stays decryptable.
-    assert env["__enc"] == "world-enc-v2"
+    # New envelopes are v3 (normalized master); v2/v1 stay decryptable.
+    assert env["__enc"] == "world-enc-v3"
     # No key: the envelope is opaque base64; the secret is not recoverable
     # from the database bytes.
     blob = bytes.fromhex(_sql(w, "SELECT hex(state) FROM versions")[0][0]).decode(

@@ -51,7 +51,7 @@ def test_every_invariants_mutant_applies_and_parses():
         Path(__file__).resolve().parent.parent / "src" / "world" / "invariants.py"
     ).read_text(encoding="utf-8")
     mutants = enumerate_mutants(source)
-    assert len(mutants) == 118  # leading-zero lookup, Day 32 16:00
+    assert len(mutants) == 121  # immutable_fields no-path, Day 32 19:00
     baseline = ast.unparse(ast.parse(source)) + "\n"
     for mutant in mutants:
         mutated = apply_mutant(source, mutant)

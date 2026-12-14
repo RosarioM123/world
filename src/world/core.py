@@ -2916,10 +2916,12 @@ class World:
         """
         if not isinstance(signed_tip, dict):
             return False
-        try:
-            raw = _coerce_key_bytes(key)
-        except (TypeError, ValueError):
-            return False
+        if isinstance(key, memoryview):
+            try:
+                key.tobytes()
+            except ValueError:
+                return False
+        raw = _coerce_key_bytes(key)
         _require_optional_str(expected_kid, "expected_kid")
         if len(raw) < 16:
             # A short HMAC key is forgeable by brute force;
@@ -3020,6 +3022,11 @@ class World:
         """
         if not isinstance(signed_tip, dict):
             return False
+        if isinstance(public_key, memoryview):
+            try:
+                public_key.tobytes()
+            except ValueError:
+                return False
         pub = _require_bytes_like(public_key, "public_key")
         _require_optional_str(expected_kid, "expected_kid")
         if len(pub) != 32:

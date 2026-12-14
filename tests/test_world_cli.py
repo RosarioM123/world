@@ -695,7 +695,7 @@ def test_cli_serve_with_invariants_and_api_key(store, capsys, monkeypatch, tmp_p
         == 0
     )
     assert len(calls) == 1
-    with TestClient(calls[0]["app"]) as client:
+    with TestClient(calls[0]["app"], base_url="http://127.0.0.1") as client:
         assert client.post("/v1/update", json={"state": {"a": 1}}).status_code == 401
         good = {"X-API-Key": "secret"}
         r = client.post("/v1/update", json={"state": {"a": -1}}, headers=good)

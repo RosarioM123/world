@@ -206,7 +206,7 @@ def test_cli_serve_forwards_read_limit_and_body_cap(store, monkeypatch):
         == 0
     )
     assert len(calls) == 1
-    c = TestClient(calls[0]["app"])
+    c = TestClient(calls[0]["app"], base_url="http://127.0.0.1")
     assert c.get("/v1/state").status_code == 200
     assert c.get("/v1/state").status_code == 200
     assert c.get("/v1/state").status_code == 429
