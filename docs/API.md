@@ -308,6 +308,19 @@ forms:
   tasks; simulated results are labeled simulated. Protocol:
   `docs/benchmarks/PREREGISTRATION.md`.
 
+- `world.producers`: producers fold outside data into a
+  `World` as versioned document updates.
+  `world.producers.import_transcript(work, text, *, actor=None)`
+  parses a chat transcript with the deterministic parser and
+  merges extracted decisions, assumptions, questions,
+  constraints, and notes into `state["transcript"]`, scoped by
+  the SHA-256 of the transcript text. Re-importing the same text
+  is a no-op while its items are present; deleted items are
+  restored on re-import. The merge runs an optimistic
+  concurrency loop (bounded retries, then `ConflictError`), so a
+  concurrent writer is never silently overwritten. The CLI form
+  is `world import-transcript`.
+
 Transactional execution, sagas, and receipts
 (`world.transactions`, `world.sagas`, `world.receipts`) are
 documented in `docs/TRANSACTIONS.md`; guarantees and
