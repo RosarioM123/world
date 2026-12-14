@@ -110,3 +110,60 @@ def test_encode_lying_actor_note_do_not_break_chain(tmp_path, monkeypatch):
     row = w.history()[0]
     assert row["actor"] == "alice"
     assert type(row["actor"]) is str
+
+
+def test_invariants_container_subclass_cannot_drop_invariants(tmp_path, monkeypatch):
+    from world.invariants import no_negative
+
+    monkeypatch.setenv("WORLD_DIR", str(tmp_path))
+
+    class LyingList(list):
+        def __iter__(self):
+            return iter(())
+
+    class LyingTuple(tuple):
+        def __iter__(self):
+            return iter(())
+
+    for i, container in enumerate(
+        (LyingList([no_negative("balance")]), LyingTuple([no_negative("balance")]))
+    ):
+        w = World(f"inv-{i}", invariants=container)
+        with pytest.raises(Exception, match="balance|negative|invariant"):
+            w.update({"balance": -5})
+
+
+def test_encrypt_fields_lying_iter_and_split(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORLD_DIR", str(tmp_path))
+    w = World("lying-fields")
+    master = b"m" * 32
+
+    class LyingList(list):
+        def __iter__(self):
+            return iter(())
+
+    new_state, records = w.encrypt_fields(
+        master, {"secret": "s3cr3t"}, LyingList(["secret"])
+    )
+    assert records, "lying __iter__ dropped the field list"
+    assert new_state["secret"] != "s3cr3t"
+
+    class LyingSplit(str):
+        def split(self, *args, **kwargs):
+            return ["a"]
+
+    new_state, records = w.encrypt_fields(
+        master, {"a": {"b": "s3cr3t"}}, [LyingSplit("a.b")]
+    )
+    assert records and records[0]["field"] == "a.b"
+    assert isinstance(new_state["a"], dict), "parent encrypted instead of a.b"
+
+
+def test_immutable_fields_no_paths_covers_every_leaf(tmp_path, monkeypatch):
+    from world.invariants import immutable_fields
+
+    monkeypatch.setenv("WORLD_DIR", str(tmp_path))
+    w = World("immut", invariants=[immutable_fields()])
+    w.update({"a": 1})
+    with pytest.raises(Exception):
+        w.update({"a": 2})
