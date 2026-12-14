@@ -354,7 +354,7 @@ body is refused with 413).
 
 ## HTTP API: `world.server.create_app`
 
-`create_app(name: str, *, dir: str | None = None, invariants: list[Invariant] | tuple[Invariant, ...] = (), api_key: str | None = None, write_limit_per_min: int = 60, read_limit_per_min: int = 300, max_body_bytes: int = 1048576, trust_forwarded_for: bool = False, allow_unauthenticated_writes: bool = False, actor: str | None = None) -> FastAPI`
+`create_app(name: str, *, dir: str | None = None, invariants: list[Invariant] | tuple[Invariant, ...] = (), api_key: str | None = None, write_limit_per_min: int = 60, read_limit_per_min: int = 300, max_body_bytes: int = 1048576, trust_forwarded_for: bool = False, allow_unauthenticated_writes: bool = False, actor: str | None = None, allowed_hosts: list[str] | tuple[str, ...] | None = None) -> FastAPI`
 
 Routes: `GET /health`, `GET /v1/state`, `POST /v1/update`,
 `POST /v1/checkpoint`, `POST /v1/resume`, `GET /v1/history`,
@@ -373,3 +373,14 @@ client error; reads over
 `read_limit_per_min` return 429 with `Retry-After: 60`. Every
 401 and 429 is logged with the client IP and route path. Run with
 `world serve <name> [--host 127.0.0.1] [--port 8000]`.
+`allowed_hosts` is a DNS-rebinding guard: when set, requests whose
+Host header (port stripped, case-insensitive) is not in the list
+get 403 `forbidden_host`, except `GET /health`. `world serve`
+derives it automatically: loopback names for a loopback bind, the
+bind host plus loopback names otherwise, and no allowlist for an
+explicit wildcard bind (`0.0.0.0`/`::`); `--allowed-host` overrides.
+Empty `--host`, `--api-key`, and `--invariants` values are refused
+at startup instead of silently widening the bind or dropping the
+key. Field-encryption envelopes are `world-enc-v3` (master key
+hashed before subkey derivation, so zero-padded key variants are
+not equivalent); v2 and v1 envelopes still decrypt.
