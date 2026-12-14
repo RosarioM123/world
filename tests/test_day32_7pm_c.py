@@ -82,7 +82,5 @@ def test_freshness_dangling_source_triggers():
             )
         ],
     )
-    triggers = reverification_triggers(
-        state, now=datetime(2026, 12, 13, 1, tzinfo=UTC)
-    )
+    triggers = reverification_triggers(state, now=datetime(2026, 12, 13, 1, tzinfo=UTC))
     assert triggers and "source" in triggers[0]["reason"]

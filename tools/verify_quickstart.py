@@ -53,10 +53,12 @@ def build_steps(venv_python: Path, venv_bin: Path, workdir: Path) -> list[Step]:
             [
                 py,
                 "-c",
-                "import world, importlib.metadata as m; "
-                "print('world-engine', m.version('world-engine')); "
-                "print('exports', len([n for n in dir(world) "
-                "if not n.startswith('_')]))",
+                (
+                    "import world, importlib.metadata as m; "
+                    "print('world-engine', m.version('world-engine')); "
+                    "print('exports', len([n for n in dir(world) "
+                    "if not n.startswith('_')]))"
+                ),
             ],
             ("world-engine ", "exports "),
         ),
@@ -93,7 +95,13 @@ def build_steps(venv_python: Path, venv_bin: Path, workdir: Path) -> list[Step]:
 def run_step(step: Step, cwd: Path, env: dict[str, str]) -> tuple[bool, float, str]:
     start = time.monotonic()
     proc = subprocess.run(
-        step.argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=600
+        step.argv,
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
     )
     elapsed = time.monotonic() - start
     out = proc.stdout + proc.stderr

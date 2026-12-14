@@ -133,9 +133,7 @@ class WorldCheckpointSaver(BaseCheckpointSaver):
             ("new_versions", new_versions),
         ):
             if not isinstance(mapping, dict):
-                raise TypeError(
-                    f"{label} must be a dict, got {type(mapping).__name__}"
-                )
+                raise TypeError(f"{label} must be a dict, got {type(mapping).__name__}")
         return self._inner.put(
             config,
             self._encode_checkpoint(checkpoint),
@@ -189,9 +187,7 @@ class WorldCheckpointSaver(BaseCheckpointSaver):
         self._inner.prune(list(thread_ids), strategy=strategy)
 
     def delete_for_runs(self, run_ids: Sequence[str]) -> None:
-        if isinstance(run_ids, (str, bytes)) or not isinstance(
-            run_ids, (list, tuple)
-        ):
+        if isinstance(run_ids, (str, bytes)) or not isinstance(run_ids, (list, tuple)):
             raise TypeError("run_ids must be a list of run ids")
         self._inner.delete_for_runs(list(run_ids))
 

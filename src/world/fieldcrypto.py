@@ -80,7 +80,9 @@ def _subkey(master_key: bytes, label: bytes, *, legacy: bool = False) -> bytes:
     return hmac.new(master, label, hashlib.sha256).digest()
 
 
-def _mac_input(nonce: bytes, ct: bytes, aad: bytes, version: bytes = b"world-enc-v3") -> bytes:
+def _mac_input(
+    nonce: bytes, ct: bytes, aad: bytes, version: bytes = b"world-enc-v3"
+) -> bytes:
     """Length-prefixed MAC input: field boundaries are unambiguous."""
     out = bytearray(version)
     for part in (nonce, ct, aad):

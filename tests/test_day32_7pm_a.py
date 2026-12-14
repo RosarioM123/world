@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class _LyingEncode(str):
-    def encode(self, *args, **kwargs):  # noqa: D102
+    def encode(self, *args, **kwargs):
         return b"clean"
 
 
@@ -67,7 +67,7 @@ def test_legacy_v2_envelope_still_decrypts():
     for part in (nonce, ct, b"aad"):
         mac_data += len(part).to_bytes(8, "big") + part
     tag = hmac_mod.new(k_mac, bytes(mac_data), hashlib.sha256).digest()
-    b64 = lambda b: base64.b64encode(b).decode("ascii")  # noqa: E731
+    b64 = lambda b: base64.b64encode(b).decode("ascii")
     env = {"__enc": "world-enc-v2", "nonce": b64(nonce), "ct": b64(ct), "tag": b64(tag)}
     assert fieldcrypto.decrypt(master, env, b"aad") == plain
     assert fieldcrypto.is_envelope(env)
@@ -82,6 +82,7 @@ def _serve(argv, tmp_path):
             capture_output=True,
             text=True,
             timeout=15,
+            check=False,
             env=env,
             cwd=ROOT,
         )
@@ -165,7 +166,9 @@ def test_immutable_fields_no_paths_covers_every_leaf(tmp_path, monkeypatch):
     monkeypatch.setenv("WORLD_DIR", str(tmp_path))
     w = World("immut", invariants=[immutable_fields()])
     w.update({"a": 1})
-    with pytest.raises(Exception):
+    from world import InvariantViolation
+
+    with pytest.raises(InvariantViolation):
         w.update({"a": 2})
 
 

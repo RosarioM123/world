@@ -1,9 +1,6 @@
 """Day 32 19:00 probe A CLI regressions."""
 
-import json
 import sys
-
-import pytest
 
 from world.cli import main
 
@@ -27,14 +24,21 @@ def test_import_accepts_u2028_inside_string(tmp_path, monkeypatch):
     src = World("src", dir=tmp_path / "worlds")
     src.update({"x": "a\u2028b"}, actor="alice")
     export = tmp_path / "export.jsonl"
-    assert main(["--dir", str(tmp_path / "worlds"), "export", "src", "--file", str(export)]) == 0
+    assert (
+        main(
+            ["--dir", str(tmp_path / "worlds"), "export", "src", "--file", str(export)]
+        )
+        == 0
+    )
     text = export.read_text(encoding="utf-8")
     # Rewrite the state string unescaped, as an external producer
     # with ensure_ascii=False would emit it.
     text = text.replace("a\\u2028b", "a\u2028b")
     export.write_text(text, encoding="utf-8")
     assert (
-        main(["--dir", str(tmp_path / "worlds"), "import", "dst", "--file", str(export)])
+        main(
+            ["--dir", str(tmp_path / "worlds"), "import", "dst", "--file", str(export)]
+        )
         == 0
     )
     assert World("dst", dir=tmp_path / "worlds").state() == {"x": "a\u2028b"}

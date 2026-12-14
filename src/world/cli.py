@@ -1324,7 +1324,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         raise ValueError("--api-key must not be empty; omit it for no key")
     if args.invariants is not None and args.invariants == "":
         raise ValueError("--invariants must not be empty; omit it for none")
-    for host in getattr(args, 'allowed_host', None) or []:
+    for host in getattr(args, "allowed_host", None) or []:
         if not host.strip():
             raise ValueError("--allowed-host must not be empty")
     invariants = _load_invariants(args.invariants) if args.invariants else []

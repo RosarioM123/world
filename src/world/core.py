@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import hmac
+import itertools
 import json
 import math
 import os
@@ -3381,7 +3382,7 @@ class World:
         # has an overlapping adjacent pair between them. The
         # pairwise check was quadratic (8000 fields, 9.5 s).
         split_fields = sorted(field.split(".") for field in field_list)
-        for parts, other in zip(split_fields, split_fields[1:], strict=False):
+        for parts, other in itertools.pairwise(split_fields):
             n = min(len(parts), len(other))
             if parts[:n] == other[:n]:
                 raise ValueError(

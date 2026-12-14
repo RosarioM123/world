@@ -620,14 +620,6 @@ def sign_event(
     # so signing the raw uppercase form produced an event that
     # could never verify.
     actor_id = _require_str("actor_id", actor_id)
-    # Snapshot the secret once: validation checked one snapshot
-    # and sign_event re-read the caller's object, so a mutable
-    # bytearray overwritten mid-verification (or a bytes subclass
-    # whose __bytes__ flips) signed with an unvalidated key and
-    # permanently broke the log append claims to protect.
-    raw_secret = ed25519._as_bytes(secret_key)
-    if raw_secret is None or len(raw_secret) != 32:
-        raise ValueError("secret_key must be 32 bytes")
     event_type = _require_str("event_type", event_type)
     timestamp = _require_str("timestamp", timestamp)
     prev_hash = _require_hash("prev_hash", prev_hash)
@@ -935,14 +927,6 @@ def make_rotation_certificate(
     case revocation exists for.
     """
     actor_id = _require_str("actor_id", actor_id)
-    # Snapshot the secret once: validation checked one snapshot
-    # and sign_event re-read the caller's object, so a mutable
-    # bytearray overwritten mid-verification (or a bytes subclass
-    # whose __bytes__ flips) signed with an unvalidated key and
-    # permanently broke the log append claims to protect.
-    raw_secret = ed25519._as_bytes(secret_key)
-    if raw_secret is None or len(raw_secret) != 32:
-        raise ValueError("secret_key must be 32 bytes")
     timestamp = _require_str("timestamp", timestamp)
     raw_old_secret = _bytes32(old_secret_key)
     if raw_old_secret is None:

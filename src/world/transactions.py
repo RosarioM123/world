@@ -655,8 +655,7 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
     receipt = record.get("receipt")
     history = record.get("history") if isinstance(record.get("history"), list) else []
     reached_outcome = any(
-        isinstance(entry, dict)
-        and entry.get("to") in (OBSERVED, VERIFIED, COMMITTED)
+        isinstance(entry, dict) and entry.get("to") in (OBSERVED, VERIFIED, COMMITTED)
         for entry in history
     )
     if reached_outcome and receipt is None:
@@ -664,9 +663,7 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
         # record claims the action may not have happened, and
         # authorize/begin/abort reopened duplicate execution or
         # recorded a completed action as never happened.
-        problems.append(
-            "history reached an outcome status but the receipt is missing"
-        )
+        problems.append("history reached an outcome status but the receipt is missing")
     if status in (OBSERVED, VERIFIED, COMMITTED) or (
         status in (NEEDS_REVIEW, EXECUTING) and receipt is not None
     ):

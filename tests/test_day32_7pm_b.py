@@ -21,18 +21,26 @@ def _plant_receipts_db(path, ddl, encoding=None):
 @pytest.mark.parametrize(
     "ddl",
     [
-        "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY ON\n"
-        "CONFLICT REPLACE NOT NULL, receipt_json TEXT NOT NULL, "
-        "recorded_at REAL NOT NULL)",
-        "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY "
-        "ON/**/CONFLICT/**/IGNORE NOT NULL, receipt_json TEXT NOT NULL, "
-        "recorded_at REAL NOT NULL)",
-        "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY NOT NULL, "
-        "receipt_json TEXT NOT NULL, recorded_at REAL NOT NULL) "
-        "WITHOUT/**/ROWID",
-        "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY NOT NULL "
-        "COLLATE/**/NOCASE, receipt_json TEXT NOT NULL, "
-        "recorded_at REAL NOT NULL)",
+        (
+            "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY ON\n"
+            "CONFLICT REPLACE NOT NULL, receipt_json TEXT NOT NULL, "
+            "recorded_at REAL NOT NULL)"
+        ),
+        (
+            "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY "
+            "ON/**/CONFLICT/**/IGNORE NOT NULL, receipt_json TEXT NOT NULL, "
+            "recorded_at REAL NOT NULL)"
+        ),
+        (
+            "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY NOT NULL, "
+            "receipt_json TEXT NOT NULL, recorded_at REAL NOT NULL) "
+            "WITHOUT/**/ROWID"
+        ),
+        (
+            "CREATE TABLE receipts (idempotency_key TEXT PRIMARY KEY NOT NULL "
+            "COLLATE/**/NOCASE, receipt_json TEXT NOT NULL, "
+            "recorded_at REAL NOT NULL)"
+        ),
     ],
 )
 def test_receipt_store_rejects_ddl_spelling_variants(tmp_path, ddl):
@@ -96,8 +104,9 @@ def _plant(w, mutate):
     doc, version = w.read()
     record = doc[tx.TX_KEY]["t1"]
     mutate(record)
-    w.update(doc, actor="mallory", expected_version=version,
-             _allow_reserved={tx.TX_KEY})
+    w.update(
+        doc, actor="mallory", expected_version=version, _allow_reserved={tx.TX_KEY}
+    )
 
 
 def test_receipt_removed_after_observed_blocks_reexecution(tmp_path):
@@ -119,9 +128,7 @@ def test_executing_foreign_receipt_refused_in_place(tmp_path):
     _executing(w)
     _plant(
         w,
-        lambda r: r.update(
-            receipt={"idempotency_key": "foreign", "status": "done"}
-        ),
+        lambda r: r.update(receipt={"idempotency_key": "foreign", "status": "done"}),
     )
     with pytest.raises(tx.TransactionError):
         tx.reconcile(w, "t1", lambda k: None, actor="a")
@@ -173,10 +180,18 @@ def test_recovered_step_not_exempt_when_saga_terminally_failed(tmp_path):
 
     w = World("saga", dir=str(tmp_path))
     steps = [
-        {"tx_id": "A", "kind": "ka", "payload": {},
-         "compensation": {"kind": "ua", "payload": {}}},
-        {"tx_id": "B", "kind": "kb", "payload": {},
-         "compensation": {"kind": "ub", "payload": {}}},
+        {
+            "tx_id": "A",
+            "kind": "ka",
+            "payload": {},
+            "compensation": {"kind": "ua", "payload": {}},
+        },
+        {
+            "tx_id": "B",
+            "kind": "kb",
+            "payload": {},
+            "compensation": {"kind": "ub", "payload": {}},
+        },
         {"tx_id": "C", "kind": "kc", "payload": {}, "compensation": None},
     ]
     sagas.create_saga(w, "s1", steps, actor="a")
