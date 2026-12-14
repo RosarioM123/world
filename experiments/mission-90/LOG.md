@@ -2845,3 +2845,11 @@ freshness 32/40, benchmarks 28/40. Three probes confirmed
 attestation, receipt poisoning, stale saga plan, prune orphan
 resurrection, serde collision, dangling source, and more).
 Suite 2526 to 2583.
+
+Day 32 19:00 super hard (T9 showcase/adoption): doc-surface
+guards, fresh-venv quickstart verification recorded, Host
+allowlist, envelope v3, encrypt overlap quadratic fixed.
+Three probes, 25-plus bugs fixed test-first. Suite 2583 to
+2620. Remote had Rosario's World-naming and repo-rename
+commits; integrated tree-identical, rebased, replay-pushed,
+remote tip 8b96e98 tree-verified.
