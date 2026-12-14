@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "world-engine"
 dynamic = ["version"]
-description = "WORLD: canonical, durable state for AI-agent work — a named JSON document with judged, hash-chained versions that survives handoffs between sessions, processes, and models."
+description = "WORLD: canonical, durable state for AI-agent work: a named JSON document with judged, hash-chained versions that survives handoffs between sessions, processes, and models."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

@@ -2,7 +2,7 @@
 
 A :class:`World` is a named, durable unit of work. State is an opaque JSON
 document; every proposed change is judged by optional invariants, and every
-verdict — COMMITTED or REJECTED — is appended to a hash-chained log, so even
+verdict, COMMITTED or REJECTED, is appended to a hash-chained log, so even
 rejected attempts are evidence.
 
 Handles are stateless: every read hits the database, so two processes
@@ -1833,7 +1833,7 @@ class World:
         key with a different payload raises :class:`ConflictError`
         instead of silently returning the original seq as if the new
         payload had committed. Every proposal is judged first, so a rejected
-        attempt is always recorded even when its key was seen before — a
+        attempt is always recorded even when its key was seen before; a
         repeated key can never mask a rejection from the audit trail.
 
         The ``expected_version`` check is re-validated inside the write
