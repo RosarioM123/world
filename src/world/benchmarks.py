@@ -620,7 +620,19 @@ def bootstrap_mean_ci(
     alpha = (1.0 - confidence) / 2.0
     lo = means[min(resamples - 1, int(alpha * resamples))]
     hi = means[min(resamples - 1, int((1.0 - alpha) * resamples))]
-    return (round(lo, 12), round(hi, 12))
+    return _round_ci_outward(lo, hi)
+
+
+def _round_ci_outward(lo: float, hi: float) -> tuple[float, float]:
+    """Round a CI to 12 decimals without shrinking it.
+
+    Plain round() collapsed near-constant samples: the interval
+    for [0.1234567890123, 0.1234567890124] rounded to a point
+    below the mean, and ci_degenerate then mislabeled a
+    non-constant sample. Floor the low end, ceil the high end.
+    """
+    scale = 10**12
+    return (math.floor(lo * scale) / scale, math.ceil(hi * scale) / scale)
 
 
 def _clean_paired_scores(a: list[float], b: list[float]) -> list[float]:
@@ -697,7 +709,7 @@ def paired_bootstrap_diff(
     alpha = (1.0 - confidence) / 2.0
     lo = means[min(resamples - 1, int(alpha * resamples))]
     hi = means[min(resamples - 1, int((1.0 - alpha) * resamples))]
-    return (round(lo, 12), round(hi, 12))
+    return _round_ci_outward(lo, hi)
 
 
 def sign_flip_permutation_p(
