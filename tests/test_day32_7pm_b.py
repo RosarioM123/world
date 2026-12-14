@@ -166,3 +166,47 @@ def test_append_event_signs_with_validated_secret_snapshot(tmp_path):
     )
     report = verify_chain(load_events(w), registry)
     assert report.ok, report.failures
+
+
+def test_recovered_step_not_exempt_when_saga_terminally_failed(tmp_path):
+    from world import sagas
+
+    w = World("saga", dir=str(tmp_path))
+    steps = [
+        {"tx_id": "A", "kind": "ka", "payload": {},
+         "compensation": {"kind": "ua", "payload": {}}},
+        {"tx_id": "B", "kind": "kb", "payload": {},
+         "compensation": {"kind": "ub", "payload": {}}},
+        {"tx_id": "C", "kind": "kc", "payload": {}, "compensation": None},
+    ]
+    sagas.create_saga(w, "s1", steps, actor="a")
+
+    def complete(tx_id):
+        tx.authorize(w, tx_id, actor="a")
+        key = tx.begin_execution(w, tx_id, actor="a")
+        tx.record_observation(
+            w, tx_id, {"idempotency_key": key, "status": "done"}, actor="a"
+        )
+        tx.verify(w, tx_id, lambda r, p: True, actor="a")
+        tx.commit(w, tx_id, actor="a")
+
+    complete("A")
+    # B executes, verification fails: needs_review with receipt.
+    tx.authorize(w, "B", actor="a")
+    key_b = tx.begin_execution(w, "B", actor="a")
+    tx.record_observation(
+        w, "B", {"idempotency_key": key_b, "status": "done"}, actor="a"
+    )
+    tx.verify(w, "B", lambda r, p: False, actor="a")
+    tx.abort(w, "C", actor="a")
+    created = sagas.begin_compensation(w, "s1", actor="a")
+    assert "A:compensate" in created
+    complete("A:compensate")
+    # B then recovers and commits. C is terminally aborted, so
+    # the saga failed: B's executed work still needs undoing.
+    tx.verify(w, "B", lambda r, p: True, actor="a")
+    tx.commit(w, "B", actor="a")
+    status = sagas.saga_status(w, "s1")
+    assert status["overall"] != "compensated", status
+    plan = sagas.plan_compensation(w, "s1")
+    assert any(e["for_tx_id"] == "B" for e in plan["plan"]), plan
