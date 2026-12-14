@@ -182,8 +182,9 @@ def _plain_registry(registry: ActorRegistry) -> ActorRegistry:
     # crashed verify_chain/save_registry with a raw RuntimeError
     # (dictionary changed size during iteration).
     lock = vars(registry).get("_lock")
-    snapshot = list(dict.values(actors)) if lock is None else None
-    if lock is not None:
+    if lock is None:
+        snapshot = list(dict.values(actors))
+    else:
         with lock:
             snapshot = list(dict.values(actors))
     for actor in snapshot:
