@@ -1,0 +1,49 @@
+"""Day 32 19:00 probe C regressions (adapters/saver/handoff)."""
+
+import pytest
+
+from world import World
+
+
+def _saver(tmp_path):
+    pytest.importorskip("langgraph")
+    from world.langgraph_saver import WorldCheckpointSaver
+
+    return WorldCheckpointSaver(World("saver", dir=tmp_path))
+
+
+def _cfg(thread="abc", checkpoint_id="cp1"):
+    return {"configurable": {"thread_id": thread, "checkpoint_id": checkpoint_id}}
+
+
+def test_saver_prune_rejects_bare_string(tmp_path):
+    saver = _saver(tmp_path)
+    with pytest.raises(TypeError):
+        saver.prune("abc")
+    with pytest.raises(TypeError):
+        saver.delete_for_runs("abc")
+
+
+def test_saver_put_writes_rejects_dict_and_string_writes(tmp_path):
+    saver = _saver(tmp_path)
+    saver.put(_cfg(), {"id": "cp1", "channel_values": {}}, {}, {})
+    with pytest.raises(TypeError):
+        saver.put_writes(_cfg(), [{"chanA": 1, "chanB": 2}], "task1")
+    with pytest.raises(TypeError):
+        saver.put_writes(_cfg(), ["xy"], "task1")
+    with pytest.raises(TypeError):
+        saver.put_writes(_cfg(), "xy", "task1")
+
+
+def test_saver_list_validates_eagerly(tmp_path):
+    saver = _saver(tmp_path)
+    with pytest.raises((TypeError, ValueError)):
+        saver.list(None, limit=-1)
+
+
+def test_saver_put_rejects_non_dict_metadata_and_checkpoint(tmp_path):
+    saver = _saver(tmp_path)
+    with pytest.raises(TypeError):
+        saver.put(_cfg(), {"id": "cp1"}, [("source", "input")], {})
+    with pytest.raises(TypeError):
+        saver.put(_cfg(), [("id", "cp1")], {}, {})
