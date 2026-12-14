@@ -167,3 +167,39 @@ def test_immutable_fields_no_paths_covers_every_leaf(tmp_path, monkeypatch):
     w.update({"a": 1})
     with pytest.raises(Exception):
         w.update({"a": 2})
+
+
+def test_allowed_hosts_rejects_dns_rebinding_host(tmp_path):
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+
+    app = create_app(
+        "srv",
+        dir=str(tmp_path),
+        allow_unauthenticated_writes=True,
+        allowed_hosts=["127.0.0.1", "localhost"],
+    )
+    c = TestClient(app)
+    evil = {"host": "evil.example"}
+    assert c.get("/v1/state", headers=evil).status_code == 403
+    r = c.post("/v1/update", json={"state": {"a": 1}}, headers=evil)
+    assert r.status_code == 403
+    assert c.get("/v1/state", headers={"host": "localhost:8000"}).status_code == 200
+    assert c.get("/v1/state", headers={"host": "127.0.0.1"}).status_code == 200
+    # Health stays reachable for local probes regardless of Host.
+    assert c.get("/health", headers=evil).status_code == 200
+
+
+def test_allowed_hosts_validation(tmp_path):
+    pytest.importorskip("fastapi")
+    from world.server import create_app
+
+    with pytest.raises((TypeError, ValueError)):
+        create_app("srv", dir=str(tmp_path), allowed_hosts="localhost")
+    with pytest.raises((TypeError, ValueError)):
+        create_app("srv", dir=str(tmp_path), allowed_hosts=[""])
+    with pytest.raises((TypeError, ValueError)):
+        create_app("srv", dir=str(tmp_path), allowed_hosts=[])
