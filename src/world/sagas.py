@@ -875,6 +875,18 @@ def _recovered_after_compensation(
     """
     if record.get("status") != tx.COMMITTED:
         return False
+    # The exemption is for a saga that resolved. If another step
+    # is terminally failed (aborted, or needs_review), the saga
+    # failed and this step's executed work still needs undoing;
+    # exempting it reported compensated with executed work
+    # standing and no API path left to undo it.
+    records = _step_records(world, saga)
+    if any(
+        other["tx_id"] != step["tx_id"]
+        and records[other["tx_id"]].get("status") in _FAILED
+        for other in saga["steps"]
+    ):
+        return False
     history = record.get("history", [])
     if not any(
         isinstance(entry, dict) and entry.get("to") in _FAILED for entry in history

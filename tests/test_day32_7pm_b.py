@@ -202,6 +202,8 @@ def test_recovered_step_not_exempt_when_saga_terminally_failed(tmp_path):
     created = sagas.begin_compensation(w, "s1", actor="a")
     assert "A:compensate" in created
     complete("A:compensate")
+    if "B:compensate" in created:
+        tx.abort(w, "B:compensate", actor="a")
     # B then recovers and commits. C is terminally aborted, so
     # the saga failed: B's executed work still needs undoing.
     tx.verify(w, "B", lambda r, p: True, actor="a")
