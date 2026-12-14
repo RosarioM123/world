@@ -3331,16 +3331,19 @@ class World:
         # cannot round-trip: encrypting "a" after "a.b" wraps the
         # inner envelope, and decryption stops at the outer one,
         # leaving ciphertext where plaintext belongs. Reject cleanly.
-        split_fields = [field.split(".") for field in field_list]
-        for i, parts in enumerate(split_fields):
-            for other in split_fields[i + 1 :]:
-                n = min(len(parts), len(other))
-                if parts[:n] == other[:n]:
-                    raise ValueError(
-                        "overlapping field paths cannot be encrypted "
-                        f"together: {'.'.join(parts)!r} and "
-                        f"{'.'.join(other)!r}"
-                    )
+        # Sorted adjacency suffices: in lexicographic order of
+        # split paths, any ancestor/descendant or duplicate pair
+        # has an overlapping adjacent pair between them. The
+        # pairwise check was quadratic (8000 fields, 9.5 s).
+        split_fields = sorted(field.split(".") for field in field_list)
+        for parts, other in zip(split_fields, split_fields[1:], strict=False):
+            n = min(len(parts), len(other))
+            if parts[:n] == other[:n]:
+                raise ValueError(
+                    "overlapping field paths cannot be encrypted "
+                    f"together: {'.'.join(parts)!r} and "
+                    f"{'.'.join(other)!r}"
+                )
         new_state = _deepcopy_unshared(state)
         records: list[dict[str, Any]] = []
         for field in field_list:
