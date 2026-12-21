@@ -31,7 +31,7 @@ Repository = "https://github.com/RosarioM123/world-workstate-infrastructure.git"
 
 [project.optional-dependencies]
 server = [
-    "fastapi==0.141.1",
+    "fastapi==0.165.0",
     "uvicorn==0.53.0",
 ]
 # Real-framework conformance (T6, 2026-12-13): pinned to the
@@ -48,7 +48,7 @@ test = [
     "hypothesis==6.168.0",
     "httpx==0.28.1",
     # fastapi mirrors the `server` extra: the server tests need it.
-    "fastapi==0.141.1",
+    "fastapi==0.165.0",
 ]
 
 # src layout: the kernel is src/world/ (the persistent work-state
