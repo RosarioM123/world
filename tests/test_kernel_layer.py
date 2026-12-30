@@ -1,0 +1,169 @@
+"""Bao-inspired kernel layer: routing, contracts, bitemporal memory."""
+
+import sqlite3
+
+import pytest
+
+from world.contracts import ContractGate, LockedSpec, TestContract
+from world.memory import MemoryStore, quantize_embedding
+from world.routing import ModelTier, NoRouteError, Router, TaskProfile
+
+# -- routing ----------------------------------------------------------
+
+
+def test_router_picks_cheapest_eligible_by_default():
+    decision = Router().route(TaskProfile(min_capability=50))
+    assert decision.tier.name == "small-fast"
+    assert decision.rejected == {}
+
+
+def test_router_capability_bar_forces_frontier():
+    decision = Router().route(TaskProfile(min_capability=90))
+    assert decision.tier.name == "frontier"
+    assert "capability" in decision.rejected["small-fast"]
+
+
+def test_router_latency_weight_and_hard_cap():
+    fast = Router().route(TaskProfile(min_capability=50, latency_weight=1.0))
+    assert fast.tier.name == "small-fast"
+    capped = Router().route(TaskProfile(min_capability=50, max_latency_ms=1000))
+    assert capped.tier.name == "small-fast"
+    assert "p50" in capped.rejected["mid"]
+
+
+def test_router_no_route_raises_with_reasons():
+    with pytest.raises(NoRouteError):
+        Router().route(TaskProfile(min_capability=99))
+
+
+def test_escalation_ladder_is_cheapest_first():
+    ladder = Router().escalation_ladder(TaskProfile(min_capability=70))
+    assert [t.name for t in ladder] == ["mid", "frontier"]
+
+
+def test_router_custom_tiers_and_cost_math():
+    tier = ModelTier("x", 1.0, 2.0, 100, 10)
+    assert tier.estimate_cost(1000, 1000) == 3.0
+    assert Router((tier,)).route(TaskProfile()).tier is tier
+
+
+# -- contracts --------------------------------------------------------
+
+
+def _spec() -> LockedSpec:
+    return LockedSpec(
+        "s1",
+        "Build the thing",
+        ("does X",),
+        (TestContract("test_x", "pytest -k x"), TestContract("test_y", "pytest -k y")),
+    ).lock()
+
+
+def test_locked_spec_hash_detects_edits():
+    spec = _spec()
+    assert spec.is_locked_and_intact
+    edited = LockedSpec(
+        spec.spec_id, spec.title, ("does X and Z",),
+        spec.acceptance_tests, spec.content_hash,
+    )
+    assert not edited.is_locked_and_intact
+
+
+def test_gate_requires_red_then_green():
+    spec, gate = _spec(), ContractGate()
+    assert gate.check_red(spec, {"test_x": False, "test_y": False}).accepted
+    assert not gate.check_red(spec, {"test_x": True, "test_y": False}).accepted
+    assert not gate.check_red(spec, {"test_x": False}).accepted  # not run
+    green = gate.check_green(
+        spec, {"test_x": True, "test_y": True},
+        builder_spec_hash=spec.content_hash,
+    )
+    assert green.accepted
+    assert not gate.check_green(
+        spec, {"test_x": True, "test_y": False},
+        builder_spec_hash=spec.content_hash,
+    ).accepted
+    assert not gate.check_green(
+        spec, {"test_x": True, "test_y": True}, builder_spec_hash="0" * 64
+    ).accepted
+
+
+def test_lock_requires_tests():
+    with pytest.raises(ValueError):
+        LockedSpec("s", "t", (), ()).lock()
+
+
+# -- memory -----------------------------------------------------------
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = 1_000.0
+
+    def __call__(self) -> float:
+        self.t += 10.0
+        return self.t
+
+
+def test_supersession_at_write_and_bitemporal_recall(tmp_path):
+    clock = Clock()
+    store = MemoryStore(tmp_path / "m.db", now_fn=clock)
+    old = store.remember("rosario", "role", "intern", "Rosario is an intern")
+    t_old = clock.t
+    new = store.remember("rosario", "role", "analyst", "Rosario is an analyst")
+    assert new.supersedes_id == old.id
+    assert store.current("rosario", "role").object == "analyst"
+    # Belief as recorded before the supersession still shows the old fact.
+    hits = store.recall("Rosario intern", as_of_recorded=t_old)
+    assert [h.fact.object for h in hits] == ["intern"]
+    hits = store.recall("Rosario analyst")
+    assert hits[0].fact.object == "analyst"
+    assert store.verify_ledger()
+
+
+def test_ledger_tamper_detected(tmp_path):
+    path = tmp_path / "m.db"
+    store = MemoryStore(path, now_fn=Clock())
+    store.remember("a", "is", "b", "a is b")
+    store.close()
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE memory_ledger SET payload='{}' WHERE seq=1")
+    conn.commit()
+    conn.close()
+    assert not MemoryStore(path).verify_ledger()
+
+
+def test_hybrid_recall_fts_and_vector_ranks(tmp_path):
+    store = MemoryStore(tmp_path / "m.db", now_fn=Clock())
+    store.remember("bao", "is", "kernel", "Bao routes work across models by cost")
+    store.remember("world", "is", "state", "World stores persistent agent state")
+    store.remember("cat", "is", "pet", "The cat sleeps on the mat")
+    hits = store.recall("routes models cost", limit=2)
+    assert hits[0].fact.subject == "bao"
+    assert hits[0].fts_rank == 1
+    assert hits[0].vector_rank is not None
+    assert hits[0].score > 0
+
+
+def test_reranker_hook_controls_order(tmp_path):
+    store = MemoryStore(tmp_path / "m.db", now_fn=Clock())
+    store.remember("a", "is", "x", "alpha beta gamma")
+    store.remember("b", "is", "y", "alpha beta delta")
+    hits = store.recall(
+        "alpha beta", limit=2,
+        reranker=lambda q, hs: [h.fact.id for h in reversed(hs)],
+    )
+    assert len(hits) == 2
+    assert hits[0].fact.id > hits[1].fact.id
+
+
+def test_quantize_embedding_int8_256():
+    packed, scale = quantize_embedding([1.0, 0.5, -0.25] + [0.0] * 300)
+    assert len(packed) == 256
+    assert scale > 0
+    packed_short, _ = quantize_embedding([3.0, 4.0])
+    assert len(packed_short) == 256
+
+
+def test_recall_empty_store(tmp_path):
+    assert MemoryStore(tmp_path / "m.db").recall("anything") == []

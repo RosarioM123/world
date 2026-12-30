@@ -1,0 +1,201 @@
+"""End-to-end kernel loop: recall, red gate, escalation, checkpoint."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from world.contracts import LockedSpec, TestContract
+from world.core import World
+from world.kernel import (
+    FREE_TIERS,
+    Kernel,
+    KernelTask,
+    build_prompt,
+    free_executors_from_env,
+)
+from world.memory import MemoryStore
+from world.routing import TaskProfile
+
+
+def _spec() -> LockedSpec:
+    return LockedSpec(
+        spec_id="slugify",
+        title="Write slugify(text)",
+        requirements=("lowercase", "spaces become hyphens"),
+        acceptance_tests=(
+            TestContract("basic", "slugify('Hello World') == 'hello-world'"),
+            TestContract("empty", "slugify('') == ''"),
+        ),
+    ).lock()
+
+
+def _check(output: str | None) -> dict[str, bool]:
+    if output is None:
+        return {"basic": False, "empty": False}
+    return {
+        "basic": "hello-world" in output,
+        "empty": "empty-ok" in output,
+    }
+
+
+def _task() -> KernelTask:
+    return KernelTask(
+        spec=_spec(),
+        check=_check,
+        profile=TaskProfile(min_capability=50),
+        recall_query="how do we format titles for URLs",
+    )
+
+
+def test_free_tiers_cost_zero():
+    assert all(t.cost_per_1k_input == 0 for t in FREE_TIERS)
+    assert all(t.cost_per_1k_output == 0 for t in FREE_TIERS)
+
+
+def test_kernel_escalates_until_contract_passes(tmp_path):
+    memory = MemoryStore(tmp_path / "memory.db")
+    memory.remember(
+        "project", "url_style", "hyphenated",
+        "URL slugs in this project are lowercase and hyphenated.",
+    )
+    calls: list[str] = []
+
+    def cheap(task, tier, recalled, prior):
+        calls.append(tier.name)
+        return "hello-world"  # misses the empty case
+
+    def mid(task, tier, recalled, prior):
+        calls.append(tier.name)
+        assert prior and prior[0].tier == "free-small"
+        assert recalled, "memory should be recalled into the loop"
+        return "hello-world empty-ok"
+
+    world = World("kernel-test", dir=tmp_path)
+    kernel = Kernel(
+        memory=memory,
+        world=world,
+        executors={"free-small": cheap, "free-mid": mid},
+    )
+    run = kernel.run(_task())
+
+    assert run.accepted
+    assert run.tiers_tried == ("free-small", "free-mid")
+    assert calls == ["free-small", "free-mid"]
+    assert run.checkpoint is not None
+    # Work-state survives a fresh handle (simulated restart).
+    reopened = World("kernel-test", dir=tmp_path)
+    state = reopened.state(checkpoint=run.checkpoint)
+    assert state["last_kernel_run"]["accepted"] is True
+    assert state["last_kernel_run"]["spec_hash"] == run.spec_hash
+    # Outcome written back to bitemporal memory.
+    fact = memory.current("kernel:slugify", "last_run")
+    assert fact is not None and fact.object == "accepted"
+    assert memory.verify_ledger()
+
+
+def test_kernel_red_gate_blocks_already_passing_spec(tmp_path):
+    memory = MemoryStore(tmp_path / "memory.db")
+    kernel = Kernel(
+        memory=memory,
+        executors={"free-small": lambda *a: "hello-world empty-ok"},
+    )
+    task = KernelTask(
+        spec=_spec(),
+        check=lambda output: {"basic": True, "empty": True},
+    )
+    run = kernel.run(task)
+    assert not run.accepted
+    assert run.attempts == ()
+    assert any("already passes" in r for r in run.red_reasons)
+
+
+def test_kernel_all_tiers_fail_is_recorded_not_hidden(tmp_path):
+    memory = MemoryStore(tmp_path / "memory.db")
+    world = World("kernel-fail", dir=tmp_path)
+    kernel = Kernel(
+        memory=memory,
+        world=world,
+        executors={
+            "free-small": lambda *a: "nope",
+            "free-mid": lambda *a: "still nope",
+            "free-frontier": lambda *a: "nope again",
+        },
+    )
+    run = kernel.run(_task())
+    assert not run.accepted
+    assert run.tiers_tried == ("free-small", "free-mid", "free-frontier")
+    fact = memory.current("kernel:slugify", "last_run")
+    assert fact is not None and fact.object == "rejected"
+
+
+def test_kernel_without_executors_says_so(tmp_path):
+    kernel = Kernel(memory=MemoryStore(tmp_path / "m.db"), executors={})
+    with pytest.raises(RuntimeError, match="no executor configured"):
+        kernel.run(_task())
+
+
+def test_build_prompt_carries_spec_memory_and_failures():
+    from world.kernel import Attempt
+    from world.memory import Fact, RecallHit
+
+    fact = Fact(1, "p", "style", "hyphenated", "slugs are hyphenated",
+                0.0, None, 0.0, None, None)
+    hit = RecallHit(fact=fact, score=0.1, fts_rank=1, vector_rank=1)
+    prior = Attempt("free-small", "bad", {"basic": False}, False,
+                    ("still fails",), 1.0)
+    prompt = build_prompt(_task(), [hit], (prior,))
+    assert "slugs are hyphenated" in prompt
+    assert "failed tests: basic" in prompt
+    assert _spec().content_hash in prompt
+
+
+def test_free_executors_from_env_variants():
+    assert free_executors_from_env({}) == {}
+
+    gemini = free_executors_from_env({"GEMINI_API_KEY": "test-key"})
+    assert set(gemini) == {"free-small", "free-mid", "free-frontier"}
+
+    ollama = free_executors_from_env({"WORLD_USE_OLLAMA": "1"})
+    assert set(ollama) == {"free-small", "free-mid", "free-frontier"}
+
+    custom = free_executors_from_env({
+        "WORLD_FREE_BASE_URL": "http://localhost:9999/v1",
+        "WORLD_MODEL_SMALL": "tiny",
+    })
+    assert set(custom) == {"free-small"}
+
+
+def test_openai_compatible_executor_parses_response(monkeypatch):
+    from world.kernel import OpenAICompatibleExecutor
+
+    captured = {}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {"choices": [{"message": {"content": "done"}}]}
+            ).encode()
+
+    def fake_urlopen(request, timeout=None):
+        captured["url"] = request.full_url
+        captured["body"] = json.loads(request.data.decode())
+        return FakeResponse()
+
+    monkeypatch.setattr(
+        "world.kernel.urllib.request.urlopen", fake_urlopen
+    )
+    executor = OpenAICompatibleExecutor(
+        base_url="http://localhost:11434/v1", model="llama3.2:3b"
+    )
+    out = executor(_task(), FREE_TIERS[0], [], ())
+    assert out == "done"
+    assert captured["url"].endswith("/v1/chat/completions")
+    assert captured["body"]["model"] == "llama3.2:3b"
