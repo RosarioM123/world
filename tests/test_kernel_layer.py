@@ -374,3 +374,16 @@ def test_retract_withdraws_belief_but_keeps_history(tmp_path):
     assert len(store.history("a", "is")) == 1
     assert store.verify_ledger()
     assert store.retract("a", "is") is None  # nothing left to withdraw
+
+
+def test_ledger_detects_direct_fact_text_edit(tmp_path):
+    path = tmp_path / "m.db"
+    store = MemoryStore(path, now_fn=Clock())
+    store.remember("a", "is", "b", "a is b")
+    assert store.verify_ledger()
+    store.close()
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE facts SET text='a is secretly c' WHERE id=1")
+    conn.commit()
+    conn.close()
+    assert not MemoryStore(path).verify_ledger()

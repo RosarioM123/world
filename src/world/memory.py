@@ -223,6 +223,33 @@ class MemoryStore:
             if digest != row["hash"]:
                 return False
             prev = row["hash"]
+            if row["event"] == "remember":
+                # Cross-check the fact row itself: editing facts.text
+                # directly must break verification, not just editing
+                # the ledger. Legacy payloads without a text hash
+                # predate this check and are skipped.
+                payload = json.loads(row["payload"])
+                text_hash = payload.get("text_hash")
+                if text_hash is None:
+                    continue
+                fact = self._conn.execute(
+                    "SELECT * FROM facts WHERE id=?",
+                    (payload["fact_id"],),
+                ).fetchone()
+                if fact is None:
+                    return False
+                if hashlib.sha256(
+                    fact["text"].encode("utf-8")
+                ).hexdigest() != text_hash:
+                    return False
+                if (
+                    fact["subject"] != payload["subject"]
+                    or fact["predicate"] != payload["predicate"]
+                    or fact["object"] != payload["object"]
+                    or fact["valid_from"] != payload["valid_from"]
+                    or fact["valid_to"] != payload["valid_to"]
+                ):
+                    return False
         return True
 
     # -- writes ------------------------------------------------------
@@ -292,6 +319,11 @@ class MemoryStore:
                     "subject": subject,
                     "predicate": predicate,
                     "object": object_,
+                    "text_hash": hashlib.sha256(
+                        text.encode("utf-8")
+                    ).hexdigest(),
+                    "valid_from": valid_from,
+                    "valid_to": valid_to,
                     "supersedes_id": supersedes_id,
                 },
             )
