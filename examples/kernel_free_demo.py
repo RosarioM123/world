@@ -47,6 +47,8 @@ def main(argv: list[str] | None = None) -> int:
             from world.local_models import free_local_stack
 
             embedder, reranker = free_local_stack()
+            embedder.ensure_loaded()
+            reranker.ensure_loaded()
             stack = "BGE-small embeddings + MiniLM cross-encoder reranker"
         except (ImportError, OSError) as exc:  # missing extra / no network
             embedder, reranker = HashEmbedder(), None

@@ -112,6 +112,8 @@ def main(argv: list[str] | None = None) -> int:
             from world.local_models import free_local_stack
 
             embedder, reranker = free_local_stack()
+            embedder.ensure_loaded()
+            reranker.ensure_loaded()
         except (ImportError, OSError) as exc:
             print(f"local stack unavailable: {exc}", file=sys.stderr)
         else:

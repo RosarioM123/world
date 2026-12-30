@@ -194,3 +194,9 @@ def test_batch_apis_reject_bare_strings():
                              tokenizer=tokenizer)
     reranker2.score("q", [""])
     assert tokenizer.seen == [("q", "")]
+
+
+def test_ensure_loaded_probes_eagerly():
+    embedder = OnnxEmbedder(session=FakeEmbedSession(),
+                            tokenizer=FakeTokenizer())
+    embedder.ensure_loaded()  # fakes: no download, no raise

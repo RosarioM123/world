@@ -254,6 +254,16 @@ class _OnnxModel:
         self._max_length = max_length
         self._np: Any = None
 
+    def ensure_loaded(self) -> None:
+        """Load session+tokenizer now, raising if unavailable.
+
+        Construction is lazy, so callers that want a fallback
+        (demo, bench) must probe explicitly; otherwise the
+        ImportError/OSError surfaces at first embed(), past
+        their fallback handling.
+        """
+        self._load()
+
     def _load(self) -> tuple[Any, Any, Any]:
         if self._session is not None and self._tokenizer is not None:
             if self._np is None:
