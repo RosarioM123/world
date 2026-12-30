@@ -440,3 +440,33 @@ def test_active_assumption_with_dangling_validator_is_flagged():
             ],
         )
         assert thesis_challenge_report(state)["unsupported_assumptions"] == []
+
+
+def test_thesis_challenge_report_rejects_duplicate_ids():
+    # Duplicate ids repeated the same id as separate report rows.
+    states = [
+        AgentState(
+            objective="o",
+            decisions=[
+                Decision(text="a", id="d1", status="proposed"),
+                Decision(text="b", id="d1", status="proposed"),
+            ],
+        ),
+        AgentState(
+            objective="o",
+            assumptions=[
+                Assumption(text="a", id="a1", confidence="low"),
+                Assumption(text="b", id="a1", confidence="low"),
+            ],
+        ),
+        AgentState(
+            objective="o",
+            tasks=[
+                Task(title="a", id="t1", status="blocked"),
+                Task(title="b", id="t1", status="blocked"),
+            ],
+        ),
+    ]
+    for state in states:
+        with pytest.raises(ValueError, match="duplicate .* id"):
+            thesis_challenge_report(state)

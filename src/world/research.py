@@ -390,6 +390,12 @@ def thesis_challenge_report(state: AgentState) -> dict[str, Any]:
 
     challenged = _challenged_evidence(state)
     evidence_by_id = _by_unique_id(state.evidence, "evidence")
+    # Duplicate ids in any reported collection repeated the same id
+    # as separate rows, so a reader could not tell one weak item
+    # from two. Reject, as the provenance queries do.
+    _by_unique_id(state.decisions, "decision")
+    _by_unique_id(state.assumptions, "assumption")
+    _by_unique_id(state.tasks, "task")
     return {
         "unsupported_decisions": [
             {
