@@ -69,53 +69,70 @@ def _strict_json_copy(value: Any, label: str) -> dict[str, Any]:
 
     Checkpoint payloads used to coerce silently on the way into
     the ledger, so the stored checkpoint differed from the one
-    the caller handed over.
+    the caller handed over. Containers are read through unbound
+    slots and scalars plainified in a single snapshot: iterating
+    ``items()`` for validation and then re-reading through
+    ``json.dumps`` let a lying subclass store a different value
+    than the one validated, and duplicate plain keys (two keys
+    with the same text under identity hashing) collapsed
+    silently. Integers are capped at 4096 bits, matching the
+    other modules, instead of dying on the digit limit.
     """
     if not isinstance(value, dict):
         raise TypeError(f"{label} must be a dict")
-    # Path-based cycle check: a shared acyclic subdict is valid
-    # JSON once duplicated, and the JSON copy below duplicates it.
-    # Only a node reachable from itself is a cycle.
-    ancestors: set[int] = set()
-    stack: list[tuple[Any, bool, int]] = [(value, False, 0)]
-    while stack:
-        node, exiting, depth = stack.pop()
-        if exiting:
-            ancestors.discard(id(node))
-            continue
-        if isinstance(node, (dict, list)):
+
+    def snapshot(node: Any, depth: int, ancestors: frozenset[int]) -> Any:
+        if isinstance(node, dict):
             if depth > 200:
-                # Same cap as the handoff packet: without it a
-                # deeply nested payload reached json.dumps and
-                # raised a raw RecursionError, and encoder limits
-                # differ per interpreter.
                 raise ValueError(f"{label} is nested too deeply to serialize")
             if id(node) in ancestors:
                 raise ValueError(f"{label} must not contain cycles")
-            ancestors.add(id(node))
-            stack.append((node, True, depth))
-        if isinstance(node, dict):
-            for key, item in node.items():
+            out: dict[str, Any] = {}
+            for key, item in dict.items(node):
                 if not isinstance(key, str):
                     raise TypeError(f"{label} keys must be strings")
-                stack.append((item, False, depth + 1))
-        elif isinstance(node, list):
-            stack.extend((item, False, depth + 1) for item in node)
-        elif isinstance(node, (bool, int, str)) or node is None:
-            pass
-        elif isinstance(node, float):
-            if not math.isfinite(node):
+                plain_key = str.__str__(key)
+                if plain_key in out:
+                    raise ValueError(
+                        f"{label} has duplicate key {plain_key!r}"
+                    )
+                out[plain_key] = snapshot(
+                    item, depth + 1, ancestors | {id(node)}
+                )
+            return out
+        if isinstance(node, list):
+            if depth > 200:
+                raise ValueError(f"{label} is nested too deeply to serialize")
+            if id(node) in ancestors:
+                raise ValueError(f"{label} must not contain cycles")
+            return [
+                snapshot(
+                    list.__getitem__(node, i),
+                    depth + 1,
+                    ancestors | {id(node)},
+                )
+                for i in range(list.__len__(node))
+            ]
+        if isinstance(node, bool) or node is None:
+            return node
+        if isinstance(node, int):
+            plain_int = int.__int__(node)
+            if plain_int.bit_length() > 4096:
+                raise ValueError(f"{label} integer is too large to represent")
+            return plain_int
+        if isinstance(node, float):
+            plain_float = float.__float__(node)
+            if not math.isfinite(plain_float):
                 raise ValueError(f"{label} numbers must be finite")
-        else:
-            raise TypeError(
-                f"{label} values must be JSON values, got {type(node).__name__}"
-            )
-    try:
-        return json.loads(
-            json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            return plain_float
+        if isinstance(node, str):
+            return str.__str__(node)
+        raise TypeError(
+            f"{label} values must be JSON values, got {type(node).__name__}"
         )
-    except RecursionError:
-        raise ValueError(f"{label} is nested too deeply to serialize") from None
+
+    result: dict[str, Any] = snapshot(value, 0, frozenset())
+    return result
 
 
 SERDE_ENVELOPE_KEY = "__world_serde__"

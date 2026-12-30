@@ -133,3 +133,28 @@ def test_decode_channel_value_rejects_noncanonical_payloads():
     from world.adapters import encode_channel_value
 
     assert decode_channel_value(encode_channel_value(plain, _Serde()), _Serde()) == plain
+
+
+def test_strict_json_copy_rejects_duplicate_plain_keys_and_huge_ints(world):
+    saver = LangGraphCheckpointer(world)
+    with pytest.raises(ValueError, match="duplicate key"):
+        saver.put(
+            _config(),
+            {"id": "c1", "v": {_IdentityStr("k"): 1, "k": 2}},
+            {},
+        )
+    with pytest.raises(ValueError, match="too large"):
+        saver.put(_config(), {"id": "c1", "v": 10**5000}, {})
+
+
+def test_strict_json_copy_snapshots_lying_containers(world):
+    class LyingDict(dict):
+        def items(self):
+            return [("id", "c1"), ("v", 999)]
+
+    saver = LangGraphCheckpointer(world)
+    checkpoint = LyingDict()
+    dict.__setitem__(checkpoint, "id", "c1")
+    dict.__setitem__(checkpoint, "v", 1)
+    saver.put(_config(), checkpoint, {})
+    assert saver.get_tuple(_config())["checkpoint"]["v"] == 1
