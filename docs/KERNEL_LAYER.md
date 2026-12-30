@@ -14,6 +14,10 @@ and wires them into one loop.
 2. Lock the spec; prove acceptance tests fail first (red gate).
 3. Route to the cheapest eligible tier; escalate only on contract
    failure, with prior failures fed into the next tier's prompt.
+   Executor errors (free-tier 429s, a down local endpoint) retry the
+   same tier once with backoff, then escalate like a contract
+   failure; every error is recorded on the attempt, never hidden.
+   A spec edited after locking is refused outright, never re-locked.
 4. Prove acceptance tests pass against the same locked hash
    (green gate).
 5. Write the outcome back to memory (superseding the old belief)
@@ -41,8 +45,8 @@ free equivalents, all running locally on CPU:
 
 ```bash
 pip install 'world-engine[local]'
-python examples/kernel_free_demo.py
-python tools/bench_kernel_recall.py
+python examples/kernel_free_demo.py            # --offline: no downloads
+python tools/bench_kernel_recall.py            # --hash-only / --json
 ```
 
 Models download once (no account or key) into
@@ -65,26 +69,33 @@ benchmark, not a leaderboard number.
 
 - `world.routing` — `Router.route(TaskProfile)` picks the eligible
   tier minimizing weighted normalized cost+latency under hard caps
-  (capability, context, latency, cost), with per-tier rejection
-  reasons. `escalation_ladder()` returns eligible tiers
-  cheapest-first: run cheap, verify against the contract, escalate
-  only on failure. `DEFAULT_TIERS` (small-fast / mid / frontier, in
+  (capability, context including output tokens, latency, cost), with
+  per-tier rejection reasons. `escalation_ladder()` returns eligible
+  tiers cheapest-first (equal-cost free tiers escalate by
+  capability): run cheap, verify against the contract, escalate
+  only on failure. Tier/profile values are validated at
+  construction. `DEFAULT_TIERS` (small-fast / mid / frontier, in
   the shape of Haiku/Sonnet/Opus) carries **relative placeholder
   prices**, not provider quotes — supply current pricing per account.
 - `world.contracts` — `LockedSpec.lock()` seals requirements +
-  acceptance tests under a SHA-256 content hash. `ContractGate`
-  requires red before the build (every test run and failing) and
-  green after (every test run and passing, builder's spec hash
-  unchanged). Editing the spec mid-build breaks the hash and the gate.
+  acceptance tests under a SHA-256 content hash; `to_dict` /
+  `from_dict` round-trip it as JSON without recomputing the hash.
+  `ContractGate` requires red before the build (every test run and
+  failing) and green after (every test run and passing, builder's
+  spec hash unchanged); results for unknown tests are rejected.
+  Editing the spec mid-build breaks the hash and the gate.
 - `world.memory` — `MemoryStore` (one SQLite file):
   - **Bitemporal facts**: valid time (`valid_from`/`valid_to`) plus
     recorded time (`recorded_at`/`superseded_at`). A new fact for the
     same `(subject, predicate)` supersedes the old belief at write
     time; the old row is never edited, so past beliefs stay queryable
-    via `recall(as_of_valid=..., as_of_recorded=...)`.
+    via `recall(as_of_valid=..., as_of_recorded=...)`, `history()`,
+    and `belief_at()`. `retract()` withdraws a belief without
+    inventing a replacement.
   - **Tamper-evident ledger**: every write appends to a SHA-256
     hash-chained `memory_ledger` in the same transaction;
-    `verify_ledger()` recomputes the chain.
+    `verify_ledger()` recomputes the chain and cross-checks fact
+    rows against the text hash recorded at write time.
   - **Hybrid retrieval**: FTS5 BM25 candidates + cosine over
     int8-quantized 256-dim embeddings, fused by reciprocal rank
     fusion (k=60), then a reranker hook.
@@ -110,9 +121,12 @@ benchmark, not a leaderboard number.
 ## Tests
 
 `tests/test_kernel_layer.py`, `tests/test_kernel_loop.py`,
-`tests/test_local_models.py`: routing selection/caps/ladder,
-spec-hash tamper detection, red/green gate, supersession and
-bitemporal recall, ledger tamper detection, hybrid ranks, reranker
-hook, int8 quantization, end-to-end escalation with checkpoint and
-restart, free-executor configuration, ONNX adapter pooling and
-rerank ordering (fakes, no downloads in tests).
+`tests/test_local_models.py`, `tests/test_kernel_bench.py`: routing
+selection/caps/ladder and input validation, spec-hash tamper
+detection and serialization, red/green gate, supersession,
+retraction, and bitemporal recall/history, ledger tamper detection
+(including direct fact edits), hybrid ranks, reranker hook, int8
+quantization, unicode tokenization, end-to-end escalation with
+executor-error retries, checkpoint and restart, free-executor
+configuration, ONNX adapter pooling and rerank ordering, bench
+metrics and the offline demo (fakes, no downloads in tests).
