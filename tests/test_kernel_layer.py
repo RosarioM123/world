@@ -416,3 +416,21 @@ def test_locked_spec_freezes_caller_lists():
 def test_locked_spec_rejects_string_requirements():
     with pytest.raises(ValueError, match="requirements"):
         LockedSpec("s", "t", "lowercase", (TestContract("a", "c"),))  # type: ignore[arg-type]
+
+
+def test_spec_from_dict_rejects_malformed_payloads():
+    base = {
+        "spec_id": "s", "title": "t", "requirements": ["r"],
+        "acceptance_tests": [{"name": "a", "check": "c"}],
+    }
+    assert LockedSpec.from_dict(dict(base)).spec_id == "s"
+    for bad in (
+        {**base, "requirements": "abc"},
+        {**base, "spec_id": 123},
+        {**base, "acceptance_tests": {"name": "a"}},
+        {**base, "acceptance_tests": [{"name": "a"}]},
+        {**base, "content_hash": 42},
+        "not-a-dict",
+    ):
+        with pytest.raises(ValueError):
+            LockedSpec.from_dict(bad)  # type: ignore[arg-type]

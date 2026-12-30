@@ -120,16 +120,40 @@ class LockedSpec:
 
         The stored hash is carried over, not recomputed, so a spec
         edited in transit still fails ``is_locked_and_intact``.
+        Types are checked, not coerced: ``requirements="abc"`` is a
+        malformed payload, not three one-letter requirements, and a
+        numeric spec_id is not silently stringified into a new spec.
         """
+        if not isinstance(data, dict):
+            raise ValueError(  # noqa: TRY004 - payload shape
+                "spec payload must be a JSON object"
+            )
+        requirements = data.get("requirements")
+        tests = data.get("acceptance_tests")
+        if not isinstance(requirements, (list, tuple)):
+            raise ValueError(  # noqa: TRY004 - payload shape
+                "spec requirements must be a list of strings"
+            )
+        if not isinstance(tests, (list, tuple)) or not all(
+            isinstance(t, dict) for t in tests
+        ):
+            raise ValueError(
+                "spec acceptance_tests must be a list of objects"
+            )
+        content_hash = data.get("content_hash", "")
+        if not isinstance(content_hash, str):
+            raise ValueError(  # noqa: TRY004 - payload shape
+                "spec content_hash must be a string"
+            )
         return cls(
-            spec_id=str(data["spec_id"]),
-            title=str(data["title"]),
-            requirements=tuple(str(r) for r in data["requirements"]),
+            spec_id=data.get("spec_id"),  # type: ignore[arg-type]
+            title=data.get("title"),  # type: ignore[arg-type]
+            requirements=tuple(requirements),
             acceptance_tests=tuple(
-                TestContract(str(t["name"]), str(t["check"]))
-                for t in data["acceptance_tests"]
+                TestContract(t.get("name"), t.get("check"))
+                for t in tests
             ),
-            content_hash=str(data.get("content_hash", "")),
+            content_hash=content_hash,
         )
 
     @property
