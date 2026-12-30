@@ -23,6 +23,12 @@ class TestContract:
     # records the contract; executing it is the builder harness's job.
     check: str
 
+    def __post_init__(self) -> None:
+        if not self.name.strip():
+            raise ValueError("acceptance test name must not be empty")
+        if not self.check.strip():
+            raise ValueError("acceptance test check must not be empty")
+
 
 @dataclass(frozen=True)
 class LockedSpec:
@@ -31,6 +37,16 @@ class LockedSpec:
     requirements: tuple[str, ...]
     acceptance_tests: tuple[TestContract, ...]
     content_hash: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.spec_id.strip():
+            raise ValueError("spec_id must not be empty")
+        if not self.title.strip():
+            raise ValueError("spec title must not be empty")
+        if any(not req.strip() for req in self.requirements):
+            raise ValueError("requirements must not be blank")
+        if len(set(self.requirements)) != len(self.requirements):
+            raise ValueError("requirements must be unique")
 
     def canonical(self) -> str:
         return json.dumps(

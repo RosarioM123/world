@@ -229,3 +229,15 @@ def test_escalation_ladder_equal_cost_escalates_by_capability():
         TaskProfile(min_capability=50)
     )
     assert [t.name for t in ladder] == ["free-small", "free-mid", "free-frontier"]
+
+
+def test_spec_and_test_contract_reject_blank_fields():
+    with pytest.raises(ValueError):
+        TestContract(" ", "pytest -k x")
+    with pytest.raises(ValueError):
+        TestContract("test_x", " ")
+    with pytest.raises(ValueError):
+        LockedSpec(" ", "title", ("does X",), (TestContract("t", "c"),))
+    with pytest.raises(ValueError):
+        LockedSpec("s", "title", ("does X", "does X"),
+                   (TestContract("t", "c"),))
