@@ -119,3 +119,19 @@ def test_download_existing_file_is_noop(tmp_path):
     dest.write_bytes(b"{}")
     assert _download("https://example.invalid/x", dest) == dest
     assert dest.read_bytes() == b"{}"
+
+
+def test_model_spec_rejects_traversal():
+    from world.local_models import ModelSpec
+
+    for kwargs in (
+        {"name": "../escape", "repo": "org/model"},
+        {"name": "a/b", "repo": "org/model"},
+        {"name": "m", "repo": "../model"},
+        {"name": "m", "repo": "org/model", "onnx_path": "../../etc/passwd"},
+        {"name": " ", "repo": "org/model"},
+    ):
+        with pytest.raises(ValueError):
+            ModelSpec(**kwargs)
+    ok = ModelSpec(name="m", repo="org/model")
+    assert ok.onnx_url.endswith("/org/model/resolve/main/onnx/model_quantized.onnx")

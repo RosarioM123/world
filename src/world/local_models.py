@@ -50,6 +50,26 @@ class ModelSpec:
     onnx_path: str = "onnx/model_quantized.onnx"
     tokenizer_path: str = "tokenizer.json"
 
+    def __post_init__(self) -> None:
+        # name becomes a cache subdirectory; repo/path become URL
+        # segments. Reject traversal so a spec cannot write outside
+        # the model cache or fetch outside its repo.
+        for label, value in (
+            ("name", self.name),
+            ("repo", self.repo),
+            ("onnx_path", self.onnx_path),
+            ("tokenizer_path", self.tokenizer_path),
+        ):
+            if not value.strip():
+                raise ValueError(f"ModelSpec.{label} must not be empty")
+            parts = value.replace("\\", "/").split("/")
+            if ".." in parts or value.startswith(("/", "\\")):
+                raise ValueError(
+                    f"ModelSpec.{label} must not contain path traversal"
+                )
+        if "/" in self.name:
+            raise ValueError("ModelSpec.name must be a single directory name")
+
     @property
     def onnx_url(self) -> str:
         return _HF.format(repo=self.repo, path=self.onnx_path)
