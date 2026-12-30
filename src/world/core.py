@@ -1046,12 +1046,18 @@ def _validate_write_metadata(
     if actor is not None:
         if not actor:
             raise ValueError("actor must not be empty")
+        if len(actor) > 200:
+            raise ValueError("actor is too long (max 200)")
         _reject_surrogates(actor, "actor")
     _reject_surrogates(note, "note")
+    if len(note) > 10_000:
+        raise ValueError("note is too long (max 10000)")
     if idempotency_key is not None:
         _reject_surrogates(idempotency_key, "idempotency_key")
         if not idempotency_key:
             raise ValueError("idempotency_key must not be empty")
+        if len(idempotency_key) > 200:
+            raise ValueError("idempotency_key is too long (max 200)")
     return actor, note, idempotency_key
 
 
@@ -2320,6 +2326,12 @@ class World:
             # TypeError, which the server surfaced as a 500.
             raise TypeError(
                 f"checkpoint name must be a string, got {type(name).__name__}"
+            )
+        if len(name) > 200:
+            # Same cap as world names: an unbounded name bloats
+            # every checkpoint listing/export and breaks CLI tables.
+            raise ValueError(
+                "invalid checkpoint name: name is too long (max 200)"
             )
         if not _NAME_RE.fullmatch(name):
             raise ValueError(

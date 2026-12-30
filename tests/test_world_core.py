@@ -577,3 +577,17 @@ def test_string_key_check_is_iterative_on_deep_states(tmp_path):
         assert "nested too deeply" in str(e)
     else:
         assert seq == 1
+
+
+def test_checkpoint_and_metadata_length_caps(tmp_path):
+    w = World("caps", dir=tmp_path)
+    w.update({"a": 1})
+    with pytest.raises(ValueError, match="too long"):
+        w.checkpoint("x" * 5000)
+    with pytest.raises(ValueError, match="actor"):
+        w.update({"a": 2}, actor="a" * 201)
+    with pytest.raises(ValueError, match="idempotency_key"):
+        w.update({"a": 2}, idempotency_key="k" * 201)
+    with pytest.raises(ValueError, match="note"):
+        w.update({"a": 2}, note="n" * 10_001)
+    assert w.version == 1  # nothing appended by rejected writes
