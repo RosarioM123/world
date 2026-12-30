@@ -337,3 +337,39 @@ def test_kernel_retry_budget_exhausted_then_escalates(tmp_path):
     with pytest.raises(ValueError):
         Kernel(memory=MemoryStore(tmp_path / "x.db"), executors={},
                executor_retries=-1)
+
+
+def test_kernel_check_crash_fails_attempt_and_escalates(tmp_path):
+    def check(output):
+        if output is None:
+            return {"basic": False, "empty": False}
+        if "crash" in output:
+            raise SyntaxError("builder output does not parse")
+        return {"basic": "hello-world" in output,
+                "empty": "empty-ok" in output}
+
+    kernel = Kernel(
+        memory=MemoryStore(tmp_path / "m.db"),
+        executors={
+            "free-small": lambda *a: "crash",
+            "free-mid": lambda *a: "hello-world empty-ok",
+        },
+    )
+    run = kernel.run(KernelTask(spec=_spec(), check=check))
+    assert run.accepted
+    assert "check raised SyntaxError" in run.attempts[0].reasons[0]
+
+
+def test_kernel_red_check_crash_is_recorded_not_raised(tmp_path):
+    def check(output):
+        raise RuntimeError("harness broken")
+
+    memory = MemoryStore(tmp_path / "m.db")
+    kernel = Kernel(
+        memory=memory,
+        executors={"free-small": lambda *a: "hello-world empty-ok"},
+    )
+    run = kernel.run(KernelTask(spec=_spec(), check=check))
+    assert not run.accepted
+    assert run.attempts == ()
+    assert "red-phase check raised RuntimeError" in run.red_reasons[0]

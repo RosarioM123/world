@@ -394,7 +394,26 @@ class Kernel:
             query, limit=5, reranker=self.reranker
         )
 
-        red = self.gate.check_red(spec, task.check(None))
+        try:
+            red_results = task.check(None)
+        except Exception as exc:  # noqa: BLE001 - recorded, not raised
+            red_results = {t.name: False for t in spec.acceptance_tests}
+            red = self.gate.check_red(spec, red_results)
+            run = KernelRun(
+                spec_id=spec.spec_id,
+                spec_hash=spec.content_hash,
+                accepted=False,
+                final_output=None,
+                attempts=(),
+                recalled=tuple(hit.fact.text for hit in recalled),
+                checkpoint=None,
+                checkpoint_seq=None,
+                red_reasons=(
+                    f"red-phase check raised {type(exc).__name__}: {exc}",
+                ),
+            )
+            return self._record(run)
+        red = self.gate.check_red(spec, red_results)
         if not red.accepted:
             run = KernelRun(
                 spec_id=spec.spec_id,
@@ -449,7 +468,27 @@ class Kernel:
                     )
                 )
                 continue
-            results = task.check(output)
+            try:
+                results = task.check(output)
+            except Exception as exc:  # noqa: BLE001 - failed attempt
+                # A check that crashes on this output (e.g. exec of
+                # broken builder code) fails the attempt; the next
+                # tier still gets its chance.
+                results = {t.name: False for t in spec.acceptance_tests}
+                attempts.append(
+                    Attempt(
+                        tier=tier.name,
+                        output=output,
+                        results=results,
+                        accepted=False,
+                        reasons=(
+                            f"check raised {type(exc).__name__}: {exc}",
+                        ),
+                        latency_ms=latency_ms,
+                        retries=retries,
+                    )
+                )
+                continue
             verdict = self.gate.check_green(
                 spec, results, builder_spec_hash=spec.content_hash
             )
