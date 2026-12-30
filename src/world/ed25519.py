@@ -323,16 +323,18 @@ def signature(message: bytes, secret_key: bytes, public_key: bytes) -> bytes:
     secret_key = raw_secret
     message = raw_message
     public_key = raw_public
-    if public_key != publickey(secret_key):
+    # Derive once from the clamped scalar: publickey() here would
+    # redo the SHA-512 and a full scalarmult just to compare.
+    h = _sha512(secret_key)
+    a = _clamp(h)
+    if public_key != _encodepoint(_scalarmult(_BASE_EXT, a)):
         # Signing under a foreign or small-order public key would
         # mint a signature that misattributes or never verifies.
         raise ValueError("public key does not match the secret key")
-    h = _sha512(secret_key)
-    a = _clamp(h)
     r = _hint(h[32:] + message) % _L
-    big_r = _scalarmult(_BASE_EXT, r)
-    s = (r + _hint(_encodepoint(big_r) + public_key + message) * a) % _L
-    return _encodepoint(big_r) + s.to_bytes(32, "little")
+    encoded_r = _encodepoint(_scalarmult(_BASE_EXT, r))
+    s = (r + _hint(encoded_r + public_key + message) * a) % _L
+    return encoded_r + s.to_bytes(32, "little")
 
 
 def checkvalid(sig: bytes, message: bytes, public_key: bytes) -> bool:
