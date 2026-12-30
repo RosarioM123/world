@@ -171,13 +171,29 @@ class ContractGate:
     """Red-before-build, green-after-build, hash unchanged throughout."""
 
     @staticmethod
+    def _result_shape_reasons(
+        results: dict[str, bool], phase: str
+    ) -> list[str]:
+        # Truthiness is not a verdict: "false" (string), 1, and None
+        # from a JSON-decoded harness must never read as a pass.
+        if not isinstance(results, dict):
+            return [f"{phase} phase: results must be a dict of bool"]
+        return [
+            f"{phase} phase: result for {name!r} is not a bool"
+            for name, value in sorted(results.items(), key=lambda kv: str(kv[0]))
+            if not isinstance(value, bool)
+        ]
+
+    @staticmethod
     def _unknown_results(
         spec: LockedSpec, results: dict[str, bool], phase: str
     ) -> list[str]:
+        if not isinstance(results, dict):
+            return []
         known = {test.name for test in spec.acceptance_tests}
         return [
             f"{phase} phase: result for unknown test {name!r}"
-            for name in sorted(set(results) - known)
+            for name in sorted(set(results) - known, key=str)
         ]
 
     def check_red(self, spec: LockedSpec, results: dict[str, bool]) -> GateVerdict:
@@ -189,11 +205,12 @@ class ContractGate:
         reasons: list[str] = []
         if not spec.is_locked_and_intact:
             reasons.append("spec is not locked or its hash does not match content")
+        reasons.extend(self._result_shape_reasons(results, "red"))
         reasons.extend(self._unknown_results(spec, results, "red"))
         for test in spec.acceptance_tests:
-            if test.name not in results:
+            if not isinstance(results, dict) or test.name not in results:
                 reasons.append(f"red phase: {test.name} was not run")
-            elif results[test.name]:
+            elif results[test.name] is True:
                 reasons.append(
                     f"red phase: {test.name} already passes before the build"
                 )
@@ -210,12 +227,13 @@ class ContractGate:
         reasons: list[str] = []
         if not spec.is_locked_and_intact:
             reasons.append("spec is not locked or its hash does not match content")
+        reasons.extend(self._result_shape_reasons(results, "green"))
         reasons.extend(self._unknown_results(spec, results, "green"))
         if builder_spec_hash != spec.content_hash:
             reasons.append("builder worked against a different spec hash")
         for test in spec.acceptance_tests:
-            if test.name not in results:
+            if not isinstance(results, dict) or test.name not in results:
                 reasons.append(f"green phase: {test.name} was not run")
-            elif not results[test.name]:
+            elif results[test.name] is not True:
                 reasons.append(f"green phase: {test.name} still fails")
         return GateVerdict(not reasons, tuple(reasons) or ("contract satisfied",))

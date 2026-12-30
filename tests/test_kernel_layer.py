@@ -434,3 +434,16 @@ def test_spec_from_dict_rejects_malformed_payloads():
     ):
         with pytest.raises(ValueError):
             LockedSpec.from_dict(bad)  # type: ignore[arg-type]
+
+
+def test_gate_rejects_non_bool_results():
+    spec = LockedSpec("s", "t", ("r",), (TestContract("a", "c"),)).lock()
+    gate = ContractGate()
+    # The string "false" is truthy; it must never read as a green pass.
+    for bad in ({"a": "false"}, {"a": 1}, {"a": None}, ["a"]):
+        verdict = gate.check_green(
+            spec, bad, builder_spec_hash=spec.content_hash  # type: ignore[arg-type]
+        )
+        assert not verdict.accepted
+    assert not gate.check_red(spec, {"a": 0}).accepted  # type: ignore[dict-item]
+    assert gate.check_red(spec, {"a": False}).accepted
