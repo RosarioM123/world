@@ -78,3 +78,24 @@ def test_letta_non_string_value_is_rejected(world):
     memory = LettaMemoryAdapter(world)
     with pytest.raises(TypeError, match="value must be a string"):
         memory.put_block("persona", 42)  # type: ignore[arg-type]
+
+
+class _IdentityStr(str):
+    __hash__ = object.__hash__  # type: ignore[assignment]
+
+    def __eq__(self, other):
+        return self is other
+
+
+def test_str_subclass_ids_do_not_silently_noop(world):
+    # A str subclass with identity hashing made delete/get miss
+    # the stored plain key and silently do nothing.
+    saver = LangGraphCheckpointer(world)
+    saver.put(_config(), {"id": "c1"}, {})
+    saver.delete_thread(_IdentityStr("t1"))
+    assert saver.get_tuple(_config()) is None
+    letta = LettaMemoryAdapter(world)
+    letta.put_block("b", "v")
+    assert letta.get_block(_IdentityStr("b"))["value"] == "v"
+    letta.delete_block(_IdentityStr("b"))
+    assert letta.get_block("b") is None

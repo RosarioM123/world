@@ -189,7 +189,9 @@ def _require_id(value: Any, label: str) -> str:
         raise ValueError(f"{label} must not contain lone surrogates") from None
     if "\x00" in value:
         raise ValueError(f"{label} must not contain NUL")
-    return value
+    # Plain text only: a str subclass with identity hashing made
+    # delete/get silently no-op against the stored plain key.
+    return str.__str__(value)
 
 
 def _require_actor(value: Any) -> str:
@@ -209,7 +211,7 @@ def _require_actor(value: Any) -> str:
         value.encode("utf-8")
     except UnicodeEncodeError:
         raise ValueError("actor must not contain lone surrogates") from None
-    return value
+    return str.__str__(value)
 
 
 def _coerce_world(world: World | str) -> World:
@@ -284,7 +286,7 @@ def _checkpoint_ns(config: dict[str, Any]) -> str:
     if not isinstance(ns, str):
         raise TypeError(f"checkpoint_ns must be a string, got {type(ns).__name__}")
     if ns:
-        _require_id(ns, "checkpoint_ns")
+        return _require_id(ns, "checkpoint_ns")
     return ns
 
 
@@ -641,8 +643,8 @@ class LangGraphCheckpointer:
         checkpoint_id = _configurable(config).get("checkpoint_id")
         if checkpoint_id is None:
             raise ValueError("config must carry configurable.checkpoint_id")
-        _require_id(checkpoint_id, "config checkpoint_id")
-        _require_id(task_id, "task_id")
+        checkpoint_id = _require_id(checkpoint_id, "config checkpoint_id")
+        task_id = _require_id(task_id, "task_id")
         if not isinstance(task_path, str):
             raise TypeError(
                 f"task_path must be a string, got {type(task_path).__name__}"
@@ -660,7 +662,7 @@ class LangGraphCheckpointer:
             if not isinstance(write, (list, tuple)) or len(write) != 2:
                 raise TypeError("each write must be a (channel, value) pair")
             channel, value = write
-            _require_id(channel, "channel")
+            channel = _require_id(channel, "channel")
             copied = _strict_json_copy({"value": value}, "write value")["value"]
             prepared.append(
                 {
@@ -874,7 +876,7 @@ class LangGraphCheckpointer:
         return iter(snapshot)
 
     def delete_thread(self, thread_id: str) -> None:
-        _require_id(thread_id, "thread_id")
+        thread_id = _require_id(thread_id, "thread_id")
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
             # Deleting a thread removes every namespace lineage
@@ -909,8 +911,8 @@ class LangGraphCheckpointer:
         target, and copying a thread onto itself: silently
         overwriting a live thread would destroy its lineage.
         """
-        _require_id(source_thread_id, "source_thread_id")
-        _require_id(target_thread_id, "target_thread_id")
+        source_thread_id = _require_id(source_thread_id, "source_thread_id")
+        target_thread_id = _require_id(target_thread_id, "target_thread_id")
         if source_thread_id == target_thread_id:
             raise ValueError("cannot copy a thread onto itself")
 
@@ -979,8 +981,7 @@ class LangGraphCheckpointer:
             thread_ids, (list, tuple)
         ):
             raise TypeError("thread_ids must be a list of thread ids")
-        for thread_id in thread_ids:
-            _require_id(thread_id, "thread_id")
+        thread_ids = [_require_id(t, "thread_id") for t in thread_ids]
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
             pending = _pending_map(section)
@@ -1053,9 +1054,7 @@ class LangGraphCheckpointer:
         """
         if isinstance(run_ids, (str, bytes)) or not isinstance(run_ids, (list, tuple)):
             raise TypeError("run_ids must be a list of run ids")
-        for run_id in run_ids:
-            _require_id(run_id, "run_id")
-        wanted = set(run_ids)
+        wanted = {_require_id(run_id, "run_id") for run_id in run_ids}
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
             pending = _pending_map(section)
@@ -1191,7 +1190,7 @@ class LettaMemoryAdapter:
     ) -> dict[str, Any]:
         # Same id rules as delete_block: a NUL label used to be
         # creatable and importable but never deletable.
-        _require_id(label, "block label")
+        label = _require_id(label, "block label")
         if not isinstance(value, str):
             raise TypeError("block value must be a string")
         for text, label_name in ((label, "block label"), (value, "block value")):
@@ -1221,6 +1220,7 @@ class LettaMemoryAdapter:
         limit: int | None = None,
         extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        label = _require_id(label, "block label")
         block = self._validate_block(label, value, limit, extra)
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1292,7 +1292,7 @@ class LettaMemoryAdapter:
     def get_block(self, label: str) -> dict[str, Any] | None:
         # Same id rules as put/delete: an empty or NUL label read
         # as absent here even though it can never exist.
-        _require_id(label, "block label")
+        label = _require_id(label, "block label")
         block = self._section().get(label)
         return _flatten_block(block) if block is not None else None
 
@@ -1301,7 +1301,7 @@ class LettaMemoryAdapter:
         return [_flatten_block(section[label]) for label in sorted(section)]
 
     def delete_block(self, label: str) -> None:
-        _require_id(label, "block label")
+        label = _require_id(label, "block label")
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
             # Same guard as put/import: deleting alongside a planted
