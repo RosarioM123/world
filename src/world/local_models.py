@@ -25,6 +25,7 @@ The core stays dependency-free; nothing here is imported by
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import urllib.parse
 import urllib.request
@@ -108,12 +109,35 @@ def model_cache_dir() -> Path:
     return Path.home() / ".cache" / "world" / "models"
 
 
+def _looks_valid(dest: Path, kind: str | None = None) -> bool:
+    """Cheap integrity gate so a poisoned cache can heal itself.
+
+    An HTML error/captive-portal page saved as a model must not be
+    cached forever: tokenizer files must parse as JSON, ONNX files
+    must be plausibly sized (real ones here are tens of MB).
+    """
+    try:
+        size = dest.stat().st_size
+    except OSError:
+        return False
+    if size == 0:
+        return False
+    if (kind or dest.suffix) == ".json":
+        try:
+            json.loads(dest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+    return not ((kind or dest.suffix) == ".onnx" and size < 1_000_000)
+
+
 def _download(url: str, dest: Path) -> Path:
-    """Download ``url`` to ``dest`` atomically; no-op if present."""
-    if dest.exists() and dest.stat().st_size > 0:
+    """Download ``url`` to ``dest`` atomically; no-op if valid."""
+    if dest.exists() and _looks_valid(dest):
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.with_suffix(dest.suffix + ".part")
+    # Per-process temp name: concurrent downloads of the same model
+    # must not interleave writes into one shared .part file.
+    part = dest.with_suffix(dest.suffix + f".{os.getpid()}.part")
     request = urllib.request.Request(
         url, headers={"User-Agent": "world-kernel/0.1"}
     )
@@ -132,9 +156,13 @@ def _download(url: str, dest: Path) -> Path:
         # and disk audits cannot tell it from a real model.
         part.unlink(missing_ok=True)
         raise
-    if part.stat().st_size == 0:
+    if not _looks_valid(part, kind=dest.suffix):
+        size = part.stat().st_size if part.exists() else 0
         part.unlink(missing_ok=True)
-        raise OSError(f"downloaded empty file from {url}")
+        raise OSError(
+            f"downloaded file from {url} failed validation "
+            f"({size} bytes); not caching it"
+        )
     part.replace(dest)
     return dest
 

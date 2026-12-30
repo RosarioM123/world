@@ -146,3 +146,34 @@ def test_model_spec_rejects_dot_name_and_url_injection():
         ModelSpec(name="m", repo="a/b?x=1#y")
     spec = ModelSpec(name="m", repo="a b/c")
     assert "a%20b/c" in spec.onnx_url
+
+
+def test_download_rejects_html_and_heals_poisoned_cache(tmp_path, monkeypatch):
+    from world.local_models import _download
+
+    class FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, size=-1):
+            return b"<html>captive portal</html>" if size else b""
+
+    # read() called in a loop: first chunk then empty
+    chunks = iter([b"<html>captive portal</html>", b""])
+    monkeypatch.setattr(
+        "world.local_models.urllib.request.urlopen",
+        lambda req, timeout=None: type(
+            "R", (), {
+                "__enter__": lambda s: s,
+                "__exit__": lambda s, *e: False,
+                "read": lambda s, size=-1: next(chunks, b""),
+            },
+        )(),
+    )
+    dest = tmp_path / "tokenizer.json"
+    dest.write_text("<html>poisoned</html>")  # pre-seeded garbage
+    with pytest.raises(OSError, match="failed validation"):
+        _download("https://example.invalid/tokenizer.json", dest)
