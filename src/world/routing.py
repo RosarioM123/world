@@ -135,8 +135,16 @@ class Router:
                 rejected[tier.name] = (
                     f"capability {tier.capability} < {task.min_capability}"
                 )
-            elif task.est_input_tokens > tier.max_context_tokens:
-                rejected[tier.name] = "input exceeds context window"
+            elif (
+                task.est_input_tokens + task.est_output_tokens
+                > tier.max_context_tokens
+            ):
+                # The window must hold prompt plus completion; checking
+                # input alone routes tasks that overflow mid-generation.
+                rejected[tier.name] = (
+                    f"input+output {task.est_input_tokens + task.est_output_tokens}"
+                    f" exceeds context window {tier.max_context_tokens}"
+                )
             elif task.max_latency_ms is not None and (
                 tier.p50_latency_ms > task.max_latency_ms
             ):

@@ -209,3 +209,13 @@ def test_router_rejects_duplicate_tier_names():
     tier = ModelTier("dup", 1.0, 1.0, 100, 50)
     with pytest.raises(ValueError, match="unique"):
         Router((tier, tier))
+
+
+def test_context_window_must_hold_input_plus_output():
+    small = ModelTier("small-ctx", 0.1, 0.1, 100, 90, max_context_tokens=2_500)
+    big = ModelTier("big-ctx", 5.0, 5.0, 100, 90, max_context_tokens=200_000)
+    decision = Router((small, big)).route(
+        TaskProfile(est_input_tokens=2_000, est_output_tokens=1_000)
+    )
+    assert decision.tier.name == "big-ctx"
+    assert "context window" in decision.rejected["small-ctx"]
