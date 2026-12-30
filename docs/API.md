@@ -274,9 +274,8 @@ Paths are dot-separated field paths. Combine with
 
 ## Modules exported at top level
 
-`world` re-exports five submodules for the layers on the
-primitive. Each module docstring states its limits; the short
-forms:
+`world` re-exports submodules for the layers on the primitive.
+Each module docstring states its limits; the short forms:
 
 - `world.actors`: actor registry (`Actor`, `ActorRegistry`,
   `Role`, `Permission`, `load_registry`, `save_registry`) and
@@ -308,6 +307,28 @@ forms:
   tasks; simulated results are labeled simulated. Protocol:
   `docs/benchmarks/PREREGISTRATION.md`.
 
+- `world.routing`: cost/latency model routing (`ModelTier`,
+  `TaskProfile`, `Router.route`, `Router.escalation_ladder`,
+  `NoRouteError`). `DEFAULT_TIERS` prices are relative
+  placeholders, not provider quotes.
+- `world.contracts`: locked specs with failing-test contracts
+  (`LockedSpec.lock` / `to_dict` / `from_dict`, `TestContract`,
+  `ContractGate.check_red` / `check_green`). Editing a locked spec
+  breaks its content hash and the gate.
+- `world.memory`: bitemporal fact store (`MemoryStore.remember` /
+  `recall` / `history` / `belief_at` / `retract` /
+  `verify_ledger`) with FTS5 + int8-vector hybrid retrieval fused
+  by reciprocal rank fusion. `HashEmbedder` is a deterministic
+  offline stand-in, not a semantic model.
+- `world.kernel`: the end-to-end loop (`Kernel.run`,
+  `KernelTask`, `FREE_TIERS`, `OpenAICompatibleExecutor`,
+  `free_executors_from_env`, `build_prompt`): recall, red gate,
+  cheapest-tier-first escalation with bounded executor retries,
+  green gate, memory write-back, and work-state checkpoint.
+  Generation runs on free tiers (local Ollama/llama.cpp or
+  free-tier hosted endpoints); see `docs/KERNEL_LAYER.md`.
+  `world.local_models` (optional `local` extra) provides the free
+  ONNX BGE-small embedder and MiniLM cross-encoder reranker.
 - `world.producers`: producers fold outside data into a
   `World` as versioned document updates.
   `world.producers.import_transcript(work, text, *, actor=None)`
