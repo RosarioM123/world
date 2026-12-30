@@ -1,0 +1,394 @@
+"""Bitemporal memory with hybrid retrieval (Bao-inspired kernel layer).
+
+Facts carry two time axes:
+
+- **Valid time** (``valid_from``/``valid_to``): when the fact was true
+  in the world.
+- **Recorded time** (``recorded_at``/``superseded_at``): when this
+  store believed it. Writing a new fact for the same
+  ``(subject, predicate)`` supersedes the old one *at write time* by
+  stamping ``superseded_at``; the old row is never edited or deleted,
+  so "what did we believe last Tuesday about March?" stays answerable.
+
+Every write is appended to a SHA-256 hash-chained ledger in the same
+SQLite file (same tamper-evidence pattern as ``world.core``), so
+silent edits to history break :meth:`MemoryStore.verify_ledger`.
+
+Retrieval is hybrid: SQLite FTS5 (BM25) plus vector cosine over
+int8-quantized embeddings, fused with reciprocal rank fusion (RRF),
+then passed through a reranker hook. World ships no embedding or
+rerank model: callers inject an embedder (e.g. EmbeddingGemma-300M
+truncated to 256 dims) and optionally a small-model reranker (e.g.
+Haiku). The built-in :class:`HashEmbedder` is a deterministic
+stand-in for tests and offline use, not a semantic model.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+import sqlite3
+import struct
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+EMBEDDING_DIM = 256
+RRF_K = 60
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS facts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject TEXT NOT NULL,
+    predicate TEXT NOT NULL,
+    object TEXT NOT NULL,
+    text TEXT NOT NULL,
+    valid_from REAL NOT NULL,
+    valid_to REAL,
+    recorded_at REAL NOT NULL,
+    superseded_at REAL,
+    supersedes_id INTEGER REFERENCES facts(id),
+    embedding BLOB,
+    embedding_scale REAL
+);
+CREATE INDEX IF NOT EXISTS facts_subject_predicate
+    ON facts(subject, predicate);
+CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(text, subject, predicate);
+CREATE TABLE IF NOT EXISTS memory_ledger (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    event TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    prev_hash TEXT NOT NULL,
+    hash TEXT NOT NULL
+);
+"""
+
+_GENESIS = hashlib.sha256(b"world-memory-genesis").hexdigest()
+
+
+class Embedder(Protocol):
+    def embed(self, text: str) -> Sequence[float]: ...
+
+
+class HashEmbedder:
+    """Deterministic signed token-hashing embedder (test/offline stand-in)."""
+
+    def __init__(self, dim: int = EMBEDDING_DIM) -> None:
+        self.dim = dim
+
+    def embed(self, text: str) -> list[float]:
+        vec = [0.0] * self.dim
+        for token in re.findall(r"[a-z0-9]+", text.lower()):
+            digest = hashlib.sha256(token.encode()).digest()
+            idx = int.from_bytes(digest[:4], "big") % self.dim
+            vec[idx] += 1.0 if digest[4] % 2 == 0 else -1.0
+        return vec
+
+
+def quantize_embedding(
+    vec: Sequence[float], dim: int = EMBEDDING_DIM
+) -> tuple[bytes, float]:
+    """L2-normalize, truncate/pad to ``dim``, quantize to int8.
+
+    Returns ``(packed_int8_bytes, scale)``; dequantize with
+    ``value * scale``. Truncation is how Matryoshka-style embeddings
+    (e.g. EmbeddingGemma) are shortened, hence truncate, not project.
+    """
+    values = list(vec[:dim]) + [0.0] * max(0, dim - len(vec))
+    norm = math.sqrt(sum(v * v for v in values)) or 1.0
+    values = [v / norm for v in values]
+    peak = max((abs(v) for v in values), default=0.0) or 1.0
+    scale = peak / 127.0
+    packed = struct.pack(
+        f"{dim}b", *[max(-127, min(127, round(v / scale))) for v in values]
+    )
+    return packed, scale
+
+
+def _dequantize(packed: bytes, scale: float) -> list[float]:
+    return [v * scale for v in struct.unpack(f"{len(packed)}b", packed)]
+
+
+def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b, strict=False))
+    na = math.sqrt(sum(x * x for x in a)) or 1.0
+    nb = math.sqrt(sum(y * y for y in b)) or 1.0
+    return dot / (na * nb)
+
+
+@dataclass(frozen=True)
+class Fact:
+    id: int
+    subject: str
+    predicate: str
+    object: str
+    text: str
+    valid_from: float
+    valid_to: float | None
+    recorded_at: float
+    superseded_at: float | None
+    supersedes_id: int | None
+
+
+@dataclass(frozen=True)
+class RecallHit:
+    fact: Fact
+    score: float  # RRF score (pre-rerank)
+    fts_rank: int | None
+    vector_rank: int | None
+
+
+# Reranker hook: given the query and fused hits, return fact ids in
+# preferred order. A small-model reranker (e.g. Haiku) plugs in here.
+Reranker = Callable[[str, list[RecallHit]], list[int]]
+
+
+def _lexical_rerank(query: str, hits: list[RecallHit]) -> list[int]:
+    terms = set(re.findall(r"[a-z0-9]+", query.lower()))
+
+    def overlap(hit: RecallHit) -> int:
+        return len(terms & set(re.findall(r"[a-z0-9]+", hit.fact.text.lower())))
+
+    return [h.fact.id for h in sorted(hits, key=lambda h: (-overlap(h), -h.score))]
+
+
+class MemoryStore:
+    def __init__(
+        self,
+        path: str | Path = ":memory:",
+        *,
+        embedder: Embedder | None = None,
+        now_fn: Callable[[], float] = time.time,
+    ) -> None:
+        self._conn = sqlite3.connect(str(path))
+        self._conn.row_factory = sqlite3.Row
+        self._embedder = embedder or HashEmbedder()
+        self._now = now_fn
+        self._conn.executescript(_SCHEMA)
+        self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    # -- ledger ------------------------------------------------------
+    def _append_ledger(self, event: str, payload: dict) -> None:
+        row = self._conn.execute(
+            "SELECT hash FROM memory_ledger ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+        prev = row["hash"] if row else _GENESIS
+        ts = self._now()
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(
+            f"{prev}|{ts}|{event}|{body}".encode()
+        ).hexdigest()
+        self._conn.execute(
+            "INSERT INTO memory_ledger(ts, event, payload, prev_hash, hash)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (ts, event, body, prev, digest),
+        )
+
+    def verify_ledger(self) -> bool:
+        prev = _GENESIS
+        for row in self._conn.execute(
+            "SELECT * FROM memory_ledger ORDER BY seq"
+        ):
+            if row["prev_hash"] != prev:
+                return False
+            digest = hashlib.sha256(
+                f"{prev}|{row['ts']}|{row['event']}|{row['payload']}".encode()
+            ).hexdigest()
+            if digest != row["hash"]:
+                return False
+            prev = row["hash"]
+        return True
+
+    # -- writes ------------------------------------------------------
+    def remember(
+        self,
+        subject: str,
+        predicate: str,
+        object_: str,
+        text: str,
+        *,
+        valid_from: float | None = None,
+        valid_to: float | None = None,
+        embedding: Sequence[float] | None = None,
+    ) -> Fact:
+        """Write a fact, superseding the current belief at write time."""
+        now = self._now()
+        valid_from = now if valid_from is None else valid_from
+        packed, scale = quantize_embedding(
+            embedding if embedding is not None else self._embedder.embed(text)
+        )
+        with self._conn:  # one transaction: supersede + insert + ledger
+            prior = self._conn.execute(
+                "SELECT id FROM facts WHERE subject=? AND predicate=?"
+                " AND superseded_at IS NULL ORDER BY id DESC LIMIT 1",
+                (subject, predicate),
+            ).fetchone()
+            supersedes_id = prior["id"] if prior else None
+            if supersedes_id is not None:
+                self._conn.execute(
+                    "UPDATE facts SET superseded_at=? WHERE id=?",
+                    (now, supersedes_id),
+                )
+            cur = self._conn.execute(
+                "INSERT INTO facts(subject, predicate, object, text,"
+                " valid_from, valid_to, recorded_at, superseded_at,"
+                " supersedes_id, embedding, embedding_scale)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)",
+                (
+                    subject, predicate, object_, text, valid_from, valid_to,
+                    now, supersedes_id, packed, scale,
+                ),
+            )
+            fact_id = int(cur.lastrowid or 0)
+            self._conn.execute(
+                "INSERT INTO facts_fts(rowid, text, subject, predicate)"
+                " VALUES (?, ?, ?, ?)",
+                (fact_id, text, subject, predicate),
+            )
+            self._append_ledger(
+                "remember",
+                {
+                    "fact_id": fact_id,
+                    "subject": subject,
+                    "predicate": predicate,
+                    "object": object_,
+                    "supersedes_id": supersedes_id,
+                },
+            )
+        return self._get(fact_id)
+
+    def _get(self, fact_id: int) -> Fact:
+        row = self._conn.execute(
+            "SELECT * FROM facts WHERE id=?", (fact_id,)
+        ).fetchone()
+        return _row_to_fact(row)
+
+    # -- reads -------------------------------------------------------
+    def _visible(
+        self, as_of_valid: float, as_of_recorded: float
+    ) -> list[sqlite3.Row]:
+        return self._conn.execute(
+            "SELECT * FROM facts"
+            " WHERE valid_from <= ? AND (valid_to IS NULL OR valid_to > ?)"
+            " AND recorded_at <= ?"
+            " AND (superseded_at IS NULL OR superseded_at > ?)",
+            (as_of_valid, as_of_valid, as_of_recorded, as_of_recorded),
+        ).fetchall()
+
+    def current(self, subject: str, predicate: str) -> Fact | None:
+        row = self._conn.execute(
+            "SELECT * FROM facts WHERE subject=? AND predicate=?"
+            " AND superseded_at IS NULL ORDER BY id DESC LIMIT 1",
+            (subject, predicate),
+        ).fetchone()
+        return _row_to_fact(row) if row else None
+
+    def recall(
+        self,
+        query: str,
+        *,
+        limit: int = 5,
+        as_of_valid: float | None = None,
+        as_of_recorded: float | None = None,
+        embedding: Sequence[float] | None = None,
+        reranker: Reranker | None = None,
+        candidate_pool: int = 50,
+    ) -> list[RecallHit]:
+        """FTS5 + vector candidates, RRF fusion, then rerank."""
+        now = self._now()
+        as_of_valid = now if as_of_valid is None else as_of_valid
+        as_of_recorded = now if as_of_recorded is None else as_of_recorded
+        visible = {
+            row["id"]: row
+            for row in self._visible(as_of_valid, as_of_recorded)
+        }
+        if not visible:
+            return []
+
+        terms = re.findall(r"[a-z0-9]+", query.lower())
+        fts_rank: dict[int, int] = {}
+        if terms:
+            match = " OR ".join(f'"{t}"' for t in terms)
+            rows = self._conn.execute(
+                "SELECT rowid FROM facts_fts WHERE facts_fts MATCH ?"
+                " ORDER BY bm25(facts_fts) LIMIT ?",
+                (match, candidate_pool),
+            ).fetchall()
+            rank = 0
+            for row in rows:
+                if row["rowid"] in visible:
+                    rank += 1
+                    fts_rank[row["rowid"]] = rank
+
+        if embedding is not None:
+            raw_query_vec = list(embedding)
+        else:
+            # Asymmetric embedders (e.g. BGE) encode queries with an
+            # instruction prefix; use it when the embedder offers one.
+            embed_query = getattr(self._embedder, "embed_query", None)
+            raw_query_vec = list(
+                embed_query(query)
+                if callable(embed_query)
+                else self._embedder.embed(query)
+            )
+        # Stored vectors are truncated to EMBEDDING_DIM at write time;
+        # truncate the query the same way so cosine compares like
+        # with like when the embedder is wider (BGE-small is 384).
+        query_vec = raw_query_vec[:EMBEDDING_DIM]
+        scored = []
+        for fact_id, row in visible.items():
+            if row["embedding"] is None:
+                continue
+            vec = _dequantize(row["embedding"], row["embedding_scale"])
+            scored.append((_cosine(query_vec, vec), fact_id))
+        scored.sort(reverse=True)
+        vector_rank = {
+            fact_id: rank
+            for rank, (_, fact_id) in enumerate(scored[:candidate_pool], 1)
+        }
+
+        hits = []
+        for fact_id in set(fts_rank) | set(vector_rank):
+            score = sum(
+                1.0 / (RRF_K + rank)
+                for rank in (fts_rank.get(fact_id), vector_rank.get(fact_id))
+                if rank is not None
+            )
+            hits.append(
+                RecallHit(
+                    fact=_row_to_fact(visible[fact_id]),
+                    score=score,
+                    fts_rank=fts_rank.get(fact_id),
+                    vector_rank=vector_rank.get(fact_id),
+                )
+            )
+        hits.sort(key=lambda h: -h.score)
+        pool = hits[: max(limit, candidate_pool // 2)]
+        order = (reranker or _lexical_rerank)(query, pool)
+        by_id = {h.fact.id: h for h in pool}
+        reranked = [by_id[i] for i in order if i in by_id]
+        reranked += [h for h in pool if h.fact.id not in set(order)]
+        return reranked[:limit]
+
+
+def _row_to_fact(row: sqlite3.Row) -> Fact:
+    return Fact(
+        id=row["id"],
+        subject=row["subject"],
+        predicate=row["predicate"],
+        object=row["object"],
+        text=row["text"],
+        valid_from=row["valid_from"],
+        valid_to=row["valid_to"],
+        recorded_at=row["recorded_at"],
+        superseded_at=row["superseded_at"],
+        supersedes_id=row["supersedes_id"],
+    )
