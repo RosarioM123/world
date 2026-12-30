@@ -95,6 +95,16 @@ class GateVerdict:
 class ContractGate:
     """Red-before-build, green-after-build, hash unchanged throughout."""
 
+    @staticmethod
+    def _unknown_results(
+        spec: LockedSpec, results: dict[str, bool], phase: str
+    ) -> list[str]:
+        known = {test.name for test in spec.acceptance_tests}
+        return [
+            f"{phase} phase: result for unknown test {name!r}"
+            for name in sorted(set(results) - known)
+        ]
+
     def check_red(self, spec: LockedSpec, results: dict[str, bool]) -> GateVerdict:
         """Before building: every acceptance test must exist and fail.
 
@@ -104,6 +114,7 @@ class ContractGate:
         reasons: list[str] = []
         if not spec.is_locked_and_intact:
             reasons.append("spec is not locked or its hash does not match content")
+        reasons.extend(self._unknown_results(spec, results, "red"))
         for test in spec.acceptance_tests:
             if test.name not in results:
                 reasons.append(f"red phase: {test.name} was not run")
@@ -124,6 +135,7 @@ class ContractGate:
         reasons: list[str] = []
         if not spec.is_locked_and_intact:
             reasons.append("spec is not locked or its hash does not match content")
+        reasons.extend(self._unknown_results(spec, results, "green"))
         if builder_spec_hash != spec.content_hash:
             reasons.append("builder worked against a different spec hash")
         for test in spec.acceptance_tests:

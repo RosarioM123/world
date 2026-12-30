@@ -241,3 +241,19 @@ def test_spec_and_test_contract_reject_blank_fields():
     with pytest.raises(ValueError):
         LockedSpec("s", "title", ("does X", "does X"),
                    (TestContract("t", "c"),))
+
+
+def test_gate_rejects_results_for_unknown_tests():
+    spec, gate = _spec(), ContractGate()
+    # A typo'd test name must not silently count as coverage.
+    red = gate.check_red(
+        spec, {"test_x": False, "test_y": False, "test_z": False}
+    )
+    assert not red.accepted
+    assert any("unknown test" in r for r in red.reasons)
+    green = gate.check_green(
+        spec,
+        {"test_x": True, "test_y": True, "extra": True},
+        builder_spec_hash=spec.content_hash,
+    )
+    assert not green.accepted
