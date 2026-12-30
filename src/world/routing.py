@@ -67,6 +67,28 @@ class TaskProfile:
     # 0 = cheapest wins, 1 = fastest wins.
     latency_weight: float = 0.35
 
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.min_capability) or not (
+            0 <= self.min_capability <= 100
+        ):
+            raise ValueError("min_capability must be in [0, 100]")
+        for label, value in (
+            ("est_input_tokens", self.est_input_tokens),
+            ("est_output_tokens", self.est_output_tokens),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{label} must be an int >= 0")
+        for label, cap in (
+            ("max_latency_ms", self.max_latency_ms),
+            ("max_cost", self.max_cost),
+        ):
+            if cap is not None and (not math.isfinite(cap) or cap < 0):
+                raise ValueError(f"{label} must be finite and >= 0")
+        if not math.isfinite(self.latency_weight) or not (
+            0.0 <= self.latency_weight <= 1.0
+        ):
+            raise ValueError("latency_weight must be in [0, 1]")
+
 
 @dataclass(frozen=True)
 class RouteDecision:
@@ -129,8 +151,6 @@ class Router:
         slowest *eligible* tier, so the score is comparable within a
         single decision, not across decisions.
         """
-        if not 0.0 <= task.latency_weight <= 1.0:
-            raise ValueError("latency_weight must be in [0, 1]")
         eligible, rejected = self._eligible(task)
         if not eligible:
             raise NoRouteError(f"no tier satisfies task; rejected={rejected}")

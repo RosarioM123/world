@@ -189,3 +189,17 @@ def test_model_tier_rejects_nonsense_values():
             ModelTier(**base)
     with pytest.raises(ValueError):
         ModelTier("x", 1.0, 1.0, 100, 50).estimate_cost(-1, 0)
+
+
+def test_task_profile_rejects_nonsense_values():
+    for kwargs in (
+        {"min_capability": 101},
+        {"est_input_tokens": -1},
+        {"est_output_tokens": -5},
+        {"max_latency_ms": -1.0},
+        {"max_cost": float("inf")},
+        {"latency_weight": 1.5},
+        {"latency_weight": float("nan")},
+    ):
+        with pytest.raises(ValueError):
+            TaskProfile(**kwargs)
