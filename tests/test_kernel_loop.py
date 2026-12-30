@@ -451,3 +451,29 @@ def test_kernel_non_str_executor_output_escalates(tmp_path):
     assert run.accepted
     assert run.attempts[0].error and "NoneType" in run.attempts[0].error
     assert run.final_output == "hello-world empty-ok"
+
+
+def test_kernel_check_returning_non_dict_is_recorded(tmp_path):
+    memory = MemoryStore(tmp_path / "m.db")
+    calls = {"n": 0}
+
+    def flaky_check(output):
+        calls["n"] += 1
+        if output is None:
+            return {"basic": False, "empty": False}
+        if calls["n"] == 2:
+            return None  # green-phase contract violation
+        return {"basic": True, "empty": True}
+
+    task = KernelTask(spec=_spec(), check=flaky_check)
+    kernel = Kernel(
+        memory=memory,
+        executors={
+            "free-small": lambda *a: "x",
+            "free-mid": lambda *a: "y",
+        },
+        executor_retries=0,
+    )
+    run = kernel.run(task)
+    assert run.accepted  # second tier still got its chance
+    assert "check raised TypeError" in run.attempts[0].reasons[0]

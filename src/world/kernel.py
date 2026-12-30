@@ -441,6 +441,11 @@ class Kernel:
 
         try:
             red_results = task.check(None)
+            if not isinstance(red_results, dict):
+                raise TypeError(
+                    "check returned "
+                    f"{type(red_results).__name__}, expected dict"
+                )
         except Exception as exc:  # noqa: BLE001 - recorded, not raised
             red_results = {t.name: False for t in spec.acceptance_tests}
             red = self.gate.check_red(spec, red_results)
@@ -515,6 +520,11 @@ class Kernel:
                 continue
             try:
                 results = task.check(output)
+                if not isinstance(results, dict):
+                    raise TypeError(
+                        "check returned "
+                        f"{type(results).__name__}, expected dict"
+                    )
             except Exception as exc:  # noqa: BLE001 - failed attempt
                 # A check that crashes on this output (e.g. exec of
                 # broken builder code) fails the attempt; the next
