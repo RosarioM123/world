@@ -8,6 +8,7 @@ silently break downstream mypy runs.
 
 import importlib
 import importlib.util
+import tomllib
 from pathlib import Path
 
 
@@ -55,3 +56,12 @@ def test_ingestion_reexports_transcript():
 
     assert ingestion.transcript is not None
     assert "transcript" in ingestion.__all__
+
+
+def test_dev_extra_provides_lint_tools():
+    data = tomllib.loads(
+        (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
+    )
+    dev = data["project"]["optional-dependencies"]["dev"]
+    assert any(d.startswith("ruff==") for d in dev)
+    assert any(d.startswith("mypy==") for d in dev)

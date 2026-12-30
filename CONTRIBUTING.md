@@ -3,7 +3,7 @@
 ## Setup
 
 ```bash
-pip install -e ".[test]"
+pip install -e ".[test,dev]"
 python -m pytest tests/ -q --cov
 ```
 

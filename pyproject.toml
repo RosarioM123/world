@@ -50,6 +50,12 @@ conformance = [
     "langgraph-checkpoint==4.3.2",
     "letta-client==1.12.1",
 ]
+# CONTRIBUTING's lint commands (ruff/mypy) must work after the
+# documented install; pins mirror CI's lint job.
+dev = [
+    "ruff==0.17.5",
+    "mypy==2.4.1",
+]
 test = [
     "pytest==9.1.1",
     "pytest-cov==7.1.0",
