@@ -1,0 +1,118 @@
+"""Locked specs with failing-test contracts (Bao-inspired builder gate).
+
+An agent builder is handed a spec whose content hash is locked before
+work starts, plus acceptance tests that must be observed *failing*
+(red) before the build and *passing* (green) after it. A builder
+cannot quietly edit the spec to match whatever it produced: any edit
+changes the hash and the gate rejects it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class TestContract:
+    __test__ = False  # not a pytest test class
+
+    name: str
+    # How the test is run (command, file, or check description). World
+    # records the contract; executing it is the builder harness's job.
+    check: str
+
+
+@dataclass(frozen=True)
+class LockedSpec:
+    spec_id: str
+    title: str
+    requirements: tuple[str, ...]
+    acceptance_tests: tuple[TestContract, ...]
+    content_hash: str = ""
+
+    def canonical(self) -> str:
+        return json.dumps(
+            {
+                "spec_id": self.spec_id,
+                "title": self.title,
+                "requirements": list(self.requirements),
+                "acceptance_tests": [
+                    {"name": t.name, "check": t.check}
+                    for t in self.acceptance_tests
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    def computed_hash(self) -> str:
+        return hashlib.sha256(self.canonical().encode("utf-8")).hexdigest()
+
+    def lock(self) -> LockedSpec:
+        """Return a copy sealed with its content hash."""
+        if not self.acceptance_tests:
+            raise ValueError("a locked spec needs at least one acceptance test")
+        names = [t.name for t in self.acceptance_tests]
+        if len(set(names)) != len(names):
+            raise ValueError("acceptance test names must be unique")
+        return LockedSpec(
+            self.spec_id,
+            self.title,
+            self.requirements,
+            self.acceptance_tests,
+            self.computed_hash(),
+        )
+
+    @property
+    def is_locked_and_intact(self) -> bool:
+        return bool(self.content_hash) and self.content_hash == self.computed_hash()
+
+
+@dataclass(frozen=True)
+class GateVerdict:
+    accepted: bool
+    reasons: tuple[str, ...]
+
+
+class ContractGate:
+    """Red-before-build, green-after-build, hash unchanged throughout."""
+
+    def check_red(self, spec: LockedSpec, results: dict[str, bool]) -> GateVerdict:
+        """Before building: every acceptance test must exist and fail.
+
+        A test that already passes proves nothing about the build; a
+        missing test means the contract was never actually run.
+        """
+        reasons: list[str] = []
+        if not spec.is_locked_and_intact:
+            reasons.append("spec is not locked or its hash does not match content")
+        for test in spec.acceptance_tests:
+            if test.name not in results:
+                reasons.append(f"red phase: {test.name} was not run")
+            elif results[test.name]:
+                reasons.append(
+                    f"red phase: {test.name} already passes before the build"
+                )
+        return GateVerdict(not reasons, tuple(reasons) or ("red phase clean",))
+
+    def check_green(
+        self,
+        spec: LockedSpec,
+        results: dict[str, bool],
+        *,
+        builder_spec_hash: str,
+    ) -> GateVerdict:
+        """After building: same locked hash, every test present and passing."""
+        reasons: list[str] = []
+        if not spec.is_locked_and_intact:
+            reasons.append("spec is not locked or its hash does not match content")
+        if builder_spec_hash != spec.content_hash:
+            reasons.append("builder worked against a different spec hash")
+        for test in spec.acceptance_tests:
+            if test.name not in results:
+                reasons.append(f"green phase: {test.name} was not run")
+            elif not results[test.name]:
+                reasons.append(f"green phase: {test.name} still fails")
+        return GateVerdict(not reasons, tuple(reasons) or ("contract satisfied",))
