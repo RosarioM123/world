@@ -530,3 +530,10 @@ def test_normalize_deltas_rejects_typo_keys():
         normalize_deltas({"capcity": 5, "cashh": 2})
     assert normalize_deltas({"capacity": 5}) == (5.0, 0.0)
     assert normalize_deltas({}) == (0.0, 0.0)
+
+
+def test_replay_to_requires_exact_int_height(ledger):
+    for bad in (True, 1.9, float("nan"), float("inf"), "1"):
+        with pytest.raises(ValueError, match="height must be an int"):
+            ledger.replay_to(bad)  # type: ignore[arg-type]
+    assert ledger.replay_to(0)

@@ -573,6 +573,13 @@ class LocalLedger:
         behind time-travel reads: ``state_at_block(N)`` and, via the
         timestamp sidecar, ``state_at_time(T)``.
         """
+        # Exact int only: True replayed to height 1, 1.9 truncated
+        # through the SQL comparison, NaN silently returned the
+        # genesis state, and inf returned the latest.
+        if type(height) is not int:
+            raise ValueError(
+                f"height must be an int, got {type(height).__name__}."
+            )
         if height < 0:
             raise ValueError("height must be non-negative.")
         height = min(height, self.latest_height)
