@@ -105,7 +105,9 @@ class KernelRun:
                 {
                     "tier": a.tier,
                     "accepted": a.accepted,
-                    "results": a.results,
+                    # Copy: mutating the state dict must not mutate
+                    # the recorded attempt it was derived from.
+                    "results": dict(a.results),
                     "reasons": list(a.reasons),
                     "latency_ms": round(a.latency_ms, 1),
                     "error": a.error,
@@ -115,6 +117,8 @@ class KernelRun:
             ],
             "recalled": list(self.recalled),
             "checkpoint": self.checkpoint,
+            "checkpoint_seq": self.checkpoint_seq,
+            "red_reasons": list(self.red_reasons),
             "final_output": self.final_output,
         }
 

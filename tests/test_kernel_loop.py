@@ -529,3 +529,16 @@ def test_free_executors_env_misconfiguration_is_named():
     )
     assert ollama["free-small"].base_url == "http://localhost:11434/v1"  # type: ignore[attr-defined]
     assert free_executors_from_env({"WORLD_USE_OLLAMA": "true"})
+
+
+def test_kernel_run_to_state_is_complete_and_detached(tmp_path):
+    memory = MemoryStore(tmp_path / "m.db")
+    kernel = Kernel(
+        memory=memory,
+        executors={"free-small": lambda *a: "hello-world empty-ok"},
+    )
+    run = kernel.run(_task())
+    state = run.to_state()
+    assert "checkpoint_seq" in state and "red_reasons" in state
+    state["attempts"][0]["results"]["basic"] = False
+    assert run.attempts[0].results["basic"] is True
