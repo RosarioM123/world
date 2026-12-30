@@ -82,6 +82,20 @@ def _tokens(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", text.lower())
 
 
+def _require_text(label: str, value: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label} must not be empty")
+
+
+def _require_finite_time(label: str, value: float) -> None:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
+        raise ValueError(f"{label} must be finite")
+
+
 class Embedder(Protocol):
     def embed(self, text: str) -> Sequence[float]: ...
 
@@ -295,16 +309,16 @@ class MemoryStore:
             ("object", object_),
             ("text", text),
         ):
-            if not value.strip():
-                raise ValueError(f"{label} must not be empty")
+            _require_text(label, value)
         now = self._now()
         valid_from = now if valid_from is None else valid_from
-        if not math.isfinite(valid_from):
-            raise ValueError("valid_from must be finite")
-        if valid_to is not None and (
-            not math.isfinite(valid_to) or valid_to <= valid_from
-        ):
-            raise ValueError("valid_to must be finite and after valid_from")
+        _require_finite_time("valid_from", valid_from)
+        if valid_to is not None:
+            _require_finite_time("valid_to", valid_to)
+            if valid_to <= valid_from:
+                raise ValueError(
+                    "valid_to must be finite and after valid_from"
+                )
         packed, scale = quantize_embedding(
             embedding if embedding is not None else self._embedder.embed(text)
         )
@@ -361,6 +375,8 @@ class MemoryStore:
         records the retraction. Returns the retracted fact, or None
         when there was no current belief to withdraw.
         """
+        _require_text("subject", subject)
+        _require_text("predicate", predicate)
         now = self._now()
         with self._conn:
             row = self._conn.execute(
@@ -401,6 +417,8 @@ class MemoryStore:
         ).fetchall()
 
     def current(self, subject: str, predicate: str) -> Fact | None:
+        _require_text("subject", subject)
+        _require_text("predicate", predicate)
         row = self._conn.execute(
             "SELECT * FROM facts WHERE subject=? AND predicate=?"
             " AND superseded_at IS NULL ORDER BY id DESC LIMIT 1",
@@ -410,6 +428,8 @@ class MemoryStore:
 
     def history(self, subject: str, predicate: str) -> list[Fact]:
         """Every version of a belief, oldest first, superseded included."""
+        _require_text("subject", subject)
+        _require_text("predicate", predicate)
         rows = self._conn.execute(
             "SELECT * FROM facts WHERE subject=? AND predicate=?"
             " ORDER BY recorded_at, id",
@@ -430,13 +450,14 @@ class MemoryStore:
         Answers "what did we believe last Tuesday about March?"
         directly, without going through ranked recall.
         """
+        _require_text("subject", subject)
+        _require_text("predicate", predicate)
         now = self._now()
         valid = now if as_of_valid is None else as_of_valid
         recorded = now if as_of_recorded is None else as_of_recorded
         for label, value in (("as_of_valid", valid),
                              ("as_of_recorded", recorded)):
-            if not math.isfinite(value):
-                raise ValueError(f"{label} must be finite")
+            _require_finite_time(label, value)
         row = self._conn.execute(
             "SELECT * FROM facts WHERE subject=? AND predicate=?"
             " AND valid_from <= ? AND (valid_to IS NULL OR valid_to > ?)"

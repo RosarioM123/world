@@ -472,3 +472,15 @@ def test_quantize_embedding_survives_huge_finite_values():
     assert scale > 0
     with pytest.raises(ValueError):
         quantize_embedding(["1.0", "2.0"], dim=2)  # type: ignore[list-item]
+
+
+def test_memory_rejects_non_string_fields_and_bool_times():
+    store = MemoryStore()
+    with pytest.raises(ValueError, match="subject"):
+        store.remember(123, "p", "o", "text")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="valid_from"):
+        store.remember("s", "p", "o", "text", valid_from=True)
+    with pytest.raises(ValueError, match="subject"):
+        store.current("", "p")
+    with pytest.raises(ValueError, match="predicate"):
+        store.retract("s", "  ")
