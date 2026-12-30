@@ -464,3 +464,11 @@ def test_router_freezes_tier_list():
     assert [t.name for t in router.tiers] == ["a"]
     with pytest.raises(ValueError, match="ModelTier"):
         Router(["a"])  # type: ignore[list-item]
+
+
+def test_quantize_embedding_survives_huge_finite_values():
+    packed, scale = quantize_embedding([1e308, 1e308], dim=2)
+    assert packed != b"\x00\x00"  # was all-zero via inf norm
+    assert scale > 0
+    with pytest.raises(ValueError):
+        quantize_embedding(["1.0", "2.0"], dim=2)  # type: ignore[list-item]

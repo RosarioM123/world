@@ -114,11 +114,23 @@ def quantize_embedding(
     """
     if isinstance(dim, bool) or not isinstance(dim, int) or dim <= 0:
         raise ValueError("dim must be a positive int")
-    if not vec:
+    if isinstance(vec, (str, bytes)) or not vec:
         raise ValueError("cannot quantize an empty embedding")
-    if any(not math.isfinite(v) for v in vec):
-        raise ValueError("embedding values must be finite")
-    values = list(vec[:dim]) + [0.0] * max(0, dim - len(vec))
+    if any(
+        isinstance(v, bool) or not isinstance(v, (int, float))
+        or not math.isfinite(v)
+        for v in vec
+    ):
+        raise ValueError("embedding values must be finite numbers")
+    values = [float(v) for v in vec[:dim]] + [0.0] * max(
+        0, dim - len(vec)
+    )
+    # Scale by the peak before squaring: finite-but-huge values
+    # (1e308) square to inf, the norm becomes inf, and every
+    # component silently quantizes to zero.
+    peak0 = max((abs(v) for v in values), default=0.0)
+    if peak0 > 0:
+        values = [v / peak0 for v in values]
     norm = math.sqrt(sum(v * v for v in values)) or 1.0
     values = [v / norm for v in values]
     peak = max((abs(v) for v in values), default=0.0) or 1.0
