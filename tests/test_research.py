@@ -403,3 +403,40 @@ def test_pilot_demo_end_to_end_and_fresh_process_resume(tmp_path, monkeypatch):
     assert "tasks: ['t-remodel', 't-redraft']" in resume.stdout
     assert "Price the initiation note against the revised thesis" in resume.stdout
     assert "Packet state version: 5" in resume.stdout
+
+
+def test_active_assumption_with_dangling_validator_is_flagged():
+    # Naming a validator is a claim of support. When that evidence
+    # is missing or non-supporting, an active assumption appeared
+    # nowhere in the report even though freshness triggers on it.
+    for evidence, validated_by in [
+        ([], "gone"),
+        ([Evidence(claim="no", id="e1", stance="contradicts")], "e1"),
+        ([Evidence(claim="ctx", id="e1", stance="context")], "e1"),
+    ]:
+        state = AgentState(
+            objective="o",
+            evidence=evidence,
+            assumptions=[
+                Assumption(
+                    text="a", id="a1", status="active", validated_by=validated_by
+                )
+            ],
+        )
+        assert thesis_challenge_report(state)["unsupported_assumptions"] == ["a1"]
+    # Active with no validator named is ordinary undefended work,
+    # and active with a supporting validator is fine: neither flags.
+    for evidence, validated_by in [
+        ([], None),
+        ([Evidence(claim="yes", id="e1", stance="supports")], "e1"),
+    ]:
+        state = AgentState(
+            objective="o",
+            evidence=evidence,
+            assumptions=[
+                Assumption(
+                    text="a", id="a1", status="active", validated_by=validated_by
+                )
+            ],
+        )
+        assert thesis_challenge_report(state)["unsupported_assumptions"] == []

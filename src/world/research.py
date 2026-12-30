@@ -422,15 +422,31 @@ def thesis_challenge_report(state: AgentState) -> dict[str, Any]:
         ],
         # A validated mark with no validating evidence, a missing
         # one, or a non-supporting one is undefended by definition;
-        # it used to appear nowhere in this report.
+        # it used to appear nowhere in this report. An active
+        # assumption that names a validator gets the same flag when
+        # that validator is missing or non-supporting: naming one
+        # is a claim of support, and freshness already triggers on
+        # exactly this shape. Active with no validator named is
+        # ordinary undefended work, not a false claim, so it stays
+        # unflagged here.
         "unsupported_assumptions": [
             a.id
             for a in state.assumptions
-            if a.status == "validated"
-            and (
-                not a.validated_by
-                or a.validated_by not in evidence_by_id
-                or evidence_by_id[a.validated_by].stance != "supports"
+            if (
+                a.status == "validated"
+                and (
+                    not a.validated_by
+                    or a.validated_by not in evidence_by_id
+                    or evidence_by_id[a.validated_by].stance != "supports"
+                )
+            )
+            or (
+                a.status == "active"
+                and a.validated_by
+                and (
+                    a.validated_by not in evidence_by_id
+                    or evidence_by_id[a.validated_by].stance != "supports"
+                )
             )
         ],
         "open_questions": list(state.open_questions),
