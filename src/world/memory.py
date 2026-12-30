@@ -210,8 +210,16 @@ class MemoryStore:
         embedder: Embedder | None = None,
         now_fn: Callable[[], float] = time.time,
     ) -> None:
-        self._conn = sqlite3.connect(str(path))
+        self._conn = sqlite3.connect(str(path), timeout=30.0)
         self._conn.row_factory = sqlite3.Row
+        # Kernel runs resume across processes on the same file:
+        # WAL lets readers proceed during a write, busy_timeout
+        # waits out a competing writer instead of erroring, and
+        # foreign_keys makes the supersedes reference real.
+        self._conn.execute("PRAGMA busy_timeout=30000")
+        self._conn.execute("PRAGMA foreign_keys=ON")
+        if str(path) != ":memory:":
+            self._conn.execute("PRAGMA journal_mode=WAL")
         self._embedder = embedder or HashEmbedder()
         self._now = now_fn
         self._conn.executescript(_SCHEMA)

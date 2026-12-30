@@ -583,3 +583,14 @@ def test_remember_supersedes_all_current_rows():
         f for f in store.history("s", "p") if f.superseded_at is None
     ]
     assert [f.object for f in current] == ["two"]
+
+
+def test_memory_store_file_db_uses_wal_and_busy_timeout(tmp_path):
+    store = MemoryStore(tmp_path / "m.db")
+    mode = store._conn.execute("PRAGMA journal_mode").fetchone()[0]
+    busy = store._conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    fk = store._conn.execute("PRAGMA foreign_keys").fetchone()[0]
+    assert mode.lower() == "wal"
+    assert busy == 30000
+    assert fk == 1
+    store.close()
