@@ -179,7 +179,7 @@ def test_openai_compatible_executor_parses_response(monkeypatch):
         def __exit__(self, *exc):
             return False
 
-        def read(self):
+        def read(self, size=-1):
             return json.dumps(
                 {"choices": [{"message": {"content": "done"}}]}
             ).encode()
@@ -190,7 +190,10 @@ def test_openai_compatible_executor_parses_response(monkeypatch):
         return FakeResponse()
 
     monkeypatch.setattr(
-        "world.kernel.urllib.request.urlopen", fake_urlopen
+        "world.kernel.urllib.request.build_opener",
+        lambda *handlers: type(
+            "Opener", (), {"open": staticmethod(fake_urlopen)}
+        )(),
     )
     executor = OpenAICompatibleExecutor(
         base_url="http://localhost:11434/v1", model="llama3.2:3b"
@@ -403,7 +406,12 @@ def test_openai_executor_wraps_connection_and_shape_errors(monkeypatch):
     def refused(request, timeout=None):
         raise urllib.error.URLError("connection refused")
 
-    monkeypatch.setattr("world.kernel.urllib.request.urlopen", refused)
+    monkeypatch.setattr(
+        "world.kernel.urllib.request.build_opener",
+        lambda *handlers: type(
+            "Opener", (), {"open": staticmethod(refused)}
+        )(),
+    )
     with pytest.raises(RuntimeError, match="cannot reach"):
         executor(_task(), FREE_TIERS[0], [], ())
 
@@ -414,14 +422,18 @@ def test_openai_executor_wraps_connection_and_shape_errors(monkeypatch):
         def __exit__(self, *exc):
             return False
 
-        def read(self):
+        def read(self, size=-1):
             return json.dumps(
                 {"choices": [{"message": {"content": None}}]}
             ).encode()
 
     monkeypatch.setattr(
-        "world.kernel.urllib.request.urlopen",
-        lambda request, timeout=None: NullContent(),
+        "world.kernel.urllib.request.build_opener",
+        lambda *handlers: type(
+            "Opener", (),
+            {"open": staticmethod(
+                lambda request, timeout=None: NullContent())},
+        )(),
     )
     with pytest.raises(RuntimeError, match="no text content"):
         executor(_task(), FREE_TIERS[0], [], ())
@@ -477,3 +489,27 @@ def test_kernel_check_returning_non_dict_is_recorded(tmp_path):
     run = kernel.run(task)
     assert run.accepted  # second tier still got its chance
     assert "check raised TypeError" in run.attempts[0].reasons[0]
+
+
+def test_openai_executor_rejects_credentialed_base_url():
+    from world.kernel import OpenAICompatibleExecutor
+
+    for url in (
+        "https://user:pass@example.com/v1",
+        "https://example.com/v1?key=abc",
+        "https://example.com/v1#frag",
+    ):
+        with pytest.raises(ValueError, match="base_url"):
+            OpenAICompatibleExecutor(base_url=url, model="m")
+
+
+def test_no_redirect_handler_refuses():
+    import urllib.error
+
+    from world.kernel import _NoRedirectHandler
+
+    handler = _NoRedirectHandler()
+    with pytest.raises(urllib.error.HTTPError, match="redirect refused"):
+        handler.redirect_request(
+            None, None, 302, "Found", {}, "https://evil.example/"
+        )

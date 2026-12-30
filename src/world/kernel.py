@@ -167,6 +167,20 @@ def build_prompt(
     return "\n".join(lines)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects: stdlib replay would resend the request to
+    an arbitrary Location with the Authorization header intact."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            newurl, code, f"redirect refused ({code} to {newurl})",
+            headers, fp,
+        )
+
+
+_MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+
+
 class OpenAICompatibleExecutor:
     """Chat executor for any OpenAI-compatible endpoint, free or paid.
 
@@ -189,14 +203,21 @@ class OpenAICompatibleExecutor:
             raise ValueError(
                 f"base_url must be an http(s) URL, got {base_url!r}"
             )
+        if parsed.username or parsed.password or parsed.query or parsed.fragment:
+            # Credentials belong in api_key (header), never in a URL
+            # that gets logged; query/fragment would corrupt the
+            # /chat/completions path appended below.
+            raise ValueError(
+                "base_url must not contain credentials, query, or fragment"
+            )
         if not model.strip():
             raise ValueError("model must not be empty")
         if not math.isfinite(timeout_secs) or timeout_secs <= 0:
             raise ValueError("timeout_secs must be finite and > 0")
         if not math.isfinite(temperature) or not 0.0 <= temperature <= 2.0:
             raise ValueError("temperature must be in [0, 2]")
-        self.base_url = base_url.rstrip("/")
-        self.model = model
+        self.base_url = base_url.strip().rstrip("/")
+        self.model = model.strip()
         self._api_key = api_key
         self.timeout_secs = timeout_secs
         self.temperature = temperature
@@ -231,11 +252,18 @@ class OpenAICompatibleExecutor:
             headers=headers,
             method="POST",
         )
+        opener = urllib.request.build_opener(_NoRedirectHandler)
         try:
-            with urllib.request.urlopen(
+            with opener.open(
                 request, timeout=self.timeout_secs
             ) as response:
-                body = json.loads(response.read().decode("utf-8"))
+                raw = response.read(_MAX_RESPONSE_BYTES + 1)
+                if len(raw) > _MAX_RESPONSE_BYTES:
+                    raise RuntimeError(
+                        f"chat response from {self.model} exceeds "
+                        f"{_MAX_RESPONSE_BYTES} bytes"
+                    )
+                body = json.loads(raw.decode("utf-8"))
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:500]
             raise RuntimeError(
