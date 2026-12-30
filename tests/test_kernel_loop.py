@@ -435,3 +435,19 @@ def test_kernel_rejects_non_finite_backoff(tmp_path):
                 executors={},
                 retry_backoff_secs=bad,
             )
+
+
+def test_kernel_non_str_executor_output_escalates(tmp_path):
+    memory = MemoryStore(tmp_path / "m.db")
+    kernel = Kernel(
+        memory=memory,
+        executors={
+            "free-small": lambda *a: None,
+            "free-mid": lambda *a: "hello-world empty-ok",
+        },
+        executor_retries=0,
+    )
+    run = kernel.run(_task())
+    assert run.accepted
+    assert run.attempts[0].error and "NoneType" in run.attempts[0].error
+    assert run.final_output == "hello-world empty-ok"

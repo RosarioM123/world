@@ -396,6 +396,14 @@ class Kernel:
                 output = self.executors[tier.name](
                     task, tier, recalled, tuple(attempts)
                 )
+                if not isinstance(output, str) or not output.strip():
+                    # None/123/"" from a builder is an executor
+                    # failure (retry, then escalate), not output
+                    # the contract should judge or record as final.
+                    raise TypeError(
+                        "executor returned "
+                        f"{type(output).__name__}, expected non-empty str"
+                    )
             except Exception as exc:  # noqa: BLE001 - retry/escalate
                 error = f"{type(exc).__name__}: {exc}"
                 if retry < self.executor_retries:
