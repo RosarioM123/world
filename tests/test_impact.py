@@ -194,3 +194,27 @@ def test_challenged_state_saves_and_loads(tmp_path, monkeypatch):
     assert loaded == new_state
     claim = next(c for c in loaded.claims if c.id == "c-1")
     assert claim.status == "contested"
+
+
+def test_impact_excludes_start_on_self_loop_and_cycle():
+    # The start entity is not its own dependent, even when an
+    # unvalidated state carries a self-loop or a cycle back to it.
+    self_loop = AgentState(
+        objective="o", claims=[Claim(text="c", id="c1", supersedes="c1")]
+    )
+    assert impact_of_claim(self_loop, "c1")["claims"] == []
+    cycle = AgentState(
+        objective="o",
+        claims=[
+            Claim(text="a", id="c1", supersedes="c2"),
+            Claim(text="b", id="c2", supersedes="c1"),
+        ],
+    )
+    assert [c.id for c in impact_of_claim(cycle, "c1")["claims"]] == ["c2"]
+    challenged_self = AgentState(
+        objective="o",
+        evidence=[
+            Evidence(claim="x", id="e1", stance="contradicts", challenges="e1")
+        ],
+    )
+    assert impact_of_evidence(challenged_self, "e1")["evidence"] == []

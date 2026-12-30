@@ -250,6 +250,11 @@ def _impact_from(state: AgentState, start: tuple[str, str]) -> dict[str, list[An
             if dependent not in reached:
                 reached.add(dependent)
                 stack.append(dependent)
+    # The start entity is not its own dependent. A self-loop or a
+    # cycle back to the start (possible on an unvalidated state,
+    # which this module accepts) used to list the start in its own
+    # blast radius; its other dependents are still reached above.
+    reached.discard(start)
     # Copies, not aliases: mutating a report entity must not
     # rewrite the state the report was derived from.
     return {
