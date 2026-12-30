@@ -375,3 +375,27 @@ def test_provenance_on_id_less_state(tmp_path, monkeypatch):
             "detail": "accepted decision cites no evidence",
         }
     ]
+
+
+def test_decision_queries_reject_duplicate_decision_ids(tmp_path, monkeypatch):
+    # Duplicate decision ids returned both copies as separate rows
+    # for one id in these three queries, while explain_decision
+    # already rejected the same raw snapshot.
+    _world_dir(tmp_path, monkeypatch)
+    w = World("prov-dup-decisions")
+    state = AgentState(
+        objective="o",
+        decisions=[
+            Decision(text="a", id="d1", status="proposed", evidence_ids=["e1"]),
+            Decision(text="b", id="d1", status="proposed", evidence_ids=["e1"]),
+        ],
+        evidence=[Evidence(claim="x", id="e1", source="src")],
+    )
+    w.update({"handoff": state.to_dict()}, actor="a", note="n")
+    for query in (
+        lambda: decisions_for_evidence(w, "e1"),
+        lambda: decisions_for_source(w, "src"),
+        lambda: unsupported_conclusions(w),
+    ):
+        with pytest.raises(ValueError, match="duplicate decision id"):
+            query()

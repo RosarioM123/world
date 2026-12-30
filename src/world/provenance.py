@@ -901,6 +901,9 @@ def decisions_for_evidence(
     state = load_state(w, version=version)
     _by_unique_id(state.evidence, "evidence")
     _by_unique_id(state.claims, "claim")
+    # Duplicate decision ids returned both copies as separate rows
+    # for one id; explain_decision already rejects this shape.
+    _by_unique_id(state.decisions, "decision")
     if not any(e.id == evidence_id for e in state.evidence):
         raise KeyError(f"no evidence with id {evidence_id!r} in world {w.name!r}")
     claim_ids = {
@@ -942,6 +945,7 @@ def decisions_for_source(
     state = load_state(w, version=version)
     _by_unique_id(state.evidence, "evidence")
     _by_unique_id(state.claims, "claim")
+    _by_unique_id(state.decisions, "decision")
     if not any(e.source == source for e in state.evidence):
         raise KeyError(f"no evidence from source {source!r} in world {w.name!r}")
     linked = {e.id for e in state.evidence if e.id and e.source == source}
@@ -1128,6 +1132,7 @@ def unsupported_conclusions(
     _require_version_arg(version)
     w = _coerce_world(world)
     state = load_state(w, version=version)
+    _by_unique_id(state.decisions, "decision")
     out: list[dict[str, Any]] = []
     for d in state.decisions:
         if d.status not in _LIVE_DECISION_STATUSES:
