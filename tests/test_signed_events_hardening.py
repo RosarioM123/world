@@ -134,3 +134,16 @@ def test_verify_event_rejects_wrong_length_public_key_cleanly():
     event = _sign({"x": 1})
     assert verify_event(event, b"\x00" * 10) is False
     assert verify_event(event, b"") is False
+
+
+def test_chain_report_failures_are_immutable():
+    from world.signed_events import ChainReport
+
+    report = ChainReport(ok=True, checked=0, failures=[])
+    assert report.failures == []
+    with pytest.raises(TypeError, match="immutable"):
+        report.failures.append("x")
+    with pytest.raises(TypeError, match="immutable"):
+        report.failures += ["x"]
+    assert report.ok is True
+    assert report.failures == []

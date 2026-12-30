@@ -687,6 +687,21 @@ def verify_event(event: SignedEvent, public_key: bytes) -> bool:
     return ed25519.checkvalid(signature, message, public_key)
 
 
+class _FrozenFailures(list):
+    """A list that refuses mutation, preserving list equality.
+
+    ChainReport is frozen and requires ok == (not failures), but
+    the stored list stayed mutable, so appending a failure to an
+    ok report broke the invariant the constructor enforced.
+    """
+
+    def _blocked(self, *args: Any, **kwargs: Any) -> Any:
+        raise TypeError("chain report failures are immutable")
+
+    append = extend = insert = remove = pop = clear = sort = reverse = _blocked
+    __setitem__ = __delitem__ = __iadd__ = __imul__ = _blocked
+
+
 @dataclass(frozen=True)
 class ChainReport:
     ok: bool
@@ -723,7 +738,7 @@ class ChainReport:
         if self.ok != (not failures):
             raise ValueError("chain report ok must match its failures")
         object.__setattr__(self, "checked", int.__int__(self.checked))
-        object.__setattr__(self, "failures", failures)
+        object.__setattr__(self, "failures", _FrozenFailures(failures))
 
 
 def verify_chain(
