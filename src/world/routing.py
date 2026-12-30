@@ -204,6 +204,19 @@ class Router:
         eligible, rejected = self._eligible(task)
         if not eligible:
             raise NoRouteError(f"no tier satisfies task; rejected={rejected}")
+        # Equal-cost tiers (every free tier costs 0) escalate by
+        # capability, then latency, then name: cheapest-first alone
+        # would try a frontier free model before a small one whenever
+        # the caller listed them in that order.
         return tuple(
-            tier for tier, _ in sorted(eligible, key=lambda item: item[1])
+            tier
+            for tier, _ in sorted(
+                eligible,
+                key=lambda item: (
+                    item[1],
+                    item[0].capability,
+                    item[0].p50_latency_ms,
+                    item[0].name,
+                ),
+            )
         )

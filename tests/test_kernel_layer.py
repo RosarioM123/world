@@ -219,3 +219,13 @@ def test_context_window_must_hold_input_plus_output():
     )
     assert decision.tier.name == "big-ctx"
     assert "context window" in decision.rejected["small-ctx"]
+
+
+def test_escalation_ladder_equal_cost_escalates_by_capability():
+    free_frontier = ModelTier("free-frontier", 0.0, 0.0, 6_000, 95)
+    free_small = ModelTier("free-small", 0.0, 0.0, 800, 55)
+    free_mid = ModelTier("free-mid", 0.0, 0.0, 2_500, 80)
+    ladder = Router((free_frontier, free_mid, free_small)).escalation_ladder(
+        TaskProfile(min_capability=50)
+    )
+    assert [t.name for t in ladder] == ["free-small", "free-mid", "free-frontier"]
