@@ -257,3 +257,15 @@ def test_gate_rejects_results_for_unknown_tests():
         builder_spec_hash=spec.content_hash,
     )
     assert not green.accepted
+
+
+def test_locked_spec_dict_roundtrip_preserves_hash_check():
+    import json
+
+    spec = _spec()
+    restored = LockedSpec.from_dict(json.loads(json.dumps(spec.to_dict())))
+    assert restored == spec
+    assert restored.is_locked_and_intact
+    tampered = spec.to_dict()
+    tampered["requirements"] = ["does X and quietly more"]
+    assert not LockedSpec.from_dict(tampered).is_locked_and_intact

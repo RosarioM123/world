@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,37 @@ class LockedSpec:
             self.requirements,
             self.acceptance_tests,
             self.computed_hash(),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-ready form, content hash included for verification."""
+        return {
+            "spec_id": self.spec_id,
+            "title": self.title,
+            "requirements": list(self.requirements),
+            "acceptance_tests": [
+                {"name": t.name, "check": t.check}
+                for t in self.acceptance_tests
+            ],
+            "content_hash": self.content_hash,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> LockedSpec:
+        """Rebuild a spec from :meth:`to_dict` output.
+
+        The stored hash is carried over, not recomputed, so a spec
+        edited in transit still fails ``is_locked_and_intact``.
+        """
+        return cls(
+            spec_id=str(data["spec_id"]),
+            title=str(data["title"]),
+            requirements=tuple(str(r) for r in data["requirements"]),
+            acceptance_tests=tuple(
+                TestContract(str(t["name"]), str(t["check"]))
+                for t in data["acceptance_tests"]
+            ),
+            content_hash=str(data.get("content_hash", "")),
         )
 
     @property
