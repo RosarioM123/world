@@ -383,17 +383,23 @@ def reverification_triggers(
         triggers.append(trigger)
     for assumption in state.assumptions:
         if assumption.status == "stale":
-            triggers.append(
-                {
-                    "subject_kind": "assumption",
-                    "subject_id": assumption.id,
-                    "reason": "assumption marked stale",
-                    "evidence_ids": (
-                        [assumption.validated_by] if assumption.validated_by else []
-                    ),
-                    "decision_ids": [],
-                }
-            )
+            # Same row shape as assess(): a validator that is not
+            # in state belongs under missing_evidence_ids, not
+            # listed as present evidence.
+            stale_trigger: dict[str, Any] = {
+                "subject_kind": "assumption",
+                "subject_id": assumption.id,
+                "reason": "assumption marked stale",
+                "evidence_ids": (
+                    [assumption.validated_by]
+                    if assumption.validated_by in freshness
+                    else []
+                ),
+                "decision_ids": [],
+            }
+            if assumption.validated_by and assumption.validated_by not in freshness:
+                stale_trigger["missing_evidence_ids"] = [assumption.validated_by]
+            triggers.append(stale_trigger)
             continue
         if assumption.status == "validated" and not assumption.validated_by:
             # A validated mark naming no validating evidence is a

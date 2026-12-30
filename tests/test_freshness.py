@@ -130,3 +130,18 @@ def test_packet_surfaces_stale_evidence_and_triggers():
     packet = packet_from_state(_state(), state_version=1, now=NOW)
     assert packet["stale_evidence"] == ["ev-stale"]
     assert [t["claim_id"] for t in packet["reverification_triggers"]] == ["c1", "c3"]
+
+
+def test_stale_assumption_missing_validator_row_shape():
+    from world.handoff import Assumption
+
+    state = AgentState(
+        objective="o",
+        assumptions=[
+            Assumption(text="a", id="a1", status="stale", validated_by="gone")
+        ],
+    )
+    triggers = freshness.reverification_triggers(state, now=NOW)
+    assert len(triggers) == 1
+    assert triggers[0]["evidence_ids"] == []
+    assert triggers[0]["missing_evidence_ids"] == ["gone"]
