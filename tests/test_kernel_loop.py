@@ -287,3 +287,53 @@ def test_kernel_all_executors_error_is_recorded(tmp_path):
     assert run.final_output is None
     fact = memory.current("kernel:slugify", "last_run")
     assert fact is not None and fact.object == "rejected"
+
+
+def test_kernel_retries_flaky_executor_before_escalating(tmp_path):
+    calls = {"n": 0}
+    sleeps: list[float] = []
+
+    def flaky(task, tier, recalled, prior):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("HTTP 429")
+        return "hello-world empty-ok"
+
+    kernel = Kernel(
+        memory=MemoryStore(tmp_path / "m.db"),
+        executors={"free-small": flaky},
+        executor_retries=2,
+        retry_backoff_secs=0.25,
+        sleep_fn=sleeps.append,
+    )
+    run = kernel.run(_task())
+    assert run.accepted
+    assert run.tiers_tried == ("free-small",)  # no escalation needed
+    assert run.attempts[0].retries == 1
+    assert sleeps == [0.25]
+
+
+def test_kernel_retry_budget_exhausted_then_escalates(tmp_path):
+    calls = {"n": 0}
+
+    def always_down(task, tier, recalled, prior):
+        calls["n"] += 1
+        raise ConnectionError("down")
+
+    kernel = Kernel(
+        memory=MemoryStore(tmp_path / "m.db"),
+        executors={
+            "free-small": always_down,
+            "free-mid": lambda *a: "hello-world empty-ok",
+        },
+        executor_retries=2,
+        retry_backoff_secs=0.0,
+        sleep_fn=lambda _s: None,
+    )
+    run = kernel.run(_task())
+    assert run.accepted
+    assert calls["n"] == 3  # initial + 2 retries, then escalate
+    assert run.attempts[0].retries == 2
+    with pytest.raises(ValueError):
+        Kernel(memory=MemoryStore(tmp_path / "x.db"), executors={},
+               executor_retries=-1)

@@ -74,6 +74,7 @@ class Attempt:
     # Set when the executor itself raised (rate limit, endpoint down)
     # instead of returning output the contract could judge.
     error: str | None = None
+    retries: int = 0
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,7 @@ class KernelRun:
                     "reasons": list(a.reasons),
                     "latency_ms": round(a.latency_ms, 1),
                     "error": a.error,
+                    "retries": a.retries,
                 }
                 for a in self.attempts
             ],
@@ -315,13 +317,58 @@ class Kernel:
         router: Router | None = None,
         reranker: Reranker | None = None,
         gate: ContractGate | None = None,
+        executor_retries: int = 1,
+        retry_backoff_secs: float = 0.5,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
+        if (
+            isinstance(executor_retries, bool)
+            or not isinstance(executor_retries, int)
+            or executor_retries < 0
+        ):
+            raise ValueError("executor_retries must be an int >= 0")
+        if retry_backoff_secs < 0:
+            raise ValueError("retry_backoff_secs must be >= 0")
         self.memory = memory
         self.executors = dict(executors)
         self.world = world
         self.router = router or Router(FREE_TIERS)
         self.reranker = reranker
         self.gate = gate or ContractGate()
+        self.executor_retries = executor_retries
+        self.retry_backoff_secs = retry_backoff_secs
+        self._sleep = sleep_fn
+
+    def _call_executor(
+        self,
+        task: KernelTask,
+        tier: ModelTier,
+        recalled: list[RecallHit],
+        attempts: list[Attempt],
+    ) -> tuple[str | None, str | None, int, float]:
+        """Call one tier, retrying transient errors with backoff.
+
+        Returns (output, error, retries_used, latency_ms); exactly
+        one of output/error is set. Retrying the same cheap tier
+        once beats escalating on a momentary 429.
+        """
+        started = time.perf_counter()
+        error: str | None = None
+        for retry in range(self.executor_retries + 1):
+            try:
+                output = self.executors[tier.name](
+                    task, tier, recalled, tuple(attempts)
+                )
+            except Exception as exc:  # noqa: BLE001 - retry/escalate
+                error = f"{type(exc).__name__}: {exc}"
+                if retry < self.executor_retries:
+                    self._sleep(self.retry_backoff_secs * (2**retry))
+                    continue
+                latency = (time.perf_counter() - started) * 1000
+                return None, error, retry, latency
+            latency = (time.perf_counter() - started) * 1000
+            return output, None, retry, latency
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def run(self, task: KernelTask) -> KernelRun:
         spec = task.spec
@@ -380,17 +427,13 @@ class Kernel:
         attempts: list[Attempt] = []
         final_output: str | None = None
         for tier in ladder:
-            started = time.perf_counter()
-            try:
-                output = self.executors[tier.name](
-                    task, tier, recalled, tuple(attempts)
-                )
-            except Exception as exc:  # noqa: BLE001 - escalate, don't crash
+            output, error, retries, latency_ms = self._call_executor(
+                task, tier, recalled, attempts
+            )
+            if error is not None or output is None:
                 # Free tiers rate-limit and local endpoints go down;
                 # that is an escalation signal, not a kernel crash.
                 # The failure is recorded, never hidden.
-                latency_ms = (time.perf_counter() - started) * 1000
-                error = f"{type(exc).__name__}: {exc}"
                 attempts.append(
                     Attempt(
                         tier=tier.name,
@@ -402,10 +445,10 @@ class Kernel:
                         reasons=(f"executor error: {error}",),
                         latency_ms=latency_ms,
                         error=error,
+                        retries=retries,
                     )
                 )
                 continue
-            latency_ms = (time.perf_counter() - started) * 1000
             results = task.check(output)
             verdict = self.gate.check_green(
                 spec, results, builder_spec_hash=spec.content_hash
@@ -418,6 +461,7 @@ class Kernel:
                     accepted=verdict.accepted,
                     reasons=verdict.reasons,
                     latency_ms=latency_ms,
+                    retries=retries,
                 )
             )
             if verdict.accepted:
