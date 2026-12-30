@@ -387,3 +387,14 @@ def test_ledger_detects_direct_fact_text_edit(tmp_path):
     conn.commit()
     conn.close()
     assert not MemoryStore(path).verify_ledger()
+
+
+def test_memory_store_context_manager_closes(tmp_path):
+    path = tmp_path / "m.db"
+    with MemoryStore(path, now_fn=Clock()) as store:
+        store.remember("a", "is", "b", "a is b")
+    with pytest.raises(sqlite3.ProgrammingError):
+        store.current("a", "is")
+    # Data survived the close.
+    with MemoryStore(path) as reopened:
+        assert reopened.current("a", "is").object == "b"

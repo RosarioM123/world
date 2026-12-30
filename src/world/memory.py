@@ -35,7 +35,8 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from types import TracebackType
+from typing import Protocol, Self
 
 EMBEDDING_DIM = 256
 RRF_K = 60
@@ -192,6 +193,17 @@ class MemoryStore:
 
     def close(self) -> None:
         self._conn.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()
 
     # -- ledger ------------------------------------------------------
     def _append_ledger(self, event: str, payload: dict) -> None:
