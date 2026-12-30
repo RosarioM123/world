@@ -177,3 +177,28 @@ def test_rate_limit_can_be_disabled(tmp_path, monkeypatch):
                 assert c.post("/api/v1/rogue-attack").status_code == 200
     finally:
         mw.reset_rate_limiter()
+
+
+def test_api_key_non_ascii_header_is_401_not_500(monkeypatch):
+    from fastapi import HTTPException
+
+    from world_engine.api.auth import require_api_key
+
+    monkeypatch.setenv("WORLD_API_KEY", "secret")
+    with pytest.raises(HTTPException) as exc:
+        require_api_key("café")
+    assert exc.value.status_code == 401
+    require_api_key("secret")
+
+
+def test_api_key_whitespace_only_fails_closed(monkeypatch):
+    from fastapi import HTTPException
+
+    from world_engine.api.auth import expected_api_key, require_api_key
+
+    monkeypatch.setenv("WORLD_API_KEY", "   ")
+    assert expected_api_key() == ""
+    with pytest.raises(HTTPException):
+        require_api_key("   ")
+    with pytest.raises(HTTPException):
+        require_api_key(None)

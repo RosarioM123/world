@@ -25,8 +25,21 @@ logger = logging.getLogger(__name__)
 
 
 def expected_api_key() -> str | None:
-    """The configured key, or None when auth is not configured."""
-    key = os.environ.get("WORLD_API_KEY", "").strip()
+    """The configured key, or None when auth is not configured.
+
+    A whitespace-only value is a misconfiguration, not "unset":
+    it returns "" so writes fail closed with 401 instead of
+    silently opening. An empty/unset variable stays open for
+    local dev, as documented.
+    """
+    raw = os.environ.get("WORLD_API_KEY", "")
+    key = raw.strip()
+    if raw and not key:
+        logger.error(
+            "WORLD_API_KEY is whitespace-only; writes will be denied "
+            "until a real key is configured"
+        )
+        return ""
     return key or None
 
 
@@ -42,7 +55,12 @@ def require_api_key(
     expected = expected_api_key()
     if expected is None:
         return  # auth not configured: local dev / tests stay open
-    if not x_api_key or not hmac.compare_digest(x_api_key, expected):
+    # Byte comparison: compare_digest on str raises TypeError for
+    # non-ASCII headers, turning a bad key into a 500.
+    if not x_api_key or not hmac.compare_digest(
+        x_api_key.encode("utf-8", "surrogatepass"),
+        expected.encode("utf-8", "surrogatepass"),
+    ):
         raise HTTPException(
             status_code=401,
             detail={
