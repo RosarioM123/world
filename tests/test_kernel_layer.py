@@ -335,3 +335,25 @@ def test_recall_tokenizes_unicode_text(tmp_path):
     assert hits[0].fact.object == "Bogotá"
     assert hits[0].fts_rank == 1
     assert any(HashEmbedder().embed("Bogotá oficina"))
+
+
+def test_history_and_belief_at_both_time_axes(tmp_path):
+    clock = Clock()
+    store = MemoryStore(tmp_path / "m.db", now_fn=clock)
+    store.remember("rosario", "role", "intern", "Rosario is an intern",
+                   valid_from=100.0, valid_to=500.0)
+    t_intern_recorded = clock.t
+    store.remember("rosario", "role", "analyst", "Rosario is an analyst",
+                   valid_from=500.0)
+    assert [f.object for f in store.history("rosario", "role")] == [
+        "intern", "analyst",
+    ]
+    # Believed then, about a valid time inside the intern window.
+    past = store.belief_at("rosario", "role", as_of_valid=300.0,
+                           as_of_recorded=t_intern_recorded)
+    assert past is not None and past.object == "intern"
+    # Same valid time, believed now: superseded, so no belief.
+    assert store.belief_at("rosario", "role", as_of_valid=300.0) is None
+    now_belief = store.belief_at("rosario", "role", as_of_valid=600.0)
+    assert now_belief is not None and now_belief.object == "analyst"
+    assert store.history("nobody", "nothing") == []

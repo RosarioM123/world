@@ -323,6 +323,45 @@ class MemoryStore:
         ).fetchone()
         return _row_to_fact(row) if row else None
 
+    def history(self, subject: str, predicate: str) -> list[Fact]:
+        """Every version of a belief, oldest first, superseded included."""
+        rows = self._conn.execute(
+            "SELECT * FROM facts WHERE subject=? AND predicate=?"
+            " ORDER BY recorded_at, id",
+            (subject, predicate),
+        ).fetchall()
+        return [_row_to_fact(row) for row in rows]
+
+    def belief_at(
+        self,
+        subject: str,
+        predicate: str,
+        *,
+        as_of_valid: float | None = None,
+        as_of_recorded: float | None = None,
+    ) -> Fact | None:
+        """The fact believed at a point on both time axes, if any.
+
+        Answers "what did we believe last Tuesday about March?"
+        directly, without going through ranked recall.
+        """
+        now = self._now()
+        valid = now if as_of_valid is None else as_of_valid
+        recorded = now if as_of_recorded is None else as_of_recorded
+        for label, value in (("as_of_valid", valid),
+                             ("as_of_recorded", recorded)):
+            if not math.isfinite(value):
+                raise ValueError(f"{label} must be finite")
+        row = self._conn.execute(
+            "SELECT * FROM facts WHERE subject=? AND predicate=?"
+            " AND valid_from <= ? AND (valid_to IS NULL OR valid_to > ?)"
+            " AND recorded_at <= ?"
+            " AND (superseded_at IS NULL OR superseded_at > ?)"
+            " ORDER BY recorded_at DESC, id DESC LIMIT 1",
+            (subject, predicate, valid, valid, recorded, recorded),
+        ).fetchone()
+        return _row_to_fact(row) if row else None
+
     def recall(
         self,
         query: str,
