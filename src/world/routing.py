@@ -117,6 +117,11 @@ class Router:
     def __init__(self, tiers: tuple[ModelTier, ...] = DEFAULT_TIERS) -> None:
         if not tiers:
             raise ValueError("Router needs at least one tier")
+        names = [tier.name for tier in tiers]
+        if len(set(names)) != len(names):
+            # Rejection reasons and executor maps are keyed by tier
+            # name; duplicates would silently shadow each other.
+            raise ValueError(f"tier names must be unique, got {names}")
         self.tiers = tiers
 
     def _eligible(

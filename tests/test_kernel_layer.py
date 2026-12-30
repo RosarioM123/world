@@ -203,3 +203,9 @@ def test_task_profile_rejects_nonsense_values():
     ):
         with pytest.raises(ValueError):
             TaskProfile(**kwargs)
+
+
+def test_router_rejects_duplicate_tier_names():
+    tier = ModelTier("dup", 1.0, 1.0, 100, 50)
+    with pytest.raises(ValueError, match="unique"):
+        Router((tier, tier))
