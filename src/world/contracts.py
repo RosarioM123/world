@@ -25,9 +25,9 @@ class TestContract:
     check: str
 
     def __post_init__(self) -> None:
-        if not self.name.strip():
+        if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("acceptance test name must not be empty")
-        if not self.check.strip():
+        if not isinstance(self.check, str) or not self.check.strip():
             raise ValueError("acceptance test check must not be empty")
 
 
@@ -40,10 +40,29 @@ class LockedSpec:
     content_hash: str = ""
 
     def __post_init__(self) -> None:
-        if not self.spec_id.strip():
+        if not isinstance(self.spec_id, str) or not self.spec_id.strip():
             raise ValueError("spec_id must not be empty")
-        if not self.title.strip():
+        if not isinstance(self.title, str) or not self.title.strip():
             raise ValueError("spec title must not be empty")
+        # Freeze sequence inputs into tuples: a caller-held list
+        # mutated after lock() would otherwise change the spec's
+        # content under its sealed hash. A bare string is one
+        # requirement typed wrong, not an iterable of requirements.
+        if isinstance(self.requirements, (str, bytes)) or not all(
+            isinstance(req, str) for req in self.requirements
+        ):
+            raise ValueError("requirements must be a sequence of strings")
+        if isinstance(self.acceptance_tests, (str, bytes)) or not all(
+            isinstance(test, TestContract)
+            for test in self.acceptance_tests
+        ):
+            raise ValueError(
+                "acceptance_tests must be a sequence of TestContract"
+            )
+        object.__setattr__(self, "requirements", tuple(self.requirements))
+        object.__setattr__(
+            self, "acceptance_tests", tuple(self.acceptance_tests)
+        )
         if any(not req.strip() for req in self.requirements):
             raise ValueError("requirements must not be blank")
         if len(set(self.requirements)) != len(self.requirements):

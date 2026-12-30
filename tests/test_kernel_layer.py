@@ -398,3 +398,21 @@ def test_memory_store_context_manager_closes(tmp_path):
     # Data survived the close.
     with MemoryStore(path) as reopened:
         assert reopened.current("a", "is").object == "b"
+
+
+def test_locked_spec_freezes_caller_lists():
+    # Mutating the caller's list after lock() must not change the
+    # sealed spec's content under its hash.
+    reqs = ["lowercase"]
+    tests = [TestContract("basic", "check")]
+    spec = LockedSpec("s", "t", reqs, tests).lock()  # type: ignore[arg-type]
+    reqs.append("evil")
+    tests.append(TestContract("extra", "check"))
+    assert spec.requirements == ("lowercase",)
+    assert len(spec.acceptance_tests) == 1
+    assert spec.is_locked_and_intact
+
+
+def test_locked_spec_rejects_string_requirements():
+    with pytest.raises(ValueError, match="requirements"):
+        LockedSpec("s", "t", "lowercase", (TestContract("a", "c"),))  # type: ignore[arg-type]
