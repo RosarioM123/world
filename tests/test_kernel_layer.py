@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 
 from world.contracts import ContractGate, LockedSpec, TestContract
-from world.memory import MemoryStore, quantize_embedding
+from world.memory import HashEmbedder, MemoryStore, quantize_embedding
 from world.routing import ModelTier, NoRouteError, Router, TaskProfile
 
 # -- routing ----------------------------------------------------------
@@ -269,3 +269,17 @@ def test_locked_spec_dict_roundtrip_preserves_hash_check():
     tampered = spec.to_dict()
     tampered["requirements"] = ["does X and quietly more"]
     assert not LockedSpec.from_dict(tampered).is_locked_and_intact
+
+
+def test_embedding_helpers_reject_nonsense():
+    with pytest.raises(ValueError):
+        HashEmbedder(dim=0)
+    with pytest.raises(ValueError):
+        quantize_embedding([])
+    with pytest.raises(ValueError):
+        quantize_embedding([1.0, float("nan")])
+    with pytest.raises(ValueError):
+        quantize_embedding([1.0], dim=0)
+    # Zero vector stays legal (empty text): quantizes to all zeros.
+    packed, _scale = quantize_embedding([0.0, 0.0])
+    assert set(packed) == {0}
