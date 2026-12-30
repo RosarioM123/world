@@ -485,7 +485,11 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
     skip them.
     """
     claims_by_id = _by_unique_id(state.claims, "claim")
-    missing_claims = [cid for cid in decision.claim_ids if cid not in claims_by_id]
+    # Deduped, like missing evidence below: citing one missing
+    # claim twice read as two missing claims in the detail.
+    missing_claims = [
+        cid for cid in dict.fromkeys(decision.claim_ids) if cid not in claims_by_id
+    ]
     if missing_claims:
         return (
             "claim_missing",
@@ -701,7 +705,9 @@ def explain_decision(
     evidence: list[dict[str, Any]] = []
     seen_evidence: set[str] = set()
     claims_out: list[dict[str, Any]] = []
-    for cid in decision.claim_ids:
+    # One row per cited claim: a duplicated citation repeated the
+    # same claim (or the same missing marker) as separate rows.
+    for cid in dict.fromkeys(decision.claim_ids):
         claim = claims_by_id.get(cid)
         if claim is None:
             claims_out.append({"id": cid, "missing": True})

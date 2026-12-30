@@ -399,3 +399,18 @@ def test_decision_queries_reject_duplicate_decision_ids(tmp_path, monkeypatch):
     ):
         with pytest.raises(ValueError, match="duplicate decision id"):
             query()
+
+
+def test_duplicated_claim_citation_is_reported_once(tmp_path, monkeypatch):
+    _world_dir(tmp_path, monkeypatch)
+    w = World("prov-dup-citation")
+    state = AgentState(
+        objective="o",
+        decisions=[
+            Decision(text="d", id="d1", status="proposed", claim_ids=["nope", "nope"])
+        ],
+    )
+    w.update({"handoff": state.to_dict()}, actor="a", note="n")
+    explained = explain_decision(w, "d1")
+    assert explained["claims"] == [{"id": "nope", "missing": True}]
+    assert explained["support_detail"] == "cited claim no longer in state: nope"
