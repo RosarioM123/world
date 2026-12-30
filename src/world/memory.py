@@ -228,8 +228,22 @@ class MemoryStore:
         embedding: Sequence[float] | None = None,
     ) -> Fact:
         """Write a fact, superseding the current belief at write time."""
+        for label, value in (
+            ("subject", subject),
+            ("predicate", predicate),
+            ("object", object_),
+            ("text", text),
+        ):
+            if not value.strip():
+                raise ValueError(f"{label} must not be empty")
         now = self._now()
         valid_from = now if valid_from is None else valid_from
+        if not math.isfinite(valid_from):
+            raise ValueError("valid_from must be finite")
+        if valid_to is not None and (
+            not math.isfinite(valid_to) or valid_to <= valid_from
+        ):
+            raise ValueError("valid_to must be finite and after valid_from")
         packed, scale = quantize_embedding(
             embedding if embedding is not None else self._embedder.embed(text)
         )

@@ -283,3 +283,17 @@ def test_embedding_helpers_reject_nonsense():
     # Zero vector stays legal (empty text): quantizes to all zeros.
     packed, _scale = quantize_embedding([0.0, 0.0])
     assert set(packed) == {0}
+
+
+def test_remember_rejects_blank_fields_and_bad_valid_window(tmp_path):
+    store = MemoryStore(tmp_path / "m.db", now_fn=Clock())
+    with pytest.raises(ValueError):
+        store.remember(" ", "is", "b", "a is b")
+    with pytest.raises(ValueError):
+        store.remember("a", "is", "b", " ")
+    with pytest.raises(ValueError):
+        store.remember("a", "is", "b", "a is b",
+                       valid_from=200.0, valid_to=200.0)
+    with pytest.raises(ValueError):
+        store.remember("a", "is", "b", "a is b", valid_from=float("inf"))
+    assert store.current("a", "is") is None  # nothing half-written
