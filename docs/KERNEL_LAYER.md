@@ -1,0 +1,118 @@
+# Kernel layer (Bao-inspired, free stack)
+
+Added 2026-12-30, inspired by Bao's JARVIS design: a kernel that
+routes work across model tiers by cost/latency, holds agent builders
+to locked specs with failing-test contracts, and keeps bitemporal
+memory retrieved by FTS5 + vectors fused with RRF and reranked.
+World's core already had the tamper-evident SQLite hash chain and
+checkpoint/resume work-state; this layer adds the pieces it lacked
+and wires them into one loop.
+
+## The loop (`world.kernel.Kernel.run`)
+
+1. Recall relevant bitemporal memory (FTS5 + vectors, RRF, rerank).
+2. Lock the spec; prove acceptance tests fail first (red gate).
+3. Route to the cheapest eligible tier; escalate only on contract
+   failure, with prior failures fed into the next tier's prompt.
+4. Prove acceptance tests pass against the same locked hash
+   (green gate).
+5. Write the outcome back to memory (superseding the old belief)
+   and checkpoint the work-state, so a fresh process resumes
+   exactly where the run left off.
+
+## Free stack ($0)
+
+Haiku/Sonnet/Opus are paid APIs and EmbeddingGemma-300M is gated on
+Hugging Face (anonymous download: 401), so neither is free. The
+free equivalents, all running locally on CPU:
+
+- **Embeddings**: BAAI/bge-small-en-v1.5, int8-quantized ONNX
+  (~34 MB), CLS pooling, BGE query-instruction prefix.
+- **Reranker**: cross-encoder/ms-marco-MiniLM-L-6-v2, int8-quantized
+  ONNX (~23 MB), scoring (query, passage) pairs directly.
+- **Generation tiers**: `FREE_TIERS` (free-small / free-mid /
+  free-frontier, cost exactly 0) served by any OpenAI-compatible
+  endpoint: local Ollama/llama.cpp (offline, $0) or a free-tier
+  hosted API (Gemini, Groq, OpenRouter free models; $0 within rate
+  limits, key required). Configure via `WORLD_FREE_BASE_URL` +
+  `WORLD_MODEL_SMALL/MID/FRONTIER`, or `GEMINI_API_KEY`,
+  `GROQ_API_KEY`, `WORLD_USE_OLLAMA=1`. See
+  `world.kernel.free_executors_from_env`.
+
+```bash
+pip install 'world-engine[local]'
+python examples/kernel_free_demo.py
+python tools/bench_kernel_recall.py
+```
+
+Models download once (no account or key) into
+`$WORLD_MODEL_CACHE` or `~/.cache/world/models`, then run offline.
+The core stays dependency-free; `local` is an opt-in extra.
+
+## Measured recall (2026-12-30)
+
+`tools/bench_kernel_recall.py`: 10 stored facts, 10 paraphrase
+queries written to avoid the facts' keywords. Small sample, a smoke
+benchmark, not a leaderboard number.
+
+| stack | recall@1 | recall@3 |
+|---|---|---|
+| hash embedder + lexical rerank | 0.30 | 0.50 |
+| BGE-small + lexical rerank | 0.60 | 0.80 |
+| BGE-small + MiniLM reranker | 0.90 | 0.90 |
+
+## Modules
+
+- `world.routing` — `Router.route(TaskProfile)` picks the eligible
+  tier minimizing weighted normalized cost+latency under hard caps
+  (capability, context, latency, cost), with per-tier rejection
+  reasons. `escalation_ladder()` returns eligible tiers
+  cheapest-first: run cheap, verify against the contract, escalate
+  only on failure. `DEFAULT_TIERS` (small-fast / mid / frontier, in
+  the shape of Haiku/Sonnet/Opus) carries **relative placeholder
+  prices**, not provider quotes — supply current pricing per account.
+- `world.contracts` — `LockedSpec.lock()` seals requirements +
+  acceptance tests under a SHA-256 content hash. `ContractGate`
+  requires red before the build (every test run and failing) and
+  green after (every test run and passing, builder's spec hash
+  unchanged). Editing the spec mid-build breaks the hash and the gate.
+- `world.memory` — `MemoryStore` (one SQLite file):
+  - **Bitemporal facts**: valid time (`valid_from`/`valid_to`) plus
+    recorded time (`recorded_at`/`superseded_at`). A new fact for the
+    same `(subject, predicate)` supersedes the old belief at write
+    time; the old row is never edited, so past beliefs stay queryable
+    via `recall(as_of_valid=..., as_of_recorded=...)`.
+  - **Tamper-evident ledger**: every write appends to a SHA-256
+    hash-chained `memory_ledger` in the same transaction;
+    `verify_ledger()` recomputes the chain.
+  - **Hybrid retrieval**: FTS5 BM25 candidates + cosine over
+    int8-quantized 256-dim embeddings, fused by reciprocal rank
+    fusion (k=60), then a reranker hook.
+
+- `world.local_models` — the free ONNX embedder/reranker above,
+  with a tokenizer adapter covering tokenizers 0.x and 1.x.
+- `world.kernel` — the loop, free tiers, prompt builder, and the
+  OpenAI-compatible executor. Asymmetric embedders get their query
+  encoding (`embed_query`) used automatically by `world.memory`.
+
+## Honest limits
+
+- Generation quality on free tiers is not Opus quality. The loop's
+  contract gate is what makes cheap tiers safe: a weak model that
+  fails the tests escalates instead of shipping.
+- The demo's builder tiers are deterministic stand-ins so it runs
+  anywhere; real generation needs Ollama running locally or a
+  free-tier API key in the environment.
+- Recall numbers above are a 10-query smoke benchmark on this
+  machine, not a claim against Bao's stack, whose code and evals
+  are not public to us.
+
+## Tests
+
+`tests/test_kernel_layer.py`, `tests/test_kernel_loop.py`,
+`tests/test_local_models.py`: routing selection/caps/ladder,
+spec-hash tamper detection, red/green gate, supersession and
+bitemporal recall, ledger tamper detection, hybrid ranks, reranker
+hook, int8 quantization, end-to-end escalation with checkpoint and
+restart, free-executor configuration, ONNX adapter pooling and
+rerank ordering (fakes, no downloads in tests).
