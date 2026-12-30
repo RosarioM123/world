@@ -117,3 +117,36 @@ def test_rejected_attempts_do_not_mutate_state():
     assert before == after
     assert math.isfinite(after["capacity"])
     assert math.isfinite(after["available_liquidity"])
+
+
+def test_idempotent_replay_does_not_commit_shared_connection():
+    # The conn seam promises participation in the caller's
+    # transaction; the replay path committed it early, publishing
+    # the caller's uncommitted rows.
+    intent = IntentTransaction(
+        "node_rotterdam_hub", "PROBE", -1.0, 0.0, idempotency_key="k-replay"
+    )
+    assert execute_deterministic_transition(intent)["status"] == "COMMITTED"
+    conn = engine.connect_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "INSERT INTO entities (entity_id, capacity, available_liquidity,"
+            " status, last_updated) VALUES ('uncommitted', 1, 1, 'ACTIVE', 'now')"
+        )
+        replay = execute_deterministic_transition(intent, conn=conn)
+        assert replay["status"] == "COMMITTED"
+        assert conn.in_transaction
+        other = engine.connect_db()
+        try:
+            assert (
+                other.execute(
+                    "SELECT 1 FROM entities WHERE entity_id = 'uncommitted'"
+                ).fetchone()
+                is None
+            )
+        finally:
+            other.close()
+        conn.rollback()
+    finally:
+        conn.close()

@@ -349,7 +349,12 @@ def execute_deterministic_transition(
                     (seen[0],),
                 ).fetchone()
                 if replay is not None:
-                    conn.commit()
+                    # Only our own connection commits: on the
+                    # shared-connection seam this committed the
+                    # caller's whole batch transaction early,
+                    # breaking the documented participation contract.
+                    if own_conn:
+                        conn.commit()
                     return {"status": replay[0], "details": json.loads(replay[1])}
                 # Key mapping without a ledger row (manual DB surgery):
                 # fall through and re-process; the mapping is repaired below.
