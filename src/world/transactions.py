@@ -1628,6 +1628,11 @@ def reconcile(
     def absent(record: dict[str, Any]) -> dict[str, Any]:
         check_pin(record)
         record = _move(record, AUTHORIZED)
+        # Absence resolves the flag's uncertainty, as authorize
+        # and passing verify do: leaving review_reason on the
+        # retryable (then re-executing) record read as a live
+        # objection nobody had cleared.
+        record.pop("review_reason", None)
         record["reconciliations"] = int(record["reconciliations"]) + 1
         return record
 

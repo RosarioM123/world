@@ -496,3 +496,14 @@ def test_reconcile_outcome_less_receipt_goes_to_review(world):
     )
     assert result == "unknown"
     assert tx.get_transaction(world, "t1")["status"] == tx.NEEDS_REVIEW
+
+
+def test_reconcile_absent_clears_review_reason(world):
+    _executing(world)
+    tx.flag_for_review(world, "t1", actor="agent-a", reason="crashed?")
+    assert tx.reconcile(world, "t1", lambda k: None, actor="agent-a") == "retryable"
+    record = tx.get_transaction(world, "t1")
+    assert record["status"] == tx.AUTHORIZED
+    assert "review_reason" not in record
+    tx.begin_execution(world, "t1", actor="agent-a")
+    assert "review_reason" not in tx.get_transaction(world, "t1")
