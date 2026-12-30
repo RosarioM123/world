@@ -461,12 +461,21 @@ class MemoryStore:
         ).fetchall()
 
     def current(self, subject: str, predicate: str) -> Fact | None:
+        """The belief held now and true now, or None.
+
+        Matches belief_at() defaults: an expired or future-valid
+        fact is history/scheduled, not the current belief, even
+        though nothing superseded it.
+        """
         _require_text("subject", subject)
         _require_text("predicate", predicate)
+        now = self._now()
         row = self._conn.execute(
             "SELECT * FROM facts WHERE subject=? AND predicate=?"
-            " AND superseded_at IS NULL ORDER BY id DESC LIMIT 1",
-            (subject, predicate),
+            " AND superseded_at IS NULL"
+            " AND valid_from <= ? AND (valid_to IS NULL OR valid_to > ?)"
+            " ORDER BY id DESC LIMIT 1",
+            (subject, predicate, now, now),
         ).fetchone()
         return _row_to_fact(row) if row else None
 

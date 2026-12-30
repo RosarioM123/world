@@ -532,3 +532,14 @@ def test_recall_fts_pool_not_eaten_by_invisible_facts():
     hits = store.recall("zebra", limit=5, candidate_pool=10)
     assert hits and hits[0].fact.predicate == "old"
     assert hits[0].fts_rank == 1
+
+
+def test_current_respects_valid_window():
+    clock = [1000.0]
+    store = MemoryStore(now_fn=lambda: clock[0])
+    store.remember("s", "expired", "o", "old", valid_from=0.0, valid_to=500.0)
+    store.remember("s", "future", "o", "later", valid_from=2000.0)
+    store.remember("s", "live", "o", "now", valid_from=0.0)
+    assert store.current("s", "expired") is None
+    assert store.current("s", "future") is None
+    assert store.current("s", "live") is not None
