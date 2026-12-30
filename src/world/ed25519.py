@@ -181,6 +181,7 @@ _BABY_STEPS = 16384
 _GIANT_STEPS = _SMALL_SCALAR_BOUND // _BABY_STEPS
 _baby_x_coords: frozenset[int] | None = None
 _small_scalar_verdicts: dict[bytes, bool] = {}
+_subgroup_verdicts: dict[bytes, bool] = {}
 
 
 def _batch_affine_x(points: list[tuple[int, int, int, int]]) -> list[int]:
@@ -251,10 +252,26 @@ def _is_small_scalar_key(raw: bytes) -> bool:
         point = _decodepoint(raw)
     except ValueError:
         return False
-    verdict = _in_prime_subgroup(point) and _is_small_scalar_point(point)
+    verdict = _key_in_prime_subgroup(raw, point) and _is_small_scalar_point(point)
     if len(_small_scalar_verdicts) >= 8192:
         _small_scalar_verdicts.clear()
     _small_scalar_verdicts[raw] = verdict
+    return verdict
+
+
+def _key_in_prime_subgroup(raw: bytes, point: tuple[int, int, int, int]) -> bool:
+    """Subgroup verdict cached by raw key bytes (bounded).
+
+    The [L]P scalarmult is the expensive part of repeat verifies
+    under the same key; the verdict for fixed bytes never changes.
+    """
+    cached = _subgroup_verdicts.get(raw)
+    if cached is not None:
+        return cached
+    verdict = _in_prime_subgroup(point)
+    if len(_subgroup_verdicts) >= 8192:
+        _subgroup_verdicts.clear()
+    _subgroup_verdicts[raw] = verdict
     return verdict
 
 
@@ -272,7 +289,7 @@ def is_valid_public_key(public_key: bytes) -> bool:
         point = _decodepoint(raw)
     except ValueError:
         return False
-    if not _in_prime_subgroup(point):
+    if not _key_in_prime_subgroup(raw, point):
         return False
     cached = _small_scalar_verdicts.get(raw)
     if cached is not None:
@@ -361,7 +378,9 @@ def checkvalid(sig: bytes, message: bytes, public_key: bytes) -> bool:
         # the secret key.
         if _is_small_scalar_key(public_key):
             return False
-        if not _in_prime_subgroup(a_pt) or _is_identity(_scalarmult(big_r, 8)):
+        if not _key_in_prime_subgroup(public_key, a_pt) or _is_identity(
+            _scalarmult(big_r, 8)
+        ):
             return False
         s = int.from_bytes(sig[32:], "little")
         if s >= _L:
