@@ -29,3 +29,20 @@ def test_bench_cli_hash_only_json(capsys):
     results = json.loads(capsys.readouterr().out)
     assert set(results) == {"hash+lexical"}
     assert "mrr" in results["hash+lexical"]
+
+
+def test_kernel_demo_offline_runs_and_accepts():
+    import subprocess
+    import sys
+
+    demo = (
+        Path(__file__).resolve().parents[1]
+        / "examples" / "kernel_free_demo.py"
+    )
+    proc = subprocess.run(
+        [sys.executable, str(demo), "--offline"],
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert '"accepted": true' in proc.stdout
+    assert "memory ledger verifies: True" in proc.stdout
