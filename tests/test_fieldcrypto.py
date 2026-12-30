@@ -75,3 +75,10 @@ def test_is_envelope_rejects_lookalikes():
 def test_value_codec_roundtrip():
     for value in ("text", 42, 1.5, True, None, ["a", 1], {"k": "v"}):
         assert fieldcrypto.decode_value(fieldcrypto.encode_value(value)) == value
+
+
+def test_key_fingerprint_rejects_short_keys():
+    for short in (b"", b"x", b"x" * 15):
+        with pytest.raises(ValueError, match="at least 16 bytes"):
+            fieldcrypto.key_fingerprint(short)
+    assert len(fieldcrypto.key_fingerprint(b"x" * 16)) == 16

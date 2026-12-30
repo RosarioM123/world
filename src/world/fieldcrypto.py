@@ -290,7 +290,12 @@ def is_full_envelope(value) -> bool:
 
 
 def key_fingerprint(key: bytes) -> str:
-    return hashlib.sha256(_require_key(key, "key")).hexdigest()[:16]
+    raw = _require_key(key, "key")
+    if len(raw) < 16:
+        # encrypt/decrypt refuse keys under 16 bytes; a
+        # fingerprint for one implied a usable key existed.
+        raise ValueError("key must be at least 16 bytes")
+    return hashlib.sha256(raw).hexdigest()[:16]
 
 
 def _reject_surrogates(value: str) -> None:
