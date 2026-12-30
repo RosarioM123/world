@@ -167,3 +167,25 @@ def test_quantize_embedding_int8_256():
 
 def test_recall_empty_store(tmp_path):
     assert MemoryStore(tmp_path / "m.db").recall("anything") == []
+
+
+def test_model_tier_rejects_nonsense_values():
+    import math
+
+    for kwargs in (
+        {"name": " "},
+        {"cost_per_1k_input": -1.0},
+        {"cost_per_1k_output": math.inf},
+        {"p50_latency_ms": math.nan},
+        {"capability": 101},
+        {"capability": -1},
+        {"max_context_tokens": 0},
+    ):
+        base = {"name": "x", "cost_per_1k_input": 1.0,
+                "cost_per_1k_output": 1.0, "p50_latency_ms": 100.0,
+                "capability": 50.0}
+        base.update(kwargs)
+        with pytest.raises(ValueError):
+            ModelTier(**base)
+    with pytest.raises(ValueError):
+        ModelTier("x", 1.0, 1.0, 100, 50).estimate_cost(-1, 0)

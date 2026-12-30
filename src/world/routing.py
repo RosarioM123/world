@@ -13,6 +13,7 @@ only as honest as the table fed in.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 
@@ -27,7 +28,27 @@ class ModelTier:
     capability: float
     max_context_tokens: int = 200_000
 
+    def __post_init__(self) -> None:
+        if not self.name.strip():
+            raise ValueError("tier name must not be empty")
+        for label, value in (
+            ("cost_per_1k_input", self.cost_per_1k_input),
+            ("cost_per_1k_output", self.cost_per_1k_output),
+            ("p50_latency_ms", self.p50_latency_ms),
+        ):
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{label} must be finite and >= 0")
+        if not math.isfinite(self.capability) or not 0 <= self.capability <= 100:
+            raise ValueError("capability must be in [0, 100]")
+        if isinstance(self.max_context_tokens, bool) or (
+            not isinstance(self.max_context_tokens, int)
+            or self.max_context_tokens <= 0
+        ):
+            raise ValueError("max_context_tokens must be a positive int")
+
     def estimate_cost(self, input_tokens: int, output_tokens: int) -> float:
+        if input_tokens < 0 or output_tokens < 0:
+            raise ValueError("token counts must be >= 0")
         return (
             input_tokens / 1000 * self.cost_per_1k_input
             + output_tokens / 1000 * self.cost_per_1k_output
