@@ -71,6 +71,9 @@ class Attempt:
     accepted: bool
     reasons: tuple[str, ...]
     latency_ms: float
+    # Set when the executor itself raised (rate limit, endpoint down)
+    # instead of returning output the contract could judge.
+    error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -102,6 +105,7 @@ class KernelRun:
                     "results": a.results,
                     "reasons": list(a.reasons),
                     "latency_ms": round(a.latency_ms, 1),
+                    "error": a.error,
                 }
                 for a in self.attempts
             ],
@@ -149,7 +153,10 @@ def build_prompt(
             f"A previous attempt on tier {attempt.tier} failed tests: "
             f"{', '.join(failed) or 'unknown'}. Do not repeat it."
         )
-        lines.append(f"Previous output:\n{attempt.output}")
+        if attempt.error:
+            lines.append(f"That attempt errored: {attempt.error}")
+        else:
+            lines.append(f"Previous output:\n{attempt.output}")
     lines.append(
         "Reply with only the deliverable that satisfies the spec."
     )
@@ -374,9 +381,30 @@ class Kernel:
         final_output: str | None = None
         for tier in ladder:
             started = time.perf_counter()
-            output = self.executors[tier.name](
-                task, tier, recalled, tuple(attempts)
-            )
+            try:
+                output = self.executors[tier.name](
+                    task, tier, recalled, tuple(attempts)
+                )
+            except Exception as exc:  # noqa: BLE001 - escalate, don't crash
+                # Free tiers rate-limit and local endpoints go down;
+                # that is an escalation signal, not a kernel crash.
+                # The failure is recorded, never hidden.
+                latency_ms = (time.perf_counter() - started) * 1000
+                error = f"{type(exc).__name__}: {exc}"
+                attempts.append(
+                    Attempt(
+                        tier=tier.name,
+                        output="",
+                        results={
+                            t.name: False for t in spec.acceptance_tests
+                        },
+                        accepted=False,
+                        reasons=(f"executor error: {error}",),
+                        latency_ms=latency_ms,
+                        error=error,
+                    )
+                )
+                continue
             latency_ms = (time.perf_counter() - started) * 1000
             results = task.check(output)
             verdict = self.gate.check_green(

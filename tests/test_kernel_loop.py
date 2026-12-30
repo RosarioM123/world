@@ -255,3 +255,35 @@ def test_kernel_red_gate_run_carries_checkpoint(tmp_path):
     assert run.checkpoint is not None
     state = World("kernel-red", dir=tmp_path).state(checkpoint=run.checkpoint)
     assert state["last_kernel_run"]["accepted"] is False
+
+
+def test_kernel_executor_error_escalates_instead_of_crashing(tmp_path):
+    def rate_limited(task, tier, recalled, prior):
+        raise RuntimeError("HTTP 429: free tier rate limit")
+
+    kernel = Kernel(
+        memory=MemoryStore(tmp_path / "m.db"),
+        executors={
+            "free-small": rate_limited,
+            "free-mid": lambda *a: "hello-world empty-ok",
+        },
+    )
+    run = kernel.run(_task())
+    assert run.accepted
+    assert run.tiers_tried == ("free-small", "free-mid")
+    assert run.attempts[0].error is not None
+    assert "429" in run.attempts[0].error
+    assert run.to_state()["attempts"][0]["error"] == run.attempts[0].error
+
+
+def test_kernel_all_executors_error_is_recorded(tmp_path):
+    def down(task, tier, recalled, prior):
+        raise ConnectionError("endpoint down")
+
+    memory = MemoryStore(tmp_path / "m.db")
+    kernel = Kernel(memory=memory, executors={"free-small": down})
+    run = kernel.run(_task())
+    assert not run.accepted
+    assert run.final_output is None
+    fact = memory.current("kernel:slugify", "last_run")
+    assert fact is not None and fact.object == "rejected"
