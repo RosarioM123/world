@@ -425,3 +425,13 @@ def test_openai_executor_wraps_connection_and_shape_errors(monkeypatch):
     )
     with pytest.raises(RuntimeError, match="no text content"):
         executor(_task(), FREE_TIERS[0], [], ())
+
+
+def test_kernel_rejects_non_finite_backoff(tmp_path):
+    for bad in (float("nan"), float("inf"), -1.0, True):
+        with pytest.raises(ValueError, match="retry_backoff_secs"):
+            Kernel(
+                memory=MemoryStore(tmp_path / "m.db"),
+                executors={},
+                retry_backoff_secs=bad,
+            )

@@ -358,8 +358,14 @@ class Kernel:
             or executor_retries < 0
         ):
             raise ValueError("executor_retries must be an int >= 0")
-        if retry_backoff_secs < 0:
-            raise ValueError("retry_backoff_secs must be >= 0")
+        if (
+            isinstance(retry_backoff_secs, bool)
+            or not isinstance(retry_backoff_secs, (int, float))
+            or not math.isfinite(retry_backoff_secs)
+            or retry_backoff_secs < 0
+        ):
+            # NaN makes time.sleep raise mid-run; inf hangs forever.
+            raise ValueError("retry_backoff_secs must be finite and >= 0")
         self.memory = memory
         self.executors = dict(executors)
         self.world = world
