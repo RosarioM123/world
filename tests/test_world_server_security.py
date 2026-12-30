@@ -100,3 +100,21 @@ def test_unconfigured_actor_preserves_body_actor(store):
     c.post("/v1/update", json={"state": {"a": 1}, "actor": "agent-a"})
     hist = World("srv", dir=store).history()
     assert hist[0]["actor"] == "agent-a"
+
+
+def test_health_minimal_for_non_allowlisted_host(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+
+    app = create_app(
+        "srv", dir=str(tmp_path), allow_unauthenticated_writes=True,
+        allowed_hosts=["localhost"],
+    )
+    c = TestClient(app)
+    evil = c.get("/health", headers={"host": "evil.example"})
+    assert evil.status_code == 200
+    assert evil.json() == {"ok": True}
+    good = c.get("/health", headers={"host": "localhost"})
+    assert good.json()["world"] == "srv"

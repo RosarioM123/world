@@ -348,6 +348,14 @@ def create_app(
         redirect_slashes=False,
     )
 
+    def _request_host(request: Request) -> str:
+        host = request.headers.get("host", "").strip().lower()
+        if host.startswith("["):
+            return host[1:].split("]", 1)[0]
+        if ":" in host:
+            return host.rsplit(":", 1)[0]
+        return host
+
     if host_allowlist is not None:
 
         @app.middleware("http")
@@ -355,11 +363,7 @@ def create_app(
             if request.url.path == "/health":
                 return await call_next(request)
             raw = request.headers.get("host", "")
-            host = raw.strip().lower()
-            if host.startswith("["):
-                host = host[1:].split("]", 1)[0]
-            elif ":" in host:
-                host = host.rsplit(":", 1)[0]
+            host = _request_host(request)
             if host not in host_allowlist:
                 log.warning("rejected request with Host %r", _log_safe(raw))
                 return JSONResponse(
@@ -568,6 +572,14 @@ def create_app(
         unknown = _unknown_query(request, set())
         if unknown is not None:
             return unknown
+        if (
+            host_allowlist is not None
+            and _request_host(request) not in host_allowlist
+        ):
+            # Liveness only for non-allowlisted Hosts: the exempt
+            # path must not leak the world name/version or touch
+            # the DB for a DNS-rebinding probe.
+            return {"ok": True}
         try:
             version = work.version
         except ValueError as e:
