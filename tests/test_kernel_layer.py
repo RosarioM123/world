@@ -312,3 +312,14 @@ def test_recall_rejects_bad_bounds(tmp_path):
     ):
         with pytest.raises(ValueError):
             store.recall("a", **kwargs)
+
+
+def test_reranker_duplicate_and_unknown_ids_are_deduped(tmp_path):
+    store = MemoryStore(tmp_path / "m.db", now_fn=Clock())
+    first = store.remember("a", "is", "x", "alpha beta gamma")
+    second = store.remember("b", "is", "y", "alpha beta delta")
+    hits = store.recall(
+        "alpha beta", limit=5,
+        reranker=lambda q, hs: [second.id, second.id, 999_999],
+    )
+    assert [h.fact.id for h in hits] == [second.id, first.id]

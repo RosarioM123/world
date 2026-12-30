@@ -414,8 +414,16 @@ class MemoryStore:
         pool = hits[: max(limit, candidate_pool // 2)]
         order = (reranker or _lexical_rerank)(query, pool)
         by_id = {h.fact.id: h for h in pool}
-        reranked = [by_id[i] for i in order if i in by_id]
-        reranked += [h for h in pool if h.fact.id not in set(order)]
+        # A reranker (especially a model-backed one) may repeat or
+        # invent ids; keep the first mention of each real hit, then
+        # append whatever it forgot in fused-score order.
+        seen: set[int] = set()
+        reranked: list[RecallHit] = []
+        for fact_id in order:
+            if fact_id in by_id and fact_id not in seen:
+                seen.add(fact_id)
+                reranked.append(by_id[fact_id])
+        reranked += [h for h in pool if h.fact.id not in seen]
         return reranked[:limit]
 
 
