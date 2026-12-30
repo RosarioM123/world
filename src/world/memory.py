@@ -556,10 +556,24 @@ class MemoryStore:
         fts_rank: dict[int, int] = {}
         if terms:
             match = " OR ".join(f'"{t}"' for t in terms)
+            # Visibility predicates in SQL, before LIMIT: invisible
+            # matches (future-valid, superseded, not yet recorded)
+            # must not eat the candidate pool and starve the one
+            # visible fact of its lexical rank.
             rows = self._conn.execute(
-                "SELECT rowid FROM facts_fts WHERE facts_fts MATCH ?"
+                "SELECT facts_fts.rowid AS rowid FROM facts_fts"
+                " JOIN facts ON facts.id = facts_fts.rowid"
+                " WHERE facts_fts MATCH ?"
+                " AND facts.valid_from <= ?"
+                " AND (facts.valid_to IS NULL OR facts.valid_to > ?)"
+                " AND facts.recorded_at <= ?"
+                " AND (facts.superseded_at IS NULL"
+                "      OR facts.superseded_at > ?)"
                 " ORDER BY bm25(facts_fts) LIMIT ?",
-                (match, candidate_pool),
+                (
+                    match, as_of_valid, as_of_valid, as_of_recorded,
+                    as_of_recorded, candidate_pool,
+                ),
             ).fetchall()
             rank = 0
             for row in rows:

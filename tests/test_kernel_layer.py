@@ -519,3 +519,16 @@ def test_verify_ledger_detects_history_tamper():
     )
     store._conn.commit()
     assert not store.verify_ledger()
+
+
+def test_recall_fts_pool_not_eaten_by_invisible_facts():
+    store = MemoryStore()
+    store.remember("s", "old", "o", "zebra visible fact")
+    for i in range(60):
+        store.remember(
+            "s", f"future{i}", "o", "zebra future fact",
+            valid_from=9_999_999_999.0,
+        )
+    hits = store.recall("zebra", limit=5, candidate_pool=10)
+    assert hits and hits[0].fact.predicate == "old"
+    assert hits[0].fts_rank == 1
