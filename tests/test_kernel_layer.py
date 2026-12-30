@@ -297,3 +297,18 @@ def test_remember_rejects_blank_fields_and_bad_valid_window(tmp_path):
     with pytest.raises(ValueError):
         store.remember("a", "is", "b", "a is b", valid_from=float("inf"))
     assert store.current("a", "is") is None  # nothing half-written
+
+
+def test_recall_rejects_bad_bounds(tmp_path):
+    store = MemoryStore(tmp_path / "m.db", now_fn=Clock())
+    store.remember("a", "is", "b", "a is b")
+    for kwargs in (
+        {"limit": 0},
+        {"limit": -1},
+        {"candidate_pool": 0},
+        {"as_of_valid": float("nan")},
+        {"embedding": []},
+        {"embedding": [float("inf")]},
+    ):
+        with pytest.raises(ValueError):
+            store.recall("a", **kwargs)

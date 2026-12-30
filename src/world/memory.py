@@ -325,6 +325,24 @@ class MemoryStore:
         candidate_pool: int = 50,
     ) -> list[RecallHit]:
         """FTS5 + vector candidates, RRF fusion, then rerank."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive int")
+        if (
+            isinstance(candidate_pool, bool)
+            or not isinstance(candidate_pool, int)
+            or candidate_pool <= 0
+        ):
+            raise ValueError("candidate_pool must be a positive int")
+        for label, as_of in (
+            ("as_of_valid", as_of_valid),
+            ("as_of_recorded", as_of_recorded),
+        ):
+            if as_of is not None and not math.isfinite(as_of):
+                raise ValueError(f"{label} must be finite")
+        if embedding is not None and (
+            not embedding or any(not math.isfinite(v) for v in embedding)
+        ):
+            raise ValueError("query embedding must be non-empty and finite")
         now = self._now()
         as_of_valid = now if as_of_valid is None else as_of_valid
         as_of_recorded = now if as_of_recorded is None else as_of_recorded
