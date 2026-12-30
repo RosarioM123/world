@@ -318,6 +318,14 @@ class Kernel:
 
     def run(self, task: KernelTask) -> KernelRun:
         spec = task.spec
+        if spec.content_hash and not spec.is_locked_and_intact:
+            # A hash that does not match the content means the spec
+            # was edited after locking. Re-locking here would seal
+            # the edit and defeat the whole contract gate.
+            raise ValueError(
+                "spec hash does not match its content; refusing to "
+                "re-lock an edited spec"
+            )
         if not spec.is_locked_and_intact:
             spec = spec.lock()
             task = KernelTask(

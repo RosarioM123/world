@@ -199,3 +199,41 @@ def test_openai_compatible_executor_parses_response(monkeypatch):
     assert out == "done"
     assert captured["url"].endswith("/v1/chat/completions")
     assert captured["body"]["model"] == "llama3.2:3b"
+
+
+def test_kernel_refuses_tampered_locked_spec(tmp_path):
+    from world.contracts import LockedSpec
+
+    locked = _spec()
+    tampered = LockedSpec(
+        spec_id=locked.spec_id,
+        title=locked.title,
+        requirements=("lowercase", "spaces become hyphens", "extra"),
+        acceptance_tests=locked.acceptance_tests,
+        content_hash=locked.content_hash,
+    )
+    kernel = Kernel(
+        memory=MemoryStore(tmp_path / "m.db"),
+        executors={"free-small": lambda *a: "hello-world empty-ok"},
+    )
+    task = KernelTask(spec=tampered, check=_check)
+    with pytest.raises(ValueError, match="refusing to re-lock"):
+        kernel.run(task)
+
+
+def test_kernel_locks_unlocked_spec(tmp_path):
+    from world.contracts import LockedSpec
+
+    unlocked = LockedSpec(
+        spec_id="slugify",
+        title="Write slugify(text)",
+        requirements=("lowercase",),
+        acceptance_tests=_spec().acceptance_tests,
+    )
+    kernel = Kernel(
+        memory=MemoryStore(tmp_path / "m.db"),
+        executors={"free-small": lambda *a: "hello-world empty-ok"},
+    )
+    run = kernel.run(KernelTask(spec=unlocked, check=_check))
+    assert run.accepted
+    assert run.spec_hash == unlocked.lock().content_hash
