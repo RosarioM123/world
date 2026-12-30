@@ -323,3 +323,15 @@ def test_reranker_duplicate_and_unknown_ids_are_deduped(tmp_path):
         reranker=lambda q, hs: [second.id, second.id, 999_999],
     )
     assert [h.fact.id for h in hits] == [second.id, first.id]
+
+
+def test_recall_tokenizes_unicode_text(tmp_path):
+    store = MemoryStore(tmp_path / "m.db", now_fn=Clock())
+    store.remember("proyecto", "ciudad", "Bogotá",
+                   "La oficina principal está en Bogotá")
+    store.remember("project", "city", "Austin",
+                   "The main office is in Austin")
+    hits = store.recall("oficina Bogotá", limit=2)
+    assert hits[0].fact.object == "Bogotá"
+    assert hits[0].fts_rank == 1
+    assert any(HashEmbedder().embed("Bogotá oficina"))

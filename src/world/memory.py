@@ -71,6 +71,16 @@ CREATE TABLE IF NOT EXISTS memory_ledger (
 _GENESIS = hashlib.sha256(b"world-memory-genesis").hexdigest()
 
 
+def _tokens(text: str) -> list[str]:
+    """Unicode word tokens: accented and CJK text must tokenize too.
+
+    An ASCII-only pattern silently dropped every non-ASCII word, so
+    non-English facts were invisible to FTS and the hash embedder
+    and could only surface through a semantic embedder.
+    """
+    return re.findall(r"[^\W_]+", text.lower())
+
+
 class Embedder(Protocol):
     def embed(self, text: str) -> Sequence[float]: ...
 
@@ -85,7 +95,7 @@ class HashEmbedder:
 
     def embed(self, text: str) -> list[float]:
         vec = [0.0] * self.dim
-        for token in re.findall(r"[a-z0-9]+", text.lower()):
+        for token in _tokens(text):
             digest = hashlib.sha256(token.encode()).digest()
             idx = int.from_bytes(digest[:4], "big") % self.dim
             vec[idx] += 1.0 if digest[4] % 2 == 0 else -1.0
@@ -157,10 +167,10 @@ Reranker = Callable[[str, list[RecallHit]], list[int]]
 
 
 def _lexical_rerank(query: str, hits: list[RecallHit]) -> list[int]:
-    terms = set(re.findall(r"[a-z0-9]+", query.lower()))
+    terms = set(_tokens(query))
 
     def overlap(hit: RecallHit) -> int:
-        return len(terms & set(re.findall(r"[a-z0-9]+", hit.fact.text.lower())))
+        return len(terms & set(_tokens(hit.fact.text)))
 
     return [h.fact.id for h in sorted(hits, key=lambda h: (-overlap(h), -h.score))]
 
@@ -353,7 +363,7 @@ class MemoryStore:
         if not visible:
             return []
 
-        terms = re.findall(r"[a-z0-9]+", query.lower())
+        terms = list(dict.fromkeys(_tokens(query)))
         fts_rank: dict[int, int] = {}
         if terms:
             match = " OR ".join(f'"{t}"' for t in terms)
