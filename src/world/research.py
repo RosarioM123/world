@@ -38,6 +38,7 @@ approval is a status change on the record, and the demo says so.
 
 from __future__ import annotations
 
+import unicodedata
 from copy import deepcopy
 from typing import Any
 
@@ -60,6 +61,20 @@ def _require_state(state: Any) -> AgentState:
     if not isinstance(state, AgentState):
         raise TypeError(f"state must be an AgentState, got {type(state).__name__}")
     return state
+
+
+def _is_blank(value: str) -> bool:
+    """True when nothing visible remains.
+
+    ``str.strip`` does not remove format characters (zero-width
+    space, BOM) or other controls, so an invisible-only company
+    or question passed the must-not-be-empty guard and produced
+    a project named after nothing a reader can see.
+    """
+    visible = "".join(
+        ch for ch in value if unicodedata.category(ch) not in ("Cf", "Cc")
+    )
+    return not visible.strip()
 
 
 def _require_str(value: Any, name: str) -> str:
@@ -112,7 +127,7 @@ def new_research_project(
         ("bull_case", bull_case),
         ("bear_case", bear_case),
     ):
-        if not value.strip():
+        if _is_blank(value):
             raise ValueError(f"{field_name} must not be empty")
     if tasks is not None:
         if isinstance(tasks, (str, bytes)) or not isinstance(tasks, (list, tuple)):
@@ -150,7 +165,7 @@ def new_research_project(
                     "research_questions entries must be strings, "
                     f"got {type(question).__name__}"
                 )
-            if not question.strip():
+            if _is_blank(question):
                 raise ValueError("research_questions entries must not be empty")
     evidence: list[Evidence] = []
     if valuation is not None:
@@ -168,7 +183,7 @@ def new_research_project(
         claim, source = valuation
         _require_str(claim, "valuation claim")
         _require_str(source, "valuation source")
-        if not claim.strip() or not source.strip():
+        if _is_blank(claim) or _is_blank(source):
             raise ValueError("valuation claim and source must not be empty")
         evidence.append(
             Evidence(claim=claim, source=source, id=VALUATION_ID, kind="valuation")

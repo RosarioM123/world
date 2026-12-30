@@ -470,3 +470,25 @@ def test_thesis_challenge_report_rejects_duplicate_ids():
     for state in states:
         with pytest.raises(ValueError, match="duplicate .* id"):
             thesis_challenge_report(state)
+
+
+def test_new_research_project_rejects_invisible_only_fields():
+    # Zero-width/BOM/control-only values are empty to a reader;
+    # str.strip alone let them through the must-not-be-empty guard.
+    base = {
+        "company": "Acme",
+        "objective": "o",
+        "thesis": "t",
+        "bull_case": "b",
+        "bear_case": "r",
+    }
+    for invisible in ("\u200b", "\ufeff", "\x00\x01", " \u200b "):
+        with pytest.raises(ValueError, match="must not be empty"):
+            new_research_project(**{**base, "company": invisible})
+    with pytest.raises(ValueError, match="must not be empty"):
+        new_research_project(**base, research_questions=["\u200b"])
+    with pytest.raises(ValueError, match="must not be empty"):
+        new_research_project(**base, valuation=("\u200b", "model.xlsx"))
+    # Visible text carrying a zero-width joiner still builds.
+    state = new_research_project(**{**base, "company": "Ac\u200bme"})
+    assert "Ac" in state.objective
