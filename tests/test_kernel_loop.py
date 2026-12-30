@@ -513,3 +513,19 @@ def test_no_redirect_handler_refuses():
         handler.redirect_request(
             None, None, 302, "Found", {}, "https://evil.example/"
         )
+
+
+def test_free_executors_env_misconfiguration_is_named():
+    with pytest.raises(ValueError, match="no model is set"):
+        free_executors_from_env(
+            {"WORLD_FREE_BASE_URL": "http://localhost:9999/v1"}
+        )
+    # Blank model names are ignored, not a raw executor ValueError.
+    assert free_executors_from_env(
+        {"WORLD_MODEL_SMALL": "  "}
+    ) == {}
+    ollama = free_executors_from_env(
+        {"OLLAMA_HOST": "http://localhost:11434/v1"}
+    )
+    assert ollama["free-small"].base_url == "http://localhost:11434/v1"  # type: ignore[attr-defined]
+    assert free_executors_from_env({"WORLD_USE_OLLAMA": "true"})

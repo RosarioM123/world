@@ -317,13 +317,18 @@ def free_executors_from_env(
     that honestly instead of pretending a tier exists.
     """
     env = os.environ if env is None else env
-    small = env.get("WORLD_MODEL_SMALL")
-    mid = env.get("WORLD_MODEL_MID")
-    frontier = env.get("WORLD_MODEL_FRONTIER")
 
-    base_url = env.get("WORLD_FREE_BASE_URL")
+    def _clean(name: str) -> str | None:
+        value = (env.get(name) or "").strip()
+        return value or None
+
+    small = _clean("WORLD_MODEL_SMALL")
+    mid = _clean("WORLD_MODEL_MID")
+    frontier = _clean("WORLD_MODEL_FRONTIER")
+
+    base_url = _clean("WORLD_FREE_BASE_URL")
     api_key = env.get("WORLD_FREE_API_KEY")
-    if not base_url and env.get("GEMINI_API_KEY"):
+    if not base_url and _clean("GEMINI_API_KEY"):
         base_url = (
             "https://generativelanguage.googleapis.com/v1beta/openai"
         )
@@ -331,25 +336,38 @@ def free_executors_from_env(
         small = small or "gemini-2.5-flash-lite"
         mid = mid or "gemini-2.5-flash"
         frontier = frontier or "gemini-2.5-pro"
-    if not base_url and env.get("GROQ_API_KEY"):
+    if not base_url and _clean("GROQ_API_KEY"):
         base_url = "https://api.groq.com/openai/v1"
         api_key = env["GROQ_API_KEY"]
         small = small or "llama-3.1-8b-instant"
         mid = mid or "llama-3.3-70b-versatile"
         frontier = frontier or mid
     if not base_url and (
-        env.get("OLLAMA_HOST") or env.get("WORLD_USE_OLLAMA") == "1"
+        _clean("OLLAMA_HOST")
+        or (_clean("WORLD_USE_OLLAMA") or "").lower()
+        in ("1", "true", "yes", "on")
     ):
-        host = env.get("OLLAMA_HOST", "http://localhost:11434")
+        host = _clean("OLLAMA_HOST") or "http://localhost:11434"
         if not host.startswith("http"):
             host = f"http://{host}"
-        base_url = f"{host.rstrip('/')}/v1"
+        host = host.rstrip("/")
+        # OLLAMA_HOST copied from an OpenAI-compatible config may
+        # already end in /v1; appending again gives /v1/v1.
+        base_url = host if host.endswith("/v1") else f"{host}/v1"
         api_key = None
         small = small or "llama3.2:3b"
         mid = mid or "qwen2.5:7b"
         frontier = frontier or mid
     if not base_url:
         return {}
+    if not (small or mid or frontier):
+        # A configured endpoint with no model is a misconfiguration
+        # to name, not "nothing configured" to blame on the user.
+        raise ValueError(
+            "free executor endpoint is configured but no model is set; "
+            "set WORLD_MODEL_SMALL, WORLD_MODEL_MID, or "
+            "WORLD_MODEL_FRONTIER"
+        )
 
     executors: dict[str, Executor] = {}
     for tier_name, model in (
