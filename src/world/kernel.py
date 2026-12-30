@@ -25,9 +25,11 @@ interface if a key is ever supplied; nothing here requires one.
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -182,6 +184,17 @@ class OpenAICompatibleExecutor:
         timeout_secs: float = 120.0,
         temperature: float = 0.2,
     ) -> None:
+        parsed = urllib.parse.urlparse(base_url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError(
+                f"base_url must be an http(s) URL, got {base_url!r}"
+            )
+        if not model.strip():
+            raise ValueError("model must not be empty")
+        if not math.isfinite(timeout_secs) or timeout_secs <= 0:
+            raise ValueError("timeout_secs must be finite and > 0")
+        if not math.isfinite(temperature) or not 0.0 <= temperature <= 2.0:
+            raise ValueError("temperature must be in [0, 2]")
         self.base_url = base_url.rstrip("/")
         self.model = model
         self._api_key = api_key
@@ -229,13 +242,31 @@ class OpenAICompatibleExecutor:
                 f"{self.model} at {self.base_url} returned "
                 f"HTTP {exc.code}: {detail}"
             ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            # Connection refused (Ollama not running), DNS, socket
+            # timeout: one readable error type for retry/escalation.
+            raise RuntimeError(
+                f"cannot reach {self.model} at {self.base_url}: {exc}"
+            ) from exc
+        except ValueError as exc:
+            raise RuntimeError(
+                f"non-JSON chat response from {self.model} "
+                f"at {self.base_url}"
+            ) from exc
         try:
-            return str(body["choices"][0]["message"]["content"])
+            content = body["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
             raise RuntimeError(
                 f"unexpected chat response shape from {self.model}: "
                 f"{str(body)[:500]}"
             ) from exc
+        if not isinstance(content, str):
+            # Tool-call responses carry content=None; str(None) would
+            # hand the builder the literal text "None".
+            raise RuntimeError(  # noqa: TRY004 - provider shape error
+                f"chat response from {self.model} has no text content"
+            )
+        return content
 
 
 def free_executors_from_env(

@@ -373,3 +373,55 @@ def test_kernel_red_check_crash_is_recorded_not_raised(tmp_path):
     assert not run.accepted
     assert run.attempts == ()
     assert "red-phase check raised RuntimeError" in run.red_reasons[0]
+
+
+def test_openai_executor_validates_config():
+    from world.kernel import OpenAICompatibleExecutor
+
+    for kwargs in (
+        {"base_url": "localhost:11434/v1", "model": "m"},
+        {"base_url": "ftp://example.com/v1", "model": "m"},
+        {"base_url": "http://localhost:11434/v1", "model": " "},
+        {"base_url": "http://localhost:11434/v1", "model": "m",
+         "timeout_secs": 0},
+        {"base_url": "http://localhost:11434/v1", "model": "m",
+         "temperature": 3.0},
+    ):
+        with pytest.raises(ValueError):
+            OpenAICompatibleExecutor(**kwargs)
+
+
+def test_openai_executor_wraps_connection_and_shape_errors(monkeypatch):
+    import urllib.error
+
+    from world.kernel import OpenAICompatibleExecutor
+
+    executor = OpenAICompatibleExecutor(
+        base_url="http://localhost:11434/v1", model="llama3.2:3b"
+    )
+
+    def refused(request, timeout=None):
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr("world.kernel.urllib.request.urlopen", refused)
+    with pytest.raises(RuntimeError, match="cannot reach"):
+        executor(_task(), FREE_TIERS[0], [], ())
+
+    class NullContent:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {"choices": [{"message": {"content": None}}]}
+            ).encode()
+
+    monkeypatch.setattr(
+        "world.kernel.urllib.request.urlopen",
+        lambda request, timeout=None: NullContent(),
+    )
+    with pytest.raises(RuntimeError, match="no text content"):
+        executor(_task(), FREE_TIERS[0], [], ())
