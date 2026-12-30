@@ -85,14 +85,21 @@ def _download(url: str, dest: Path) -> Path:
     request = urllib.request.Request(
         url, headers={"User-Agent": "world-kernel/0.1"}
     )
-    with urllib.request.urlopen(request, timeout=120) as response, open(
-        part, "wb"
-    ) as fh:
-        while True:
-            chunk = response.read(1 << 20)
-            if not chunk:
-                break
-            fh.write(chunk)
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response, open(
+            part, "wb"
+        ) as fh:
+            while True:
+                chunk = response.read(1 << 20)
+                if not chunk:
+                    break
+                fh.write(chunk)
+    except BaseException:
+        # A truncated .part must not linger: the next run would
+        # otherwise keep appending confusion to a dead download,
+        # and disk audits cannot tell it from a real model.
+        part.unlink(missing_ok=True)
+        raise
     if part.stat().st_size == 0:
         part.unlink(missing_ok=True)
         raise OSError(f"downloaded empty file from {url}")

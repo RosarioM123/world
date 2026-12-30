@@ -92,3 +92,30 @@ def test_reranker_orders_by_cross_encoder_score():
     ]
     assert reranker("query", hits) == [30, 20, 10]
     assert reranker("query", []) == []
+
+
+def test_download_failure_cleans_up_part_file(tmp_path, monkeypatch):
+    import urllib.error
+
+    from world.local_models import _download
+
+    def boom(request, timeout=None):
+        raise urllib.error.URLError("offline")
+
+    monkeypatch.setattr(
+        "world.local_models.urllib.request.urlopen", boom
+    )
+    dest = tmp_path / "model_quantized.onnx"
+    with pytest.raises(urllib.error.URLError):
+        _download("https://example.invalid/model.onnx", dest)
+    assert not dest.exists()
+    assert not dest.with_suffix(".onnx.part").exists()
+
+
+def test_download_existing_file_is_noop(tmp_path):
+    from world.local_models import _download
+
+    dest = tmp_path / "tokenizer.json"
+    dest.write_bytes(b"{}")
+    assert _download("https://example.invalid/x", dest) == dest
+    assert dest.read_bytes() == b"{}"
