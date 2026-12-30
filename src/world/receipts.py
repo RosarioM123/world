@@ -440,7 +440,7 @@ class InMemoryReceiptStore:
         self._receipts: dict[str, tuple[dict[str, Any], float]] = {}
         self._lock = threading.Lock()
 
-    def _validate_entries(self) -> dict[str, tuple[dict[str, Any], float]]:
+    def _validate_entries(self) -> dict[str, tuple[dict[str, Any], int | float]]:
         """Validated snapshot of every stored entry.
 
         Parity with the SQLite store, which validates rows at
@@ -453,7 +453,7 @@ class InMemoryReceiptStore:
             raise ValueError(  # noqa: TRY004 - corrupt stored value
                 "corrupt receipt store: receipts is not a mapping"
             )
-        validated: dict[str, tuple[dict[str, Any], float]] = {}
+        validated: dict[str, tuple[dict[str, Any], int | float]] = {}
         for raw_key, entry in dict.items(self._receipts):
             if not isinstance(raw_key, str):
                 raise ValueError(  # noqa: TRY004 - corrupt stored value
@@ -501,7 +501,11 @@ class InMemoryReceiptStore:
                 if isinstance(recorded_at, float)
                 else int.__int__(recorded_at)
             )
-            validated[key] = (parsed, float(plain_ts))
+            # Keep ints unconverted: float(10**400) overflowed
+            # and wedged every operation, though the module
+            # treats huge ints as finite elsewhere. Prune
+            # comparisons work in mixed int/float space.
+            validated[key] = (parsed, plain_ts)
         return validated
 
     def record(self, receipt: dict[str, Any]) -> dict[str, Any]:

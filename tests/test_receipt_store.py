@@ -152,3 +152,14 @@ def test_sqlite_store_prune_and_non_json_receipt(tmp_path):
         assert store.prune_before(time.time() - 3600) == 0
         assert store.prune_before(time.time() + 3600) == 1
         assert len(store) == 0
+
+
+def test_inmemory_huge_int_recorded_at_does_not_wedge_store():
+    store = InMemoryReceiptStore()
+    store.record(_receipt())
+    store._receipts["txkey-t1"] = (store._receipts["txkey-t1"][0], 10**400)
+    assert len(store) == 1
+    assert store.get("txkey-t1") == _receipt()
+    # Far-future timestamp is not stale for any real prune bound.
+    assert store.prune_before(0) == 0
+    assert len(store) == 1
