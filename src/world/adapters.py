@@ -47,6 +47,9 @@ _CHECKPOINT_KEY = "langgraph_checkpoints"
 # holds such writes separately from checkpoint records.
 _PENDING_KEY = "\x00pending_writes"
 _BLOCK_KEY = "letta_memory_blocks"
+# Sentinel distinguishing an omitted put_block argument (preserve
+# the stored value) from an explicit None (clear it).
+_UNSET: Any = object()
 _MAX_WRITE_ATTEMPTS = 8
 # Mirrors langgraph-checkpoint WRITES_IDX_MAP (4.3.2, inspected
 # 2026-12-13): special channels take negative write indices and
@@ -1250,11 +1253,23 @@ class LettaMemoryAdapter:
         self,
         label: str,
         value: str,
-        limit: int | None = None,
-        extra: dict[str, Any] | None = None,
+        limit: int | None = _UNSET,
+        extra: dict[str, Any] | None = _UNSET,
     ) -> dict[str, Any]:
+        """Create or update a block.
+
+        Omitting ``limit``/``extra`` preserves the stored values
+        on update; passing them explicitly replaces, so
+        ``limit=None`` clears a limit and ``extra=None`` clears
+        the Letta identity fields.
+        """
         label = _require_id(label, "block label")
-        block = self._validate_block(label, value, limit, extra)
+        block = self._validate_block(
+            label,
+            value,
+            None if limit is _UNSET else limit,
+            None if extra is _UNSET else extra,
+        )
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
             nonlocal block
@@ -1268,9 +1283,14 @@ class LettaMemoryAdapter:
                 # or Letta identity (id/tags in extra), matching
                 # import_blocks merge behavior. Omitted limit/extra
                 # preserve; explicit values replace.
-                if limit is None and existing.get("limit") is not None:
-                    block = self._validate_block(label, value, existing["limit"], extra)
-                if extra is None and existing.get("extra"):
+                if limit is _UNSET and existing.get("limit") is not None:
+                    block = self._validate_block(
+                        label,
+                        value,
+                        existing["limit"],
+                        None if extra is _UNSET else extra,
+                    )
+                if extra is _UNSET and existing.get("extra"):
                     block["extra"] = _deepcopy_state(existing["extra"])
             section[label] = block
             return section, _flatten_block(block)

@@ -121,3 +121,16 @@ def test_real_letta_client_block_response_imports(memory):
     dumped = block.model_dump(exclude_none=True)
     memory.import_blocks([dumped])
     assert memory.export_blocks() == [dumped]
+
+
+def test_put_block_explicit_none_clears_limit_and_extra(memory):
+    # Omitted preserves; explicit None clears. Before, None was
+    # both, so a limit could never be cleared through put_block.
+    memory.put_block("persona", "p", limit=100, extra={"id": "block-1"})
+    memory.put_block("persona", "p2")
+    assert memory.get_block("persona")["limit"] == 100
+    assert memory.get_block("persona")["id"] == "block-1"
+    memory.put_block("persona", "p3", limit=None, extra=None)
+    block = memory.get_block("persona")
+    assert block["limit"] is None
+    assert "id" not in block
