@@ -523,3 +523,10 @@ def test_cosine_extreme_magnitudes(sidecar):
     hits = dict(sidecar.search([1e-200, 0.0], k=2))
     assert hits[2] == pytest.approx(1.0)
     assert all(math.isfinite(score) for score in hits.values())
+
+
+def test_normalize_deltas_rejects_typo_keys():
+    with pytest.raises(ValueError, match="unknown deltas keys"):
+        normalize_deltas({"capcity": 5, "cashh": 2})
+    assert normalize_deltas({"capacity": 5}) == (5.0, 0.0)
+    assert normalize_deltas({}) == (0.0, 0.0)

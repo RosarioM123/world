@@ -145,6 +145,15 @@ def normalize_deltas(
     if deltas is None:
         return 0.0, 0.0
     if isinstance(deltas, Mapping):
+        # A typo'd key ("capcity") used to be ignored, committing
+        # a silent no-op intent instead of the requested change.
+        unknown = set(deltas) - {"capacity", "cash"}
+        if unknown:
+            raise ValueError(
+                "Invalid intent: unknown deltas keys "
+                + ", ".join(sorted(map(repr, unknown)))
+                + "; use 'capacity' and/or 'cash'."
+            )
         raw_capacity = deltas.get("capacity", 0.0)
         raw_cash = deltas.get("cash", 0.0)
     elif isinstance(deltas, (tuple, list)) and len(deltas) == 2:
