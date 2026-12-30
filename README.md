@@ -49,8 +49,8 @@ sub-claims, and falsifiability conditions: `research/HYPOTHESIS.md`.
 ![Python 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)
 
 **Status:** v0.1.0 primitive. Working prototype, not deployed,
-not production-ready, no external users. 2620 tests in the suite
-(count as of 2026-12-13; pytest on Python 3.11 to 3.13, ruff and
+not production-ready, no external users. 2708 tests in the suite
+(count as of 2026-12-30; pytest on Python 3.11 to 3.13, ruff and
 mypy in a separate lint job on Python 3.12). Research
 documentation: `research/RESEARCH_OVERVIEW.md`. Guarantees and
 limitations, each claim with its evidence:
@@ -465,7 +465,7 @@ just documentation:
 
 Boundary, stated plainly: tamper-evident, not immutable, and the
 database cannot name the rule set that judged a historical
-version (see Current limitations). The 2620-test suite exercises
+version (see Current limitations). The test suite exercises
 each guarantee above, and the commit protocol behind them is
 model-checked separately (`docs/spec/protocol-verification.md`).
 
@@ -591,7 +591,7 @@ none.
 
 ```bash
 pip install -e ".[test]"
-python -m pytest tests/ -q                       # full suite (2620 tests on the current tree)
+python -m pytest tests/ -q                       # full suite (2708 tests passing 2026-12-30)
 python3 spec/model_check.py                      # model checker + mutation test
 python tools/bench_world.py                      # primitive benchmarks
 python tools/bench_contention.py                 # contention profile
@@ -632,10 +632,13 @@ Pointers: `src/world_engine/` (kernel), `src/world_sdk/`,
 ```
 /src/world            the primitive (this README): core, invariants,
                       CLI, HTTP server (opt-in), handoff layer,
-                      signing, field crypto, transcript producer
+                      signing, field crypto, transcript producer,
+                      plus the kernel layer (routing, contracts,
+                      bitemporal memory, free local models;
+                      docs/KERNEL_LAYER.md)
 /src/world_engine     legacy demo kernel (see above)
 /src/world_sdk        legacy offline client SDK (docs/SDK.md)
-/tests                2620 tests: primitive, kernel, SDK, API, security
+/tests                2708 tests: primitive, kernel, SDK, API, security
 /spec                 protocol model checker, TLA+ transcription,
                       linearizability and deterministic-simulation checkers
 /research             research overview, hypothesis, limitations, related
