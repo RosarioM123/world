@@ -916,11 +916,21 @@ class LangGraphCheckpointer:
 
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
             prefix = source_thread_id + chr(0)
-            keys = [k for k in section if k == source_thread_id or k.startswith(prefix)]
+            pending = _pending_map(section)
+            # Pending-only namespaces (orphan writes for a
+            # checkpoint that has not landed) are thread state
+            # too, as prune and delete_thread already treat them:
+            # deriving keys from the section alone silently dropped
+            # those writes from the copy, and a pending-only thread
+            # read as missing.
+            keys = [
+                k
+                for k in list(section) + [k for k in pending if k not in section]
+                if k == source_thread_id or k.startswith(prefix)
+            ]
             if not keys:
                 raise ValueError(f"source thread {source_thread_id!r} does not exist")
             target_prefix = target_thread_id + chr(0)
-            pending = _pending_map(section)
             if any(
                 k == target_thread_id or k.startswith(target_prefix)
                 for k in list(section) + list(pending)
@@ -928,9 +938,10 @@ class LangGraphCheckpointer:
                 raise ValueError(f"target thread {target_thread_id!r} already exists")
             for key in keys:
                 _, checkpoint_ns = _split_section_key(key)
-                _validate_records(section[key], source_thread_id)
                 target_key = _section_key(target_thread_id, checkpoint_ns)
-                section[target_key] = _deepcopy_state(section[key])
+                if key in section:
+                    _validate_records(section[key], source_thread_id)
+                    section[target_key] = _deepcopy_state(section[key])
                 if key in pending:
                     pending[target_key] = _deepcopy_state(pending[key])
             if pending:

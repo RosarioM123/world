@@ -155,3 +155,26 @@ def test_delete_for_runs_no_match_is_noop(saver, tmp_path):
     assert World("ops", dir=tmp_path).version == before
     with pytest.raises(TypeError):
         saver.delete_for_runs("r1")
+
+
+def test_copy_thread_copies_pending_only_namespace(saver):
+    # Orphan pending writes for a checkpoint that has not landed
+    # are thread state: copy used to drop them silently, and a
+    # pending-only thread read as missing.
+    saver.put(_cfg(), {"id": "c1"})
+    saver.put_writes(
+        _cfg(checkpoint_id="cx", ns="sub"), [("ch", "orphan")], task_id="task"
+    )
+    saver.copy_thread("t1", "t2")
+    saver.put(_cfg(thread="t2", ns="sub"), {"id": "cx"})
+    copied = saver.get_tuple(_cfg(thread="t2", ns="sub"))
+    assert copied["pending_writes"] == [["task", "ch", "orphan"]]
+
+
+def test_copy_thread_pending_only_source_exists(saver):
+    saver.put_writes(_cfg(checkpoint_id="cx"), [("ch", "v")], task_id="task")
+    saver.copy_thread("t1", "t2")
+    saver.put(_cfg(thread="t2"), {"id": "cx"})
+    assert saver.get_tuple(_cfg(thread="t2"))["pending_writes"] == [
+        ["task", "ch", "v"]
+    ]
