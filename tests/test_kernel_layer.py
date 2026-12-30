@@ -495,3 +495,27 @@ def test_verify_ledger_detects_embedding_tamper():
     )
     store._conn.commit()
     assert not store.verify_ledger()
+
+
+def test_verify_ledger_detects_history_tamper():
+    for tamper in (
+        "UPDATE facts SET recorded_at=recorded_at+1000 WHERE id=2",
+        "UPDATE facts SET supersedes_id=NULL WHERE id=2",
+        "UPDATE facts SET superseded_at=NULL WHERE id=1",
+    ):
+        store = MemoryStore()
+        store.remember("s", "p", "one", "first belief")
+        store.remember("s", "p", "two", "second belief")
+        assert store.verify_ledger()
+        store._conn.execute(tamper)
+        store._conn.commit()
+        assert not store.verify_ledger(), tamper
+    store = MemoryStore()
+    fact = store.remember("s", "p", "o", "to retract")
+    store.retract("s", "p")
+    assert store.verify_ledger()
+    store._conn.execute(
+        "UPDATE facts SET superseded_at=NULL WHERE id=?", (fact.id,)
+    )
+    store._conn.commit()
+    assert not store.verify_ledger()

@@ -261,6 +261,17 @@ class MemoryStore:
             if digest != row["hash"]:
                 return False
             prev = row["hash"]
+            if row["event"] == "retract":
+                payload = json.loads(row["payload"])
+                superseded_at = payload.get("superseded_at")
+                if superseded_at is None:
+                    continue
+                fact = self._conn.execute(
+                    "SELECT * FROM facts WHERE id=?",
+                    (payload["fact_id"],),
+                ).fetchone()
+                if fact is None or fact["superseded_at"] != superseded_at:
+                    return False
             if row["event"] == "remember":
                 # Cross-check the fact row itself: editing facts.text
                 # directly must break verification, not just editing
@@ -296,6 +307,26 @@ class MemoryStore:
                     or fact["valid_to"] != payload["valid_to"]
                 ):
                     return False
+                # When the belief was recorded and what it replaced
+                # are part of the belief's history; rewriting them
+                # must break verification too. Legacy payloads
+                # without recorded_at predate this check.
+                if "recorded_at" in payload and (
+                    fact["recorded_at"] != payload["recorded_at"]
+                    or fact["supersedes_id"] != payload["supersedes_id"]
+                ):
+                    return False
+                supersedes_id = payload.get("supersedes_id")
+                if supersedes_id is not None and "recorded_at" in payload:
+                    prior = self._conn.execute(
+                        "SELECT superseded_at FROM facts WHERE id=?",
+                        (supersedes_id,),
+                    ).fetchone()
+                    if (
+                        prior is None
+                        or prior["superseded_at"] != payload["recorded_at"]
+                    ):
+                        return False
         return True
 
     # -- writes ------------------------------------------------------
@@ -374,6 +405,7 @@ class MemoryStore:
                     "embedding_hash": hashlib.sha256(packed).hexdigest(),
                     "valid_from": valid_from,
                     "valid_to": valid_to,
+                    "recorded_at": now,
                     "supersedes_id": supersedes_id,
                 },
             )
@@ -406,7 +438,7 @@ class MemoryStore:
             self._append_ledger(
                 "retract",
                 {"fact_id": fact_id, "subject": subject,
-                 "predicate": predicate},
+                 "predicate": predicate, "superseded_at": now},
             )
         return self._get(fact_id)
 
