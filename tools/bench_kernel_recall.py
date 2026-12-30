@@ -2,16 +2,20 @@
 
 Labeled paraphrase queries whose wording deliberately avoids the
 stored fact's keywords, so lexical matching alone cannot win.
-Reports recall@1 and recall@3 for each stack. Run:
+Reports recall@1, recall@3, recall@5, MRR, and mean recall latency
+for each stack. Run:
 
     pip install 'world-engine[local]'
-    python tools/bench_kernel_recall.py
+    python tools/bench_kernel_recall.py [--hash-only] [--json]
 """
 
 from __future__ import annotations
 
+import argparse
+import json
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -46,36 +50,86 @@ QUERIES = [
 ]
 
 
-def bench(embedder, reranker=None) -> tuple[float, float]:
+def bench(embedder, reranker=None) -> dict[str, float]:
+    """Recall metrics over the labeled paraphrase set.
+
+    Returns recall@1/@3/@5, mean reciprocal rank, and mean recall
+    latency in milliseconds (store build excluded).
+    """
     with tempfile.TemporaryDirectory() as tmp:
         store = MemoryStore(Path(tmp) / "m.db", embedder=embedder)
         for predicate, text in FACTS:
             store.remember("project", predicate, predicate, text)
-        hit1 = hit3 = 0
+        hits_at = {1: 0, 3: 0, 5: 0}
+        reciprocal_rank = 0.0
+        started = time.perf_counter()
         for query, expected in QUERIES:
-            hits = store.recall(query, limit=3, reranker=reranker)
+            hits = store.recall(query, limit=5, reranker=reranker)
             predicates = [h.fact.predicate for h in hits]
-            hit1 += bool(predicates and predicates[0] == expected)
-            hit3 += expected in predicates
+            for k in hits_at:
+                hits_at[k] += expected in predicates[:k]
+            if expected in predicates:
+                reciprocal_rank += 1.0 / (predicates.index(expected) + 1)
+        elapsed_ms = (time.perf_counter() - started) * 1000
         store.close()
-    return hit1 / len(QUERIES), hit3 / len(QUERIES)
+    n = len(QUERIES)
+    return {
+        "recall@1": hits_at[1] / n,
+        "recall@3": hits_at[3] / n,
+        "recall@5": hits_at[5] / n,
+        "mrr": reciprocal_rank / n,
+        "mean_latency_ms": elapsed_ms / n,
+        "queries": float(n),
+    }
 
 
-def main() -> None:
-    r1, r3 = bench(HashEmbedder())
-    print(f"hash embedder + lexical rerank : recall@1={r1:.2f} recall@3={r3:.2f}")
-    try:
-        from world.local_models import free_local_stack
+def _format(label: str, metrics: dict[str, float]) -> str:
+    return (
+        f"{label:<32} recall@1={metrics['recall@1']:.2f} "
+        f"recall@3={metrics['recall@3']:.2f} "
+        f"recall@5={metrics['recall@5']:.2f} "
+        f"mrr={metrics['mrr']:.2f} "
+        f"latency={metrics['mean_latency_ms']:.1f}ms/query"
+    )
 
-        embedder, reranker = free_local_stack()
-    except (ImportError, OSError) as exc:
-        print(f"local stack unavailable: {exc}")
-        return
-    r1, r3 = bench(embedder)
-    print(f"BGE-small, lexical rerank      : recall@1={r1:.2f} recall@3={r3:.2f}")
-    r1, r3 = bench(embedder, reranker)
-    print(f"BGE-small + MiniLM reranker    : recall@1={r1:.2f} recall@3={r3:.2f}")
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--hash-only", action="store_true",
+        help="skip the local ONNX stack (no downloads)",
+    )
+    parser.add_argument(
+        "--json", action="store_true", help="emit metrics as JSON"
+    )
+    args = parser.parse_args(argv)
+
+    results: dict[str, dict[str, float]] = {
+        "hash+lexical": bench(HashEmbedder()),
+    }
+    if not args.hash_only:
+        try:
+            from world.local_models import free_local_stack
+
+            embedder, reranker = free_local_stack()
+        except (ImportError, OSError) as exc:
+            print(f"local stack unavailable: {exc}", file=sys.stderr)
+        else:
+            results["bge+lexical"] = bench(embedder)
+            results["bge+minilm"] = bench(embedder, reranker)
+
+    if args.json:
+        print(json.dumps(results, indent=2, sort_keys=True))
+    else:
+        labels = {
+            "hash+lexical": "hash embedder + lexical rerank",
+            "bge+lexical": "BGE-small, lexical rerank",
+            "bge+minilm": "BGE-small + MiniLM reranker",
+        }
+        for key, metrics in results.items():
+            print(_format(labels[key], metrics))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
