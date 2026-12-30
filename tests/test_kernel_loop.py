@@ -237,3 +237,21 @@ def test_kernel_locks_unlocked_spec(tmp_path):
     run = kernel.run(KernelTask(spec=unlocked, check=_check))
     assert run.accepted
     assert run.spec_hash == unlocked.lock().content_hash
+
+
+def test_kernel_red_gate_run_carries_checkpoint(tmp_path):
+    world = World("kernel-red", dir=tmp_path)
+    kernel = Kernel(
+        memory=MemoryStore(tmp_path / "m.db"),
+        world=world,
+        executors={"free-small": lambda *a: "hello-world empty-ok"},
+    )
+    task = KernelTask(
+        spec=_spec(),
+        check=lambda output: {"basic": True, "empty": True},
+    )
+    run = kernel.run(task)
+    assert not run.accepted
+    assert run.checkpoint is not None
+    state = World("kernel-red", dir=tmp_path).state(checkpoint=run.checkpoint)
+    assert state["last_kernel_run"]["accepted"] is False

@@ -353,8 +353,9 @@ class Kernel:
                 checkpoint_seq=None,
                 red_reasons=red.reasons,
             )
-            self._record(run)
-            return run
+            # Return the recorded run so callers see the checkpoint
+            # _record created, same as the normal path.
+            return self._record(run)
 
         ladder = [
             tier
