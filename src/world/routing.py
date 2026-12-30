@@ -47,8 +47,16 @@ class ModelTier:
             raise ValueError("max_context_tokens must be a positive int")
 
     def estimate_cost(self, input_tokens: int, output_tokens: int) -> float:
-        if input_tokens < 0 or output_tokens < 0:
-            raise ValueError("token counts must be >= 0")
+        for label, value in (
+            ("input_tokens", input_tokens),
+            ("output_tokens", output_tokens),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(  # noqa: TRY004 - layer validation
+                    f"{label} must be an int >= 0"
+                )
+            if value < 0:
+                raise ValueError("token counts must be >= 0")
         return (
             input_tokens / 1000 * self.cost_per_1k_input
             + output_tokens / 1000 * self.cost_per_1k_output

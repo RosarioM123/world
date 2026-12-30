@@ -447,3 +447,11 @@ def test_gate_rejects_non_bool_results():
         assert not verdict.accepted
     assert not gate.check_red(spec, {"a": 0}).accepted  # type: ignore[dict-item]
     assert gate.check_red(spec, {"a": False}).accepted
+
+
+def test_estimate_cost_rejects_non_int_tokens():
+    tier = ModelTier("t", 1.0, 2.0, 100, 50)
+    assert tier.estimate_cost(1000, 1000) == 3.0
+    for bad in (True, 1.5, "100", None):
+        with pytest.raises(ValueError):
+            tier.estimate_cost(bad, 0)  # type: ignore[arg-type]
