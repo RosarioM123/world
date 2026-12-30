@@ -15,7 +15,7 @@ Construction (documented, not novel):
     The length prefixes stop a truncated ciphertext from authenticating
     under an extended AAD, which the v1 concatenation allowed. Decrypt
     still accepts v1 envelopes so stored ciphertext stays readable;
-    new envelopes are always v2. Decryption rejects forged or
+    new envelopes are always v3. Decryption rejects forged or
     transplanted envelopes instead of returning garbage.
 
 This is the standard encrypt-then-MAC pattern from the applied-crypto
