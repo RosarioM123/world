@@ -202,3 +202,20 @@ def test_api_key_whitespace_only_fails_closed(monkeypatch):
         require_api_key("   ")
     with pytest.raises(HTTPException):
         require_api_key(None)
+
+
+def test_lock_unlock_routes_are_rate_limited(api_client, monkeypatch):
+    monkeypatch.setenv("WORLD_RATE_LIMIT_LOCK_PER_MIN", "1")
+    mw.reset_rate_limiter()
+    first = api_client.post(f"/api/v1/entities/{engine.SEED_ENTITY_ID}/lock")
+    assert first.status_code == 200
+    second = api_client.post(f"/api/v1/entities/{engine.SEED_ENTITY_ID}/lock")
+    assert second.status_code == 429
+    # The deprecated alias shares the bucket.
+    alias = api_client.post(f"/api/entities/{engine.SEED_ENTITY_ID}/lock")
+    assert alias.status_code == 429
+    mw.reset_rate_limiter()
+    assert mw._canonical_write_route("/api/v1/entities/x/unlock") == (
+        "/api/v1/entities/unlock"
+    )
+    assert mw._canonical_write_route("/api/v1/entities/x/peek") is None

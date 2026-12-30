@@ -71,6 +71,8 @@ _RATE_WINDOW_S = 60.0
 _WRITE_LIMITS: dict[str, tuple[str, int]] = {
     "/api/v1/intent": ("WORLD_RATE_LIMIT_INTENT_PER_MIN", 120),
     "/api/v1/entities": ("WORLD_RATE_LIMIT_ENTITY_PER_MIN", 60),
+    "/api/v1/entities/lock": ("WORLD_RATE_LIMIT_LOCK_PER_MIN", 60),
+    "/api/v1/entities/unlock": ("WORLD_RATE_LIMIT_UNLOCK_PER_MIN", 60),
     "/api/v1/rogue-attack": ("WORLD_RATE_LIMIT_ROGUE_PER_MIN", 5),
 }
 
@@ -88,7 +90,19 @@ def _canonical_write_route(path: str) -> str | None:
     """Map a request path to its canonical write route, or None if unrated."""
     if path.startswith("/api/") and not path.startswith("/api/v1"):
         path = "/api/v1" + path[len("/api") :]
-    return path if path in _WRITE_LIMITS else None
+    if path in _WRITE_LIMITS:
+        return path
+    # Lock/unlock carry the entity id in the path; they are write
+    # routes and were the only POSTs with no rate limit at all.
+    parts = path.split("/")
+    if (
+        len(parts) == 6
+        and parts[:4] == ["", "api", "v1", "entities"]
+        and parts[4]
+        and parts[5] in ("lock", "unlock")
+    ):
+        return f"/api/v1/entities/{parts[5]}"
+    return None
 
 
 def _client_ip(request: Request) -> str:
