@@ -543,3 +543,11 @@ def test_current_respects_valid_window():
     assert store.current("s", "expired") is None
     assert store.current("s", "future") is None
     assert store.current("s", "live") is not None
+
+
+def test_recall_limit_above_candidate_pool_still_fills():
+    store = MemoryStore()
+    for i in range(5):
+        store.remember("s", f"p{i}", "o", f"shared topic fact {i}")
+    hits = store.recall("shared topic", limit=5, candidate_pool=2)
+    assert len(hits) == 5

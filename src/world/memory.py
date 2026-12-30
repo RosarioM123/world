@@ -551,6 +551,10 @@ class MemoryStore:
             not embedding or any(not math.isfinite(v) for v in embedding)
         ):
             raise ValueError("query embedding must be non-empty and finite")
+        # A pool smaller than the requested limit can never fill
+        # it; raise the effective pool instead of silently
+        # returning fewer hits than asked for.
+        candidate_pool = max(candidate_pool, limit)
         now = self._now()
         as_of_valid = now if as_of_valid is None else as_of_valid
         as_of_recorded = now if as_of_recorded is None else as_of_recorded
