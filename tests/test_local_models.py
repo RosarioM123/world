@@ -177,3 +177,20 @@ def test_download_rejects_html_and_heals_poisoned_cache(tmp_path, monkeypatch):
     dest.write_text("<html>poisoned</html>")  # pre-seeded garbage
     with pytest.raises(OSError, match="failed validation"):
         _download("https://example.invalid/tokenizer.json", dest)
+
+
+def test_batch_apis_reject_bare_strings():
+    embedder = OnnxEmbedder(session=FakeEmbedSession(),
+                            tokenizer=FakeTokenizer())
+    with pytest.raises(TypeError):
+        embedder.embed_batch("hi")  # type: ignore[arg-type]
+    reranker = OnnxReranker(session=FakeRerankSession(),
+                            tokenizer=FakeTokenizer())
+    with pytest.raises(TypeError):
+        reranker.score("q", "passage")  # type: ignore[arg-type]
+    # Empty passage is scored as a pair, not dropped to query-only.
+    tokenizer = FakeTokenizer()
+    reranker2 = OnnxReranker(session=FakeRerankSession(),
+                             tokenizer=tokenizer)
+    reranker2.score("q", [""])
+    assert tokenizer.seen == [("q", "")]

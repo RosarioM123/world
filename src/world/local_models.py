@@ -218,14 +218,16 @@ class _TokenizerAdapter:
             self._legacy = tokenizer
 
     def encode(self, text: str, pair: str | None = None) -> Any:
+        # pair="" is a real (empty) passage, not "no pair": scoring
+        # the query alone silently changes the cross-encoder score.
         if self._legacy is not None:
             return (
                 self._legacy.encode(text, pair)
-                if pair
+                if pair is not None
                 else self._legacy.encode(text)
             )
         assert self._compiled is not None
-        payload: Any = (text, pair) if pair else text
+        payload: Any = (text, pair) if pair is not None else text
         if self._truncation is not None:
             return self._compiled.encode(
                 payload, truncation=self._truncation
@@ -278,7 +280,9 @@ class _OnnxModel:
     ) -> dict[str, Any]:
         np, session, tokenizer = self._load()
         encodings = [
-            tokenizer.encode(text, pair) if pair else tokenizer.encode(text)
+            tokenizer.encode(text, pair)
+            if pair is not None
+            else tokenizer.encode(text)
             for text, pair in pairs
         ]
         width = max(len(e.ids) for e in encodings)
@@ -319,6 +323,8 @@ class OnnxEmbedder(_OnnxModel):
         return self.embed(BGE_QUERY_INSTRUCTION + text)
 
     def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        if isinstance(texts, (str, bytes)):
+            raise TypeError("embed_batch takes a list of texts, not one str")
         if not texts:
             return []
         np, _, _ = self._load()
@@ -341,6 +347,8 @@ class OnnxReranker(_OnnxModel):
         super().__init__(**kwargs)
 
     def score(self, query: str, passages: list[str]) -> list[float]:
+        if isinstance(passages, (str, bytes)):
+            raise TypeError("score takes a list of passages, not one str")
         if not passages:
             return []
         np, _, _ = self._load()
