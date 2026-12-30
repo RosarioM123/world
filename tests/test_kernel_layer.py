@@ -357,3 +357,20 @@ def test_history_and_belief_at_both_time_axes(tmp_path):
     now_belief = store.belief_at("rosario", "role", as_of_valid=600.0)
     assert now_belief is not None and now_belief.object == "analyst"
     assert store.history("nobody", "nothing") == []
+
+
+def test_retract_withdraws_belief_but_keeps_history(tmp_path):
+    clock = Clock()
+    store = MemoryStore(tmp_path / "m.db", now_fn=clock)
+    store.remember("a", "is", "b", "a is b")
+    t_believed = clock.t
+    retracted = store.retract("a", "is")
+    assert retracted is not None and retracted.object == "b"
+    assert store.current("a", "is") is None
+    assert store.recall("a is b") == []
+    # Past belief and history survive the retraction.
+    past = store.belief_at("a", "is", as_of_recorded=t_believed)
+    assert past is not None and past.object == "b"
+    assert len(store.history("a", "is")) == 1
+    assert store.verify_ledger()
+    assert store.retract("a", "is") is None  # nothing left to withdraw

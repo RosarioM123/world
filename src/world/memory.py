@@ -297,6 +297,35 @@ class MemoryStore:
             )
         return self._get(fact_id)
 
+    def retract(self, subject: str, predicate: str) -> Fact | None:
+        """Withdraw the current belief without replacing it.
+
+        The fact row stays (history and past-belief queries still see
+        it); it is stamped superseded at write time and the ledger
+        records the retraction. Returns the retracted fact, or None
+        when there was no current belief to withdraw.
+        """
+        now = self._now()
+        with self._conn:
+            row = self._conn.execute(
+                "SELECT id FROM facts WHERE subject=? AND predicate=?"
+                " AND superseded_at IS NULL ORDER BY id DESC LIMIT 1",
+                (subject, predicate),
+            ).fetchone()
+            if row is None:
+                return None
+            fact_id = int(row["id"])
+            self._conn.execute(
+                "UPDATE facts SET superseded_at=? WHERE id=?",
+                (now, fact_id),
+            )
+            self._append_ledger(
+                "retract",
+                {"fact_id": fact_id, "subject": subject,
+                 "predicate": predicate},
+            )
+        return self._get(fact_id)
+
     def _get(self, fact_id: int) -> Fact:
         row = self._conn.execute(
             "SELECT * FROM facts WHERE id=?", (fact_id,)
