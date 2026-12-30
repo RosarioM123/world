@@ -555,3 +555,11 @@ def test_build_prompt_truncates_runaway_prior_output():
     prompt = build_prompt(_task(), [], (attempt,))
     assert len(prompt) < 6000
     assert "[truncated]" in prompt
+
+
+def test_kernel_rejects_typo_executor_keys(tmp_path):
+    with pytest.raises(ValueError, match="free-smal"):
+        Kernel(
+            memory=MemoryStore(tmp_path / "m.db"),
+            executors={"free-smal": lambda *a: "x"},
+        )

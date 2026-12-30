@@ -425,6 +425,16 @@ class Kernel:
         self.executors = dict(executors)
         self.world = world
         self.router = router or Router(FREE_TIERS)
+        unknown = sorted(
+            set(self.executors) - {t.name for t in self.router.tiers}
+        )
+        if unknown:
+            # A typo'd tier name ("free-smal") otherwise surfaces
+            # later as the generic no-executor-configured error.
+            raise ValueError(
+                f"executor keys {unknown} match no router tier; "
+                f"tiers are {[t.name for t in self.router.tiers]}"
+            )
         self.reranker = reranker
         self.gate = gate or ContractGate()
         self.executor_retries = executor_retries
