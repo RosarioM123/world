@@ -162,9 +162,14 @@ def build_prompt(
             f"{', '.join(failed) or 'unknown'}. Do not repeat it."
         )
         if attempt.error:
-            lines.append(f"That attempt errored: {attempt.error}")
+            lines.append(f"That attempt errored: {attempt.error[:500]}")
         else:
-            lines.append(f"Previous output:\n{attempt.output}")
+            # A runaway previous output must not blow the next
+            # tier's context window; the head carries the shape.
+            output = attempt.output
+            if len(output) > 4000:
+                output = output[:4000] + "\n[truncated]"
+            lines.append(f"Previous output:\n{output}")
     lines.append(
         "Reply with only the deliverable that satisfies the spec."
     )

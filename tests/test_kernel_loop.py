@@ -542,3 +542,16 @@ def test_kernel_run_to_state_is_complete_and_detached(tmp_path):
     assert "checkpoint_seq" in state and "red_reasons" in state
     state["attempts"][0]["results"]["basic"] = False
     assert run.attempts[0].results["basic"] is True
+
+
+def test_build_prompt_truncates_runaway_prior_output():
+    from world.kernel import Attempt, build_prompt
+
+    attempt = Attempt(
+        tier="free-small", output="x" * 100_000,
+        results={"basic": False}, accepted=False, reasons=(),
+        latency_ms=1.0,
+    )
+    prompt = build_prompt(_task(), [], (attempt,))
+    assert len(prompt) < 6000
+    assert "[truncated]" in prompt
