@@ -1,0 +1,155 @@
+"""Cost/latency model routing spec (Bao-inspired kernel layer).
+
+World does not call any model provider. This module is the decision
+layer a kernel sits on: given a task profile and a table of model
+tiers, pick the cheapest/fastest tier that clears the capability bar,
+and produce an escalation ladder when confidence is low.
+
+Prices and latencies in :data:`DEFAULT_TIERS` are *relative,
+illustrative placeholders*, not provider quotes. Callers must supply
+current pricing/latency for their own accounts; routing quality is
+only as honest as the table fed in.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class ModelTier:
+    """One routable model. Capability is a 0-100 caller-scored scale."""
+
+    name: str
+    cost_per_1k_input: float
+    cost_per_1k_output: float
+    p50_latency_ms: float
+    capability: float
+    max_context_tokens: int = 200_000
+
+    def estimate_cost(self, input_tokens: int, output_tokens: int) -> float:
+        return (
+            input_tokens / 1000 * self.cost_per_1k_input
+            + output_tokens / 1000 * self.cost_per_1k_output
+        )
+
+
+@dataclass(frozen=True)
+class TaskProfile:
+    """What a unit of work needs. Hard constraints filter tiers out."""
+
+    min_capability: float = 0.0
+    est_input_tokens: int = 2_000
+    est_output_tokens: int = 500
+    max_latency_ms: float | None = None
+    max_cost: float | None = None
+    # 0 = cheapest wins, 1 = fastest wins.
+    latency_weight: float = 0.35
+
+
+@dataclass(frozen=True)
+class RouteDecision:
+    tier: ModelTier
+    est_cost: float
+    est_latency_ms: float
+    score: float
+    reasons: tuple[str, ...]
+    rejected: dict[str, str] = field(default_factory=dict)
+
+
+# Relative placeholders only (see module docstring): a small/fast tier,
+# a mid tier, and a frontier tier, in the shape of Haiku/Sonnet/Opus.
+DEFAULT_TIERS: tuple[ModelTier, ...] = (
+    ModelTier("small-fast", 0.25, 1.25, 600, 55),
+    ModelTier("mid", 3.0, 15.0, 1_800, 80),
+    ModelTier("frontier", 15.0, 75.0, 4_500, 95),
+)
+
+
+class NoRouteError(RuntimeError):
+    """No tier satisfies the task's hard constraints."""
+
+
+class Router:
+    def __init__(self, tiers: tuple[ModelTier, ...] = DEFAULT_TIERS) -> None:
+        if not tiers:
+            raise ValueError("Router needs at least one tier")
+        self.tiers = tiers
+
+    def _eligible(
+        self, task: TaskProfile
+    ) -> tuple[list[tuple[ModelTier, float]], dict[str, str]]:
+        ok: list[tuple[ModelTier, float]] = []
+        rejected: dict[str, str] = {}
+        for tier in self.tiers:
+            cost = tier.estimate_cost(task.est_input_tokens, task.est_output_tokens)
+            if tier.capability < task.min_capability:
+                rejected[tier.name] = (
+                    f"capability {tier.capability} < {task.min_capability}"
+                )
+            elif task.est_input_tokens > tier.max_context_tokens:
+                rejected[tier.name] = "input exceeds context window"
+            elif task.max_latency_ms is not None and (
+                tier.p50_latency_ms > task.max_latency_ms
+            ):
+                rejected[tier.name] = (
+                    f"p50 {tier.p50_latency_ms}ms > {task.max_latency_ms}ms"
+                )
+            elif task.max_cost is not None and cost > task.max_cost:
+                rejected[tier.name] = f"est cost {cost:.4f} > {task.max_cost}"
+            else:
+                ok.append((tier, cost))
+        return ok, rejected
+
+    def route(self, task: TaskProfile) -> RouteDecision:
+        """Pick the eligible tier minimizing weighted cost+latency.
+
+        Cost and latency are normalized against the most expensive /
+        slowest *eligible* tier, so the score is comparable within a
+        single decision, not across decisions.
+        """
+        if not 0.0 <= task.latency_weight <= 1.0:
+            raise ValueError("latency_weight must be in [0, 1]")
+        eligible, rejected = self._eligible(task)
+        if not eligible:
+            raise NoRouteError(f"no tier satisfies task; rejected={rejected}")
+        max_cost = max(cost for _, cost in eligible) or 1.0
+        max_lat = max(t.p50_latency_ms for t, _ in eligible) or 1.0
+        scored = []
+        for tier, cost in eligible:
+            score = (1 - task.latency_weight) * (cost / max_cost) + (
+                task.latency_weight * (tier.p50_latency_ms / max_lat)
+            )
+            scored.append((score, tier, cost))
+        scored.sort(key=lambda item: (item[0], item[1].name))
+        score, tier, cost = scored[0]
+        reasons = (
+            f"capability {tier.capability} >= {task.min_capability}",
+            f"est cost {cost:.4f}, p50 {tier.p50_latency_ms:.0f}ms",
+            (
+                f"lowest weighted score {score:.3f} "
+                f"(latency_weight={task.latency_weight})"
+            ),
+        )
+        return RouteDecision(
+            tier=tier,
+            est_cost=cost,
+            est_latency_ms=tier.p50_latency_ms,
+            score=score,
+            reasons=reasons,
+            rejected=rejected,
+        )
+
+    def escalation_ladder(self, task: TaskProfile) -> tuple[ModelTier, ...]:
+        """Eligible tiers cheapest-first: try, verify, escalate on failure.
+
+        This is the locked-spec builder loop: run the cheapest tier
+        that clears the bar, check the contract tests, and only pay
+        for the next tier when the cheaper one actually fails.
+        """
+        eligible, rejected = self._eligible(task)
+        if not eligible:
+            raise NoRouteError(f"no tier satisfies task; rejected={rejected}")
+        return tuple(
+            tier for tier, _ in sorted(eligible, key=lambda item: item[1])
+        )
