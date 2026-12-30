@@ -163,3 +163,18 @@ def test_inmemory_huge_int_recorded_at_does_not_wedge_store():
     # Far-future timestamp is not stale for any real prune bound.
     assert store.prune_before(0) == 0
     assert len(store) == 1
+
+
+def test_inmemory_prune_with_subclass_key_is_not_partial():
+    class EvilStr(str):
+        __hash__ = object.__hash__  # type: ignore[assignment]
+
+        def __eq__(self, other):
+            return self is other
+
+    store = InMemoryReceiptStore()
+    store.record(_receipt("a"))
+    store._receipts["a"] = (store._receipts["a"][0], 0.0)
+    store._receipts[EvilStr("k")] = (_receipt("k"), 0.0)
+    assert store.prune_before(1) == 2
+    assert len(store) == 0

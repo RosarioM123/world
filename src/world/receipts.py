@@ -437,7 +437,7 @@ class InMemoryReceiptStore:
     """Process-local receipt store. Not durable across restarts."""
 
     def __init__(self) -> None:
-        self._receipts: dict[str, tuple[dict[str, Any], float]] = {}
+        self._receipts: dict[str, tuple[dict[str, Any], int | float]] = {}
         self._lock = threading.Lock()
 
     def _validate_entries(self) -> dict[str, tuple[dict[str, Any], int | float]]:
@@ -543,9 +543,15 @@ class InMemoryReceiptStore:
         timestamp = _validate_prune_timestamp(timestamp)
         with self._lock:
             entries = self._validate_entries()
-            stale = [k for k, (_, ts) in entries.items() if ts < timestamp]
-            for k in stale:
-                del self._receipts[k]
+            stale = {k for k, (_, ts) in entries.items() if ts < timestamp}
+            # Rebuild in one assignment from the validated plain
+            # keys: deleting by plain key from a dict holding a
+            # str-subclass key with identity hashing raised
+            # KeyError after earlier entries were already deleted,
+            # a partial prune with the count lost.
+            self._receipts = {
+                k: entry for k, entry in entries.items() if k not in stale
+            }
             return len(stale)
 
     def __len__(self) -> int:
