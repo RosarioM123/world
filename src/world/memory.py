@@ -368,11 +368,16 @@ class MemoryStore:
                 (subject, predicate),
             ).fetchone()
             supersedes_id = prior["id"] if prior else None
-            if supersedes_id is not None:
-                self._conn.execute(
-                    "UPDATE facts SET superseded_at=? WHERE id=?",
-                    (now, supersedes_id),
-                )
+            # Supersede every current row, not just the latest: if
+            # two current rows exist (concurrent writers, restored
+            # backup), the older one otherwise stays current forever
+            # and surfaces in recall beside its replacement.
+            self._conn.execute(
+                "UPDATE facts SET superseded_at=?"
+                " WHERE subject=? AND predicate=?"
+                " AND superseded_at IS NULL",
+                (now, subject, predicate),
+            )
             cur = self._conn.execute(
                 "INSERT INTO facts(subject, predicate, object, text,"
                 " valid_from, valid_to, recorded_at, superseded_at,"

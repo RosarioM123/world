@@ -567,3 +567,19 @@ def test_recall_rejects_nan_embedder_and_bad_reranker_output():
     store2.remember("s", "p", "o", "hello world")
     hits = store2.recall("hello", reranker=lambda q, h: "oops")  # type: ignore[arg-type,return-value]
     assert len(hits) == 1
+
+
+def test_remember_supersedes_all_current_rows():
+    store = MemoryStore()
+    store.remember("s", "p", "one", "first belief")
+    # Simulate a second current row from a concurrent writer.
+    store._conn.execute(
+        "INSERT INTO facts(subject,predicate,object,text,valid_from,"
+        "recorded_at) VALUES ('s','p','stale','stale belief',0,0)"
+    )
+    store._conn.commit()
+    store.remember("s", "p", "two", "second belief")
+    current = [
+        f for f in store.history("s", "p") if f.superseded_at is None
+    ]
+    assert [f.object for f in current] == ["two"]
