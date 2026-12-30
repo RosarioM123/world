@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -67,16 +68,27 @@ class ModelSpec:
                 raise ValueError(
                     f"ModelSpec.{label} must not contain path traversal"
                 )
-        if "/" in self.name:
+            if any(c in value for c in "?#"):
+                # Would inject a query/fragment into the download URL.
+                raise ValueError(
+                    f"ModelSpec.{label} must not contain '?' or '#'"
+                )
+        if "/" in self.name or self.name.strip() in (".", ".."):
             raise ValueError("ModelSpec.name must be a single directory name")
 
     @property
     def onnx_url(self) -> str:
-        return _HF.format(repo=self.repo, path=self.onnx_path)
+        return _HF.format(
+            repo=urllib.parse.quote(self.repo, safe="/"),
+            path=urllib.parse.quote(self.onnx_path, safe="/"),
+        )
 
     @property
     def tokenizer_url(self) -> str:
-        return _HF.format(repo=self.repo, path=self.tokenizer_path)
+        return _HF.format(
+            repo=urllib.parse.quote(self.repo, safe="/"),
+            path=urllib.parse.quote(self.tokenizer_path, safe="/"),
+        )
 
 
 EMBEDDER_SPEC = ModelSpec(

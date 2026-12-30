@@ -135,3 +135,14 @@ def test_model_spec_rejects_traversal():
             ModelSpec(**kwargs)
     ok = ModelSpec(name="m", repo="org/model")
     assert ok.onnx_url.endswith("/org/model/resolve/main/onnx/model_quantized.onnx")
+
+
+def test_model_spec_rejects_dot_name_and_url_injection():
+    from world.local_models import ModelSpec
+
+    with pytest.raises(ValueError):
+        ModelSpec(name=".", repo="a/b")
+    with pytest.raises(ValueError):
+        ModelSpec(name="m", repo="a/b?x=1#y")
+    spec = ModelSpec(name="m", repo="a b/c")
+    assert "a%20b/c" in spec.onnx_url
