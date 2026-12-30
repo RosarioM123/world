@@ -484,3 +484,14 @@ def test_memory_rejects_non_string_fields_and_bool_times():
         store.current("", "p")
     with pytest.raises(ValueError, match="predicate"):
         store.retract("s", "  ")
+
+
+def test_verify_ledger_detects_embedding_tamper():
+    store = MemoryStore()
+    fact = store.remember("s", "p", "o", "hello world")
+    assert store.verify_ledger()
+    store._conn.execute(
+        "UPDATE facts SET embedding=? WHERE id=?", (b"\x00" * 256, fact.id)
+    )
+    store._conn.commit()
+    assert not store.verify_ledger()

@@ -280,6 +280,14 @@ class MemoryStore:
                     fact["text"].encode("utf-8")
                 ).hexdigest() != text_hash:
                     return False
+                embedding_hash = payload.get("embedding_hash")
+                if embedding_hash is not None and (
+                    fact["embedding"] is None
+                    or hashlib.sha256(
+                        bytes(fact["embedding"])
+                    ).hexdigest() != embedding_hash
+                ):
+                    return False
                 if (
                     fact["subject"] != payload["subject"]
                     or fact["predicate"] != payload["predicate"]
@@ -360,6 +368,10 @@ class MemoryStore:
                     "text_hash": hashlib.sha256(
                         text.encode("utf-8")
                     ).hexdigest(),
+                    # The embedding decides what recall surfaces;
+                    # swapping it must break verification just like
+                    # editing the text does.
+                    "embedding_hash": hashlib.sha256(packed).hexdigest(),
                     "valid_from": valid_from,
                     "valid_to": valid_to,
                     "supersedes_id": supersedes_id,
