@@ -53,12 +53,23 @@ def _unpack(blob: bytes, dim: int) -> tuple[float, ...]:
 
 
 def _cosine(a: tuple[float, ...], b: tuple[float, ...]) -> float:
-    """Cosine similarity. A zero-norm vector scores 0.0 against anything."""
-    norm_a = math.fsum(x * x for x in a)
-    norm_b = math.fsum(y * y for y in b)
-    if norm_a == 0.0 or norm_b == 0.0:
+    """Cosine similarity. A zero-norm vector scores 0.0 against anything.
+
+    Each vector is scaled by its largest component first: squaring
+    1e308 components overflowed the norm to inf (identical vectors
+    scored NaN, poisoning sort order) and squaring 1e-200
+    underflowed it to zero (identical vectors scored 0.0). Cosine
+    is scale-invariant, so scaling changes nothing else.
+    """
+    scale_a = max(abs(x) for x in a)
+    scale_b = max(abs(y) for y in b)
+    if scale_a == 0.0 or scale_b == 0.0:
         return 0.0
-    dot = math.fsum(x * y for x, y in zip(a, b))
+    scaled_a = tuple(x / scale_a for x in a)
+    scaled_b = tuple(y / scale_b for y in b)
+    norm_a = math.fsum(x * x for x in scaled_a)
+    norm_b = math.fsum(y * y for y in scaled_b)
+    dot = math.fsum(x * y for x, y in zip(scaled_a, scaled_b))
     return dot / math.sqrt(norm_a * norm_b)
 
 

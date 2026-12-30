@@ -512,3 +512,14 @@ def test_timestamp_index_rebuilds_from_ledger_rows(tmp_path):
         rebuilt.record_timestamp(int(row["transaction_id"]), str(row["timestamp"]))
     after = rebuilt.state_at_time("2030-01-01T00:00:00+00:00")
     assert after == before
+
+
+def test_cosine_extreme_magnitudes(sidecar):
+    # Identical vectors score 1.0 at any magnitude: squaring
+    # overflowed at 1e308 (NaN) and underflowed at 1e-200 (0.0).
+    sidecar.add(1, [1e308, 1e308])
+    assert sidecar.search([1e308, 1e308], k=1)[0][1] == pytest.approx(1.0)
+    sidecar.add(2, [1e-200, 0.0])
+    hits = dict(sidecar.search([1e-200, 0.0], k=2))
+    assert hits[2] == pytest.approx(1.0)
+    assert all(math.isfinite(score) for score in hits.values())
