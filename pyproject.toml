@@ -34,6 +34,14 @@ server = [
     "fastapi==0.141.1",
     "uvicorn==0.53.0",
 ]
+# Free local semantic models (world.local_models): BGE-small embeddings
+# + MiniLM cross-encoder reranker as quantized ONNX, CPU only, $0.
+# Optional so the core stays dependency-free.
+local = [
+    "numpy==2.6.0",
+    "onnxruntime==1.32.0",
+    "tokenizers==1.0.1",
+]
 # Real-framework conformance (T6, 2026-12-13): pinned to the
 # versions the conformance suite was verified against. Optional:
 # WORLD itself has no framework dependency.
@@ -139,3 +147,10 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = "langgraph.*"
 ignore_missing_imports = true
+
+# The optional `local` extra (world.local_models) is imported lazily;
+# its packages ship no usable stubs for this mypy configuration.
+[[tool.mypy.overrides]]
+module = ["numpy", "numpy.*", "onnxruntime", "onnxruntime.*", "tokenizers", "tokenizers.*"]
+ignore_missing_imports = true
+follow_imports = "skip"

@@ -1,0 +1,306 @@
+"""Free local semantic models: real embeddings + real reranking, $0.
+
+Bao's stack uses EmbeddingGemma-300M embeddings and a Haiku reranker.
+EmbeddingGemma is gated on Hugging Face (anonymous download returns
+401) and Haiku is a paid API, so neither is free to run. This module
+is the best free equivalent that runs on a laptop CPU:
+
+- Embedder: BAAI/bge-small-en-v1.5, int8-quantized ONNX (~34 MB).
+  384-dim, CLS pooling, L2-normalized. Queries get the BGE retrieval
+  instruction prefix, which measurably improves recall.
+- Reranker: cross-encoder/ms-marco-MiniLM-L-6-v2, int8-quantized
+  ONNX (~23 MB). Scores (query, passage) pairs directly instead of
+  comparing vectors, which is what a small-model reranker does.
+
+Models download once from Hugging Face (no account, no API key) into
+``$WORLD_MODEL_CACHE`` or ``~/.cache/world/models`` and then run fully
+offline. Requires the optional ``local`` extra::
+
+    pip install 'world-engine[local]'
+
+The core stays dependency-free; nothing here is imported by
+``world.core`` or ``world.memory`` unless you ask for it.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .memory import RecallHit
+
+_HF = "https://huggingface.co/{repo}/resolve/main/{path}"
+
+# BGE v1.5 retrieval instruction for queries (not for documents).
+BGE_QUERY_INSTRUCTION = (
+    "Represent this sentence for searching relevant passages: "
+)
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    """A downloadable ONNX model + tokenizer pair."""
+
+    name: str
+    repo: str
+    onnx_path: str = "onnx/model_quantized.onnx"
+    tokenizer_path: str = "tokenizer.json"
+
+    @property
+    def onnx_url(self) -> str:
+        return _HF.format(repo=self.repo, path=self.onnx_path)
+
+    @property
+    def tokenizer_url(self) -> str:
+        return _HF.format(repo=self.repo, path=self.tokenizer_path)
+
+
+EMBEDDER_SPEC = ModelSpec(
+    name="bge-small-en-v1.5",
+    repo="Xenova/bge-small-en-v1.5",
+)
+RERANKER_SPEC = ModelSpec(
+    name="ms-marco-MiniLM-L-6-v2",
+    repo="Xenova/ms-marco-MiniLM-L-6-v2",
+)
+
+
+def model_cache_dir() -> Path:
+    override = os.environ.get("WORLD_MODEL_CACHE")
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".cache" / "world" / "models"
+
+
+def _download(url: str, dest: Path) -> Path:
+    """Download ``url`` to ``dest`` atomically; no-op if present."""
+    if dest.exists() and dest.stat().st_size > 0:
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_suffix(dest.suffix + ".part")
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "world-kernel/0.1"}
+    )
+    with urllib.request.urlopen(request, timeout=120) as response, open(
+        part, "wb"
+    ) as fh:
+        while True:
+            chunk = response.read(1 << 20)
+            if not chunk:
+                break
+            fh.write(chunk)
+    if part.stat().st_size == 0:
+        part.unlink(missing_ok=True)
+        raise OSError(f"downloaded empty file from {url}")
+    part.replace(dest)
+    return dest
+
+
+def ensure_model_files(
+    spec: ModelSpec, cache_dir: Path | None = None
+) -> tuple[Path, Path]:
+    """Return (onnx_path, tokenizer_path), downloading if needed."""
+    base = (cache_dir or model_cache_dir()) / spec.name
+    onnx = _download(spec.onnx_url, base / "model_quantized.onnx")
+    tokenizer = _download(spec.tokenizer_url, base / "tokenizer.json")
+    return onnx, tokenizer
+
+
+def _require_local_extra() -> tuple[Any, Any, Any]:
+    # Dynamic imports: the local extra is optional, and its stubs
+    # must not break type-checking the dependency-free core.
+    try:
+        numpy = importlib.import_module("numpy")
+        onnxruntime = importlib.import_module("onnxruntime")
+        Tokenizer = importlib.import_module("tokenizers").Tokenizer
+    except ImportError as exc:  # pragma: no cover - exercised by message
+        raise ImportError(
+            "local models need the optional extra: "
+            "pip install 'world-engine[local]'"
+        ) from exc
+    return numpy, onnxruntime, Tokenizer
+
+
+class _TokenizerAdapter:
+    """One encode() surface across tokenizers 0.x and 1.x.
+
+    0.x: ``tokenizer.enable_truncation(...)`` + ``encode(a, b)``.
+    1.x: ``tokenizer.compile()`` + ``encode((a, b), truncation=...)``.
+    """
+
+    def __init__(self, tokenizer: Any, max_length: int) -> None:
+        self._max_length = max_length
+        self._truncation: Any = None
+        if hasattr(tokenizer, "compile"):
+            try:
+                Truncation = importlib.import_module(
+                    "tokenizers"
+                ).Truncation
+                self._truncation = Truncation(max_length=max_length)
+            except (ImportError, TypeError, ValueError):
+                self._truncation = None
+            self._compiled = tokenizer.compile()
+            self._legacy = None
+        else:
+            tokenizer.enable_truncation(max_length=max_length)
+            self._compiled = None
+            self._legacy = tokenizer
+
+    def encode(self, text: str, pair: str | None = None) -> Any:
+        if self._legacy is not None:
+            return (
+                self._legacy.encode(text, pair)
+                if pair
+                else self._legacy.encode(text)
+            )
+        assert self._compiled is not None
+        payload: Any = (text, pair) if pair else text
+        if self._truncation is not None:
+            return self._compiled.encode(
+                payload, truncation=self._truncation
+            )
+        return self._compiled.encode(payload)
+
+
+class _OnnxModel:
+    """Shared lazy ONNX session + tokenizer handling."""
+
+    def __init__(
+        self,
+        spec: ModelSpec,
+        *,
+        cache_dir: Path | None = None,
+        session: Any = None,
+        tokenizer: Any = None,
+        max_length: int = 512,
+    ) -> None:
+        self.spec = spec
+        self._cache_dir = cache_dir
+        self._session = session
+        self._tokenizer = tokenizer
+        self._max_length = max_length
+        self._np: Any = None
+
+    def _load(self) -> tuple[Any, Any, Any]:
+        if self._session is not None and self._tokenizer is not None:
+            if self._np is None:
+                self._np = importlib.import_module("numpy")
+            return self._np, self._session, self._tokenizer
+        np, ort, Tokenizer = _require_local_extra()
+        onnx_path, tokenizer_path = ensure_model_files(
+            self.spec, self._cache_dir
+        )
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = max(1, (os.cpu_count() or 2) // 2)
+        self._session = ort.InferenceSession(
+            str(onnx_path),
+            sess_options=options,
+            providers=["CPUExecutionProvider"],
+        )
+        tokenizer = Tokenizer.from_file(str(tokenizer_path))
+        self._tokenizer = _TokenizerAdapter(tokenizer, self._max_length)
+        self._np = np
+        return np, self._session, self._tokenizer
+
+    def _encode(
+        self, pairs: list[tuple[str, str | None]]
+    ) -> dict[str, Any]:
+        np, session, tokenizer = self._load()
+        encodings = [
+            tokenizer.encode(text, pair) if pair else tokenizer.encode(text)
+            for text, pair in pairs
+        ]
+        width = max(len(e.ids) for e in encodings)
+        input_ids = np.zeros((len(encodings), width), dtype=np.int64)
+        attention = np.zeros((len(encodings), width), dtype=np.int64)
+        type_ids = np.zeros((len(encodings), width), dtype=np.int64)
+        for row, enc in enumerate(encodings):
+            n = len(enc.ids)
+            input_ids[row, :n] = enc.ids
+            attention[row, :n] = enc.attention_mask
+            if getattr(enc, "type_ids", None):
+                type_ids[row, :n] = enc.type_ids
+        feeds: dict[str, Any] = {
+            "input_ids": input_ids,
+            "attention_mask": attention,
+        }
+        wanted = {i.name for i in session.get_inputs()}
+        if "token_type_ids" in wanted:
+            feeds["token_type_ids"] = type_ids
+        return feeds
+
+    def _run(self, pairs: list[tuple[str, str | None]]) -> Any:
+        _, session, _ = self._load()
+        return session.run(None, self._encode(pairs))
+
+
+class OnnxEmbedder(_OnnxModel):
+    """BGE-small semantic embedder. ``embed`` docs, ``embed_query`` queries."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("spec", EMBEDDER_SPEC)
+        super().__init__(**kwargs)
+
+    def embed(self, text: str) -> list[float]:
+        return self.embed_batch([text])[0]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed(BGE_QUERY_INSTRUCTION + text)
+
+    def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        np, _, _ = self._load()
+        outputs = self._run([(text, None) for text in texts])
+        hidden = np.asarray(outputs[0], dtype=np.float64)
+        if hidden.ndim == 2:  # already pooled: (batch, dim)
+            pooled = hidden
+        else:  # (batch, tokens, dim): BGE uses CLS pooling
+            pooled = hidden[:, 0, :]
+        norms = np.linalg.norm(pooled, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        return (pooled / norms).tolist()
+
+
+class OnnxReranker(_OnnxModel):
+    """MiniLM cross-encoder reranker, callable as a memory Reranker."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("spec", RERANKER_SPEC)
+        super().__init__(**kwargs)
+
+    def score(self, query: str, passages: list[str]) -> list[float]:
+        if not passages:
+            return []
+        np, _, _ = self._load()
+        outputs = self._run([(query, passage) for passage in passages])
+        logits = np.asarray(outputs[0], dtype=np.float64)
+        if logits.ndim == 2 and logits.shape[1] > 1:
+            # Two-label head: score is the positive-class logit gap.
+            scores = logits[:, 1] - logits[:, 0]
+        else:
+            scores = logits.reshape(len(passages), -1)[:, 0]
+        return [float(s) for s in scores]
+
+    def __call__(self, query: str, hits: list[RecallHit]) -> list[int]:
+        if not hits:
+            return []
+        scores = self.score(query, [hit.fact.text for hit in hits])
+        order = sorted(
+            range(len(hits)), key=lambda i: -scores[i]
+        )
+        return [hits[i].fact.id for i in order]
+
+
+def free_local_stack(
+    cache_dir: Path | None = None,
+) -> tuple[OnnxEmbedder, OnnxReranker]:
+    """The $0 semantic stack: (embedder, reranker), downloaded once."""
+    return (
+        OnnxEmbedder(cache_dir=cache_dir),
+        OnnxReranker(cache_dir=cache_dir),
+    )
