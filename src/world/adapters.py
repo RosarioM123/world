@@ -157,16 +157,49 @@ def encode_channel_value(value: Any, serde: Any) -> Any:
     return plain
 
 
+def _decode_b64_canonical(data: str) -> bytes:
+    """Base64 decode that rejects anything encode never emits.
+
+    Bare ``b64decode`` ignores junk characters, so a tampered
+    payload with a garbage suffix decoded as if clean.
+    """
+    import base64
+    import binascii
+
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("serde envelope data is not valid base64") from None
+    if base64.b64encode(raw).decode("ascii") != data:
+        raise ValueError("serde envelope data is not canonical base64")
+    return raw
+
+
 def decode_channel_value(value: Any, serde: Any) -> Any:
     """Inverse of :func:`encode_channel_value`."""
-    import base64
-
     if _is_serde_envelope(value):
+        raw = _decode_b64_canonical(value["data"])
         if value[SERDE_ENVELOPE_KEY] == _PLAIN_ESCAPE_TYPE:
-            return json.loads(base64.b64decode(value["data"]).decode("utf-8"))
-        return serde.loads_typed(
-            (value[SERDE_ENVELOPE_KEY], base64.b64decode(value["data"]))
-        )
+            # Strict JSON only: duplicate keys collapsed silently
+            # and NaN decoded to a float encode can never produce.
+            def reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+                out: dict[str, Any] = {}
+                for key, item in pairs:
+                    if key in out:
+                        raise ValueError(f"duplicate key {key!r} in plain escape")
+                    out[key] = item
+                return out
+
+            def reject_constant(name: str) -> Any:
+                raise ValueError(f"non-JSON constant {name} in plain escape")
+
+            decoded = json.loads(
+                raw.decode("utf-8"),
+                object_pairs_hook=reject_duplicates,
+                parse_constant=reject_constant,
+            )
+            return _strict_json_copy({"value": decoded}, "value")["value"]
+        return serde.loads_typed((value[SERDE_ENVELOPE_KEY], raw))
     return value
 
 

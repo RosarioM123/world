@@ -99,3 +99,37 @@ def test_str_subclass_ids_do_not_silently_noop(world):
     assert letta.get_block(_IdentityStr("b"))["value"] == "v"
     letta.delete_block(_IdentityStr("b"))
     assert letta.get_block("b") is None
+
+
+def test_decode_channel_value_rejects_noncanonical_payloads():
+    import base64
+
+    from world.adapters import decode_channel_value
+
+    class _Serde:
+        def loads_typed(self, pair):
+            return pair
+
+    def envelope(type_name, raw):
+        return {
+            "__world_serde__": type_name,
+            "data": base64.b64encode(raw).decode("ascii"),
+        }
+
+    # Junk suffix ignored by bare b64decode.
+    with pytest.raises(ValueError, match="base64"):
+        decode_channel_value(
+            {"__world_serde__": "msgpack", "data": "AQI=!!!"}, _Serde()
+        )
+    # Duplicate keys and NaN in the plain escape.
+    with pytest.raises(ValueError, match="duplicate key"):
+        decode_channel_value(
+            envelope("__world_plain_json__", b'{"a":1,"a":2}'), _Serde()
+        )
+    with pytest.raises(ValueError, match="non-JSON constant"):
+        decode_channel_value(envelope("__world_plain_json__", b"NaN"), _Serde())
+    # A clean plain escape still round-trips.
+    plain = {"__world_serde__": "x", "data": "y"}
+    from world.adapters import encode_channel_value
+
+    assert decode_channel_value(encode_channel_value(plain, _Serde()), _Serde()) == plain
