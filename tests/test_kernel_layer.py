@@ -455,3 +455,12 @@ def test_estimate_cost_rejects_non_int_tokens():
     for bad in (True, 1.5, "100", None):
         with pytest.raises(ValueError):
             tier.estimate_cost(bad, 0)  # type: ignore[arg-type]
+
+
+def test_router_freezes_tier_list():
+    tiers = [ModelTier("a", 0.0, 0.0, 100, 50)]
+    router = Router(tiers)  # type: ignore[arg-type]
+    tiers.append(ModelTier("b", 0.0, 0.0, 100, 99))
+    assert [t.name for t in router.tiers] == ["a"]
+    with pytest.raises(ValueError, match="ModelTier"):
+        Router(["a"])  # type: ignore[list-item]
