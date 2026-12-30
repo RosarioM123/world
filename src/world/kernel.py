@@ -1,0 +1,437 @@
+"""The end-to-end kernel loop, wired together and free to run.
+
+One :meth:`Kernel.run` does the whole Bao-shaped loop, with World's
+persistent work-state underneath it:
+
+1. Recall relevant bitemporal memory (FTS5 + vectors, RRF, rerank).
+2. Lock the spec and prove the acceptance tests fail (red gate).
+3. Route to the cheapest eligible model tier; on contract failure,
+   escalate to the next tier instead of paying frontier prices first.
+4. Prove the acceptance tests pass against the same locked hash
+   (green gate).
+5. Write the outcome back to memory (superseding the old belief) and
+   checkpoint the work-state, so a fresh process can resume exactly
+   where this run left off.
+
+Free tiers: Haiku/Sonnet/Opus are paid APIs and cannot be free. The
+free equivalents are local models (Ollama / llama.cpp, $0, offline)
+and free-tier hosted endpoints (Gemini, Groq, OpenRouter free models;
+$0 within their rate limits, API key required). All of them speak the
+OpenAI-compatible chat API, so one executor covers every tier and the
+router only ever sees cost 0. Paid tiers still work through the same
+interface if a key is ever supplied; nothing here requires one.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from .contracts import ContractGate, LockedSpec
+from .core import World
+from .memory import MemoryStore, RecallHit, Reranker
+from .routing import ModelTier, Router, TaskProfile
+
+# $0 tiers in the shape of Haiku/Sonnet/Opus: small local or free-tier
+# model, mid free model, strongest free model. Latency/capability are
+# planning estimates; cost is exactly zero, which is the point.
+FREE_TIERS: tuple[ModelTier, ...] = (
+    ModelTier("free-small", 0.0, 0.0, 800, 55),
+    ModelTier("free-mid", 0.0, 0.0, 2_500, 80),
+    ModelTier("free-frontier", 0.0, 0.0, 6_000, 95),
+)
+
+
+@dataclass(frozen=True)
+class KernelTask:
+    """One unit of builder work under a locked spec.
+
+    ``check`` runs the acceptance tests: ``check(None)`` is the red
+    phase (before any build), ``check(output)`` the green phase.
+    It returns {test_name: passed} for every acceptance test.
+    """
+
+    spec: LockedSpec
+    check: Callable[[str | None], dict[str, bool]]
+    profile: TaskProfile = field(default_factory=TaskProfile)
+    recall_query: str = ""
+
+
+@dataclass(frozen=True)
+class Attempt:
+    tier: str
+    output: str
+    results: dict[str, bool]
+    accepted: bool
+    reasons: tuple[str, ...]
+    latency_ms: float
+
+
+@dataclass(frozen=True)
+class KernelRun:
+    spec_id: str
+    spec_hash: str
+    accepted: bool
+    final_output: str | None
+    attempts: tuple[Attempt, ...]
+    recalled: tuple[str, ...]
+    checkpoint: str | None
+    checkpoint_seq: int | None
+    red_reasons: tuple[str, ...] = ()
+
+    @property
+    def tiers_tried(self) -> tuple[str, ...]:
+        return tuple(attempt.tier for attempt in self.attempts)
+
+    def to_state(self) -> dict[str, Any]:
+        return {
+            "spec_id": self.spec_id,
+            "spec_hash": self.spec_hash,
+            "accepted": self.accepted,
+            "tiers_tried": list(self.tiers_tried),
+            "attempts": [
+                {
+                    "tier": a.tier,
+                    "accepted": a.accepted,
+                    "results": a.results,
+                    "reasons": list(a.reasons),
+                    "latency_ms": round(a.latency_ms, 1),
+                }
+                for a in self.attempts
+            ],
+            "recalled": list(self.recalled),
+            "checkpoint": self.checkpoint,
+            "final_output": self.final_output,
+        }
+
+
+class Executor(Protocol):
+    """A builder for one tier: spec + memory + failures in, output out."""
+
+    def __call__(
+        self,
+        task: KernelTask,
+        tier: ModelTier,
+        recalled: list[RecallHit],
+        prior_failures: tuple[Attempt, ...],
+    ) -> str: ...
+
+
+def build_prompt(
+    task: KernelTask,
+    recalled: list[RecallHit],
+    prior_failures: tuple[Attempt, ...],
+) -> str:
+    """The builder prompt: locked spec, memory, and what already failed."""
+    lines = [
+        f"Task: {task.spec.title}",
+        f"Spec hash (locked, do not change the spec): {task.spec.content_hash}",
+        "Requirements:",
+        *[f"- {req}" for req in task.spec.requirements],
+        "Acceptance tests that must pass:",
+        *[
+            f"- {test.name}: {test.check}"
+            for test in task.spec.acceptance_tests
+        ],
+    ]
+    if recalled:
+        lines.append("Relevant memory:")
+        lines.extend(f"- {hit.fact.text}" for hit in recalled)
+    for attempt in prior_failures:
+        failed = [n for n, ok in attempt.results.items() if not ok]
+        lines.append(
+            f"A previous attempt on tier {attempt.tier} failed tests: "
+            f"{', '.join(failed) or 'unknown'}. Do not repeat it."
+        )
+        lines.append(f"Previous output:\n{attempt.output}")
+    lines.append(
+        "Reply with only the deliverable that satisfies the spec."
+    )
+    return "\n".join(lines)
+
+
+class OpenAICompatibleExecutor:
+    """Chat executor for any OpenAI-compatible endpoint, free or paid.
+
+    Covers Ollama (``http://localhost:11434/v1``, no key), llama.cpp,
+    Gemini/Groq/OpenRouter free tiers (key via env), and paid APIs.
+    Stdlib only; no provider SDK.
+    """
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        model: str,
+        api_key: str | None = None,
+        timeout_secs: float = 120.0,
+        temperature: float = 0.2,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self._api_key = api_key
+        self.timeout_secs = timeout_secs
+        self.temperature = temperature
+
+    def __call__(
+        self,
+        task: KernelTask,
+        tier: ModelTier,
+        recalled: list[RecallHit],
+        prior_failures: tuple[Attempt, ...],
+    ) -> str:
+        payload = {
+            "model": self.model,
+            "temperature": self.temperature,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "You are a builder held to a locked spec.",
+                },
+                {
+                    "role": "user",
+                    "content": build_prompt(task, recalled, prior_failures),
+                },
+            ],
+        }
+        headers = {"Content-Type": "application/json"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        request = urllib.request.Request(
+            f"{self.base_url}/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(
+                request, timeout=self.timeout_secs
+            ) as response:
+                body = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:500]
+            raise RuntimeError(
+                f"{self.model} at {self.base_url} returned "
+                f"HTTP {exc.code}: {detail}"
+            ) from exc
+        try:
+            return str(body["choices"][0]["message"]["content"])
+        except (KeyError, IndexError, TypeError) as exc:
+            raise RuntimeError(
+                f"unexpected chat response shape from {self.model}: "
+                f"{str(body)[:500]}"
+            ) from exc
+
+
+def free_executors_from_env(
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Executor]:
+    """Build free-tier executors from environment configuration.
+
+    Recognized, in priority order per tier:
+
+    - ``WORLD_FREE_BASE_URL`` + ``WORLD_MODEL_SMALL/MID/FRONTIER``
+      (+ optional ``WORLD_FREE_API_KEY``): any OpenAI-compatible
+      endpoint, e.g. a local Ollama or a free-tier hosted API.
+    - ``GEMINI_API_KEY``: Gemini free tier via its OpenAI-compatible
+      endpoint. Model names overridable with the WORLD_MODEL_* vars.
+    - ``GROQ_API_KEY``: Groq free tier, same overrides.
+    - ``OLLAMA_HOST`` (or a bare local default when
+      ``WORLD_USE_OLLAMA=1``): local models, fully offline, $0.
+
+    Returns {} when nothing is configured; the kernel then reports
+    that honestly instead of pretending a tier exists.
+    """
+    env = os.environ if env is None else env
+    small = env.get("WORLD_MODEL_SMALL")
+    mid = env.get("WORLD_MODEL_MID")
+    frontier = env.get("WORLD_MODEL_FRONTIER")
+
+    base_url = env.get("WORLD_FREE_BASE_URL")
+    api_key = env.get("WORLD_FREE_API_KEY")
+    if not base_url and env.get("GEMINI_API_KEY"):
+        base_url = (
+            "https://generativelanguage.googleapis.com/v1beta/openai"
+        )
+        api_key = env["GEMINI_API_KEY"]
+        small = small or "gemini-2.5-flash-lite"
+        mid = mid or "gemini-2.5-flash"
+        frontier = frontier or "gemini-2.5-pro"
+    if not base_url and env.get("GROQ_API_KEY"):
+        base_url = "https://api.groq.com/openai/v1"
+        api_key = env["GROQ_API_KEY"]
+        small = small or "llama-3.1-8b-instant"
+        mid = mid or "llama-3.3-70b-versatile"
+        frontier = frontier or mid
+    if not base_url and (
+        env.get("OLLAMA_HOST") or env.get("WORLD_USE_OLLAMA") == "1"
+    ):
+        host = env.get("OLLAMA_HOST", "http://localhost:11434")
+        if not host.startswith("http"):
+            host = f"http://{host}"
+        base_url = f"{host.rstrip('/')}/v1"
+        api_key = None
+        small = small or "llama3.2:3b"
+        mid = mid or "qwen2.5:7b"
+        frontier = frontier or mid
+    if not base_url:
+        return {}
+
+    executors: dict[str, Executor] = {}
+    for tier_name, model in (
+        ("free-small", small),
+        ("free-mid", mid),
+        ("free-frontier", frontier),
+    ):
+        if model:
+            executors[tier_name] = OpenAICompatibleExecutor(
+                base_url=base_url, model=model, api_key=api_key
+            )
+    return executors
+
+
+class Kernel:
+    """Router + contracts + memory + work-state, one loop."""
+
+    def __init__(
+        self,
+        *,
+        memory: MemoryStore,
+        executors: Mapping[str, Executor],
+        world: World | None = None,
+        router: Router | None = None,
+        reranker: Reranker | None = None,
+        gate: ContractGate | None = None,
+    ) -> None:
+        self.memory = memory
+        self.executors = dict(executors)
+        self.world = world
+        self.router = router or Router(FREE_TIERS)
+        self.reranker = reranker
+        self.gate = gate or ContractGate()
+
+    def run(self, task: KernelTask) -> KernelRun:
+        spec = task.spec
+        if not spec.is_locked_and_intact:
+            spec = spec.lock()
+            task = KernelTask(
+                spec=spec,
+                check=task.check,
+                profile=task.profile,
+                recall_query=task.recall_query,
+            )
+
+        query = task.recall_query or task.spec.title
+        recalled = self.memory.recall(
+            query, limit=5, reranker=self.reranker
+        )
+
+        red = self.gate.check_red(spec, task.check(None))
+        if not red.accepted:
+            run = KernelRun(
+                spec_id=spec.spec_id,
+                spec_hash=spec.content_hash,
+                accepted=False,
+                final_output=None,
+                attempts=(),
+                recalled=tuple(hit.fact.text for hit in recalled),
+                checkpoint=None,
+                checkpoint_seq=None,
+                red_reasons=red.reasons,
+            )
+            self._record(run)
+            return run
+
+        ladder = [
+            tier
+            for tier in self.router.escalation_ladder(task.profile)
+            if tier.name in self.executors
+        ]
+        if not ladder:
+            raise RuntimeError(
+                "no executor configured for any eligible tier; set "
+                "WORLD_FREE_BASE_URL/WORLD_MODEL_* , GEMINI_API_KEY, "
+                "GROQ_API_KEY, or WORLD_USE_OLLAMA=1 (all free), or "
+                "pass executors= explicitly"
+            )
+
+        attempts: list[Attempt] = []
+        final_output: str | None = None
+        for tier in ladder:
+            started = time.perf_counter()
+            output = self.executors[tier.name](
+                task, tier, recalled, tuple(attempts)
+            )
+            latency_ms = (time.perf_counter() - started) * 1000
+            results = task.check(output)
+            verdict = self.gate.check_green(
+                spec, results, builder_spec_hash=spec.content_hash
+            )
+            attempts.append(
+                Attempt(
+                    tier=tier.name,
+                    output=output,
+                    results=results,
+                    accepted=verdict.accepted,
+                    reasons=verdict.reasons,
+                    latency_ms=latency_ms,
+                )
+            )
+            if verdict.accepted:
+                final_output = output
+                break
+
+        run = KernelRun(
+            spec_id=spec.spec_id,
+            spec_hash=spec.content_hash,
+            accepted=final_output is not None,
+            final_output=final_output,
+            attempts=tuple(attempts),
+            recalled=tuple(hit.fact.text for hit in recalled),
+            checkpoint=None,
+            checkpoint_seq=None,
+        )
+        return self._record(run)
+
+    def _record(self, run: KernelRun) -> KernelRun:
+        """Write outcome to memory + work-state; checkpoint the run."""
+        outcome = "accepted" if run.accepted else "rejected"
+        tiers = ", ".join(run.tiers_tried) or "no tier ran"
+        self.memory.remember(
+            subject=f"kernel:{run.spec_id}",
+            predicate="last_run",
+            object_=outcome,
+            text=(
+                f"Kernel run {run.spec_id} was {outcome} "
+                f"(tiers tried: {tiers}; spec {run.spec_hash[:12]})."
+            ),
+        )
+        if self.world is None:
+            return run
+        state = self.world.state()
+        runs = list(state.get("kernel_runs", []))
+        runs.append(run.to_state())
+        state["kernel_runs"] = runs[-50:]
+        state["last_kernel_run"] = run.to_state()
+        seq = self.world.update(
+            state, actor="world-kernel", note=f"kernel run {run.spec_id}"
+        )
+        checkpoint = f"kernel-{run.spec_id}-{seq}"
+        checkpoint_seq = self.world.checkpoint(checkpoint)
+        return KernelRun(
+            spec_id=run.spec_id,
+            spec_hash=run.spec_hash,
+            accepted=run.accepted,
+            final_output=run.final_output,
+            attempts=run.attempts,
+            recalled=run.recalled,
+            checkpoint=checkpoint,
+            checkpoint_seq=checkpoint_seq,
+            red_reasons=run.red_reasons,
+        )

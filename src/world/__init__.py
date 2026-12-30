@@ -5,7 +5,18 @@ document whose every change is judged by optional invariants, with every
 verdict (COMMITTED or REJECTED) appended to a hash-chained log.
 """
 
-from . import actors, adapters, benchmarks, ed25519, fieldcrypto, signed_events
+from . import (
+    actors,
+    adapters,
+    benchmarks,
+    contracts,
+    ed25519,
+    kernel,
+    fieldcrypto,
+    memory,
+    routing,
+    signed_events,
+)
 from .core import (
     RESERVED_TRUST_KEYS,
     ConflictError,
@@ -85,6 +96,8 @@ __all__ = [
     "classify_evidence",
     "content_hash_for",
     "continuation_packet",
+    "contracts",
+    "kernel",
     "decisions_for_evidence",
     "decisions_for_source",
     "dependency_graph",
@@ -96,10 +109,12 @@ __all__ = [
     "impact_of_evidence",
     "impact_of_source",
     "load_state",
+    "memory",
     "new_research_project",
     "packet_from_state",
     "reconstruct_provenance",
     "render_packet_text",
+    "routing",
     "save_state",
     "signed_events",
     "state_diff",
