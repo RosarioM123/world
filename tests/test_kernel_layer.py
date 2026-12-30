@@ -551,3 +551,19 @@ def test_recall_limit_above_candidate_pool_still_fills():
         store.remember("s", f"p{i}", "o", f"shared topic fact {i}")
     hits = store.recall("shared topic", limit=5, candidate_pool=2)
     assert len(hits) == 5
+
+
+def test_recall_rejects_nan_embedder_and_bad_reranker_output():
+    class NanEmbedder:
+        def embed(self, text):
+            return [float("nan")] * 8
+
+    store = MemoryStore()
+    store.remember("s", "p", "o", "hello world")
+    store._embedder = NanEmbedder()  # type: ignore[assignment]
+    with pytest.raises(ValueError, match="query embedding"):
+        store.recall("hello")
+    store2 = MemoryStore()
+    store2.remember("s", "p", "o", "hello world")
+    hits = store2.recall("hello", reranker=lambda q, h: "oops")  # type: ignore[arg-type,return-value]
+    assert len(hits) == 1

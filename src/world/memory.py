@@ -605,6 +605,16 @@ class MemoryStore:
                 if callable(embed_query)
                 else self._embedder.embed(query)
             )
+        # An embedder returning NaN/empty/garbage must fail loudly:
+        # cosine against NaN silently produces arbitrary ranks.
+        if isinstance(raw_query_vec, (str, bytes)) or not raw_query_vec or any(
+            isinstance(v, bool) or not isinstance(v, (int, float))
+            or not math.isfinite(v)
+            for v in raw_query_vec
+        ):
+            raise ValueError(
+                "query embedding must be non-empty and finite"
+            )
         # Stored vectors are truncated to EMBEDDING_DIM at write time;
         # truncate the query the same way so cosine compares like
         # with like when the embedder is wider (BGE-small is 384).
@@ -638,7 +648,15 @@ class MemoryStore:
             )
         hits.sort(key=lambda h: -h.score)
         pool = hits[: max(limit, candidate_pool // 2)]
-        order = (reranker or _lexical_rerank)(query, pool)
+        raw_order = (reranker or _lexical_rerank)(query, pool)
+        # A model reranker returning a string/None/garbage must not
+        # crash recall or iterate characters as ids; fall back to
+        # fused-score order (the append-missing step below).
+        order = (
+            list(raw_order)
+            if isinstance(raw_order, (list, tuple))
+            else []
+        )
         by_id = {h.fact.id: h for h in pool}
         # A reranker (especially a model-backed one) may repeat or
         # invent ids; keep the first mention of each real hit, then
