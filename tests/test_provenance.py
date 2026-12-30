@@ -414,3 +414,20 @@ def test_duplicated_claim_citation_is_reported_once(tmp_path, monkeypatch):
     explained = explain_decision(w, "d1")
     assert explained["claims"] == [{"id": "nope", "missing": True}]
     assert explained["support_detail"] == "cited claim no longer in state: nope"
+
+
+def test_classify_evidence_separator_variants():
+    # Pasted kinds with unicode dashes or separator runs classify
+    # the same as the plain hyphen/space spelling.
+    for kind in (
+        "model–output",
+        "model—output",
+        "model__output",
+        "model - output",
+        "model_output_",
+        "_model output",
+    ):
+        assert (
+            classify_evidence(Evidence(claim="c", kind=kind))
+            == "model_interpretation"
+        ), kind

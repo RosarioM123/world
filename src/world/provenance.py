@@ -363,9 +363,13 @@ def classify_evidence(evidence: Evidence) -> str:
         raise TypeError(
             f"evidence kind must be a string, got {type(evidence.kind).__name__}"
         )
-    # Collapse whitespace runs first: "model  output" and a tab
-    # separator used to miss the table that "model output" hits.
-    kind = re.sub(r"\s+", "_", evidence.kind.strip().lower()).replace("-", "_")
+    # Collapse separator runs in one pass: "model  output", a tab
+    # separator, "model__output", "model - output", and unicode
+    # dashes (en/em dash from pasted text) used to miss the table
+    # that "model output" hits. Leading/trailing separators strip.
+    kind = re.sub(
+        r"[\s\-_‐-―]+", "_", evidence.kind.strip().lower()
+    ).strip("_")
     if kind in SOURCE_FACT_KINDS:
         return "source_fact"
     if kind in MODEL_INTERPRETATION_KINDS:
