@@ -840,6 +840,12 @@ class LangGraphCheckpointer:
         # for True does not match stored 1.
         if filter is not None and not isinstance(filter, dict):
             raise TypeError("filter must be a dict or None")
+        if filter is not None:
+            # Validate values up front: NaN, huge ints, and
+            # non-JSON objects reached _canonical during iteration
+            # and raised raw json/interpreter errors naming
+            # neither the filter nor the bad value.
+            filter = _strict_json_copy(filter, "filter")
         before_id = None
         if before is not None:
             if not isinstance(before, dict):

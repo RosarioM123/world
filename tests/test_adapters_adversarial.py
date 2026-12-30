@@ -158,3 +158,12 @@ def test_strict_json_copy_snapshots_lying_containers(world):
     dict.__setitem__(checkpoint, "v", 1)
     saver.put(_config(), checkpoint, {})
     assert saver.get_tuple(_config())["checkpoint"]["v"] == 1
+
+
+def test_list_filter_values_validated_eagerly(world):
+    saver = LangGraphCheckpointer(world)
+    saver.put(_config(), {"id": "c1"}, {"n": 1})
+    for bad in ({"n": float("nan")}, {"n": 10**5000}, {"n": object()}):
+        with pytest.raises((TypeError, ValueError), match="filter"):
+            saver.list(_config(), filter=bad)
+    assert len(list(saver.list(_config(), filter={"n": 1}))) == 1
