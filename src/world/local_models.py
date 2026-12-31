@@ -64,7 +64,9 @@ class ModelSpec:
             ("tokenizer_path", self.tokenizer_path),
         ):
             if not isinstance(value, str):
-                raise ValueError(f"ModelSpec.{label} must be a string")
+                raise ValueError(  # noqa: TRY004 - spec shape
+                    f"ModelSpec.{label} must be a string"
+                )
             if not value.strip():
                 raise ValueError(f"ModelSpec.{label} must not be empty")
             parts = value.replace("\\", "/").split("/")
@@ -209,7 +211,7 @@ def ensure_model_files(
 ) -> tuple[Path, Path]:
     """Return (onnx_path, tokenizer_path), downloading if needed."""
     if not isinstance(spec, ModelSpec):
-        raise ValueError("spec must be a ModelSpec")
+        raise ValueError("spec must be a ModelSpec")  # noqa: TRY004  # noqa: TRY004
     if cache_dir is not None and not isinstance(cache_dir, (str, Path)):
         raise ValueError("cache_dir must be a path or None")
     base = (
@@ -297,7 +299,7 @@ class _OnnxModel:
         ):
             raise ValueError("max_length must be a positive int")
         if not isinstance(spec, ModelSpec):
-            raise ValueError("spec must be a ModelSpec")
+            raise ValueError("spec must be a ModelSpec")  # noqa: TRY004
         if cache_dir is not None and not isinstance(
             cache_dir, (str, Path)
         ):

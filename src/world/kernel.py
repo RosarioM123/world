@@ -414,7 +414,7 @@ class OpenAICompatibleExecutor:
         if not isinstance(content, str) or not content.strip():
             # Tool-call responses carry content=None; str(None) would
             # hand the builder the literal text "None".
-            raise RuntimeError(  # noqa: TRY004 - provider shape error
+            raise RuntimeError(
                 f"chat response from {self.model} has no text content"
             )
         return content
@@ -441,7 +441,9 @@ def free_executors_from_env(
     """
     env = os.environ if env is None else env
     if not isinstance(env, Mapping):
-        raise ValueError("env must be a mapping of strings")
+        raise ValueError(  # noqa: TRY004 - config shape
+            "env must be a mapping of strings"
+        )
 
     def _clean(name: str) -> str | None:
         raw = env.get(name)

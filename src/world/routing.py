@@ -18,7 +18,6 @@ import unicodedata
 from dataclasses import dataclass, field
 
 
-
 def _is_finite_number(value: object) -> bool:
     """Finite int/float, bool excluded, huge ints rejected cleanly.
 
@@ -162,7 +161,9 @@ class Router:
         # must not silently change routing, and non-tier elements
         # fail here instead of mid-route with AttributeError.
         if isinstance(tiers, (str, bytes, dict, set, frozenset)):
-            raise ValueError("Router tiers must be ModelTier values")
+            raise ValueError(  # noqa: TRY004 - layer validation
+                "Router tiers must be ModelTier values"
+            )
         try:
             tiers = tuple(tiers)
         except TypeError:

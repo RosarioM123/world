@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from typing import ClassVar
 
 from world.memory import _GENESIS, MemoryStore
 
@@ -412,9 +413,9 @@ def test_embedder_rejects_bad_output_shapes_and_nonfinite():
     class Tok:
         def encode(self, text, pair=None):
             class Enc:
-                ids = [1, 2]
-                attention_mask = [1, 1]
-                type_ids = [0, 0]
+                ids: ClassVar = [1, 2]
+                attention_mask: ClassVar = [1, 1]
+                type_ids: ClassVar = [0, 0]
             return Enc()
 
     class Session:
@@ -455,9 +456,9 @@ def test_reranker_rejects_wrong_shaped_logits():
     class Tok:
         def encode(self, text, pair=None):
             class Enc:
-                ids = [1, 2]
-                attention_mask = [1, 1]
-                type_ids = [0, 0]
+                ids: ClassVar = [1, 2]
+                attention_mask: ClassVar = [1, 1]
+                type_ids: ClassVar = [0, 0]
             return Enc()
 
     class Session:

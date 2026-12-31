@@ -116,7 +116,9 @@ class LockedSpec:
         if not isinstance(self.content_hash, str):
             # Direct construction skipped the check from_dict
             # enforces, producing a spec that cannot round-trip.
-            raise ValueError("content_hash must be a string")
+            raise ValueError(  # noqa: TRY004 - payload shape
+                "content_hash must be a string"
+            )
 
     def canonical(self) -> str:
         return json.dumps(

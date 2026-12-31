@@ -453,7 +453,9 @@ def cmd_memory_import(args: argparse.Namespace) -> int:
         _read_input(args.file, max_bytes=args.max_input_bytes)
     )
     if not isinstance(data, list):
-        raise ValueError("memory import file must be a JSON array")
+        raise ValueError(  # noqa: TRY004 - CLI input shape
+            "memory import file must be a JSON array"
+        )
     path = Path(args.db).expanduser()
     # Parse first, create second: a malformed dump must not leave a
     # fresh empty .db behind that looks like a successful restore.

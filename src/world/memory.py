@@ -625,7 +625,9 @@ class MemoryStore:
         if isinstance(records, (str, bytes)) or not isinstance(
             records, Sequence
         ):
-            raise ValueError("records must be a list of fact objects")
+            raise ValueError(  # noqa: TRY004 - payload shape
+                "records must be a list of fact objects"
+            )
         existing = self._conn.execute(
             "SELECT COUNT(*) AS n FROM facts"
         ).fetchone()["n"]
@@ -644,7 +646,9 @@ class MemoryStore:
         for i, record in enumerate(records):
             where = f"records[{i}]"
             if not isinstance(record, dict):
-                raise ValueError(f"{where} must be a JSON object")
+                raise ValueError(  # noqa: TRY004 - payload shape
+                    f"{where} must be a JSON object"
+                )
             unknown = set(record) - allowed
             if unknown:
                 raise ValueError(
