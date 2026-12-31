@@ -20,3 +20,14 @@ def test_tier_rejects_bool_numbers_and_normalizes_name():
             ModelTier(" a", 0, 0, 0, 1),
             ModelTier("a ", 0, 0, 0, 2),
         ))
+
+
+def test_task_profile_rejects_bool_numbers():
+    for kwargs in (
+        {"min_capability": True},
+        {"latency_weight": True},
+        {"max_cost": True},
+        {"max_latency_ms": False},
+    ):
+        with pytest.raises(ValueError):
+            TaskProfile(**kwargs)  # type: ignore[arg-type]
