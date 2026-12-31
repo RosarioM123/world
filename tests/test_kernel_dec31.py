@@ -67,3 +67,24 @@ def test_spec_from_dict_rejects_unknown_keys():
     ]}
     with pytest.raises(ValueError, match="unknown"):
         LockedSpec.from_dict(bad_test)
+
+
+def test_router_explain_scores_every_tier():
+    router = Router((
+        ModelTier("small", 0.1, 0.1, 100, 50),
+        ModelTier("big", 10.0, 10.0, 900, 95),
+        ModelTier("weak", 0.0, 0.0, 50, 10),
+    ))
+    rows = router.explain(TaskProfile(min_capability=40))
+    assert [r["tier"] for r in rows] == ["small", "big", "weak"]
+    assert rows[0]["eligible"] is True and rows[0]["score"] is not None
+    assert rows[2]["eligible"] is False
+    assert "capability" in rows[2]["rejection"]
+    assert rows[2]["score"] is None
+    # explain must agree with route() on the winner.
+    winner = min(
+        (r for r in rows if r["eligible"]), key=lambda r: r["score"]
+    )
+    assert winner["tier"] == router.route(
+        TaskProfile(min_capability=40)
+    ).tier.name

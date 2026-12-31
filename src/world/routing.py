@@ -246,6 +246,50 @@ class Router:
             rejected=rejected,
         )
 
+    def explain(self, task: TaskProfile) -> list[dict[str, object]]:
+        """Every tier scored or rejected, in table order.
+
+        route() names only the winner; operators debugging a route
+        need the full table (what each tier would cost, why it was
+        filtered out) without re-deriving the normalization.
+        """
+        eligible, rejected = self._eligible(task)
+        costs = {tier.name: cost for tier, cost in eligible}
+        max_cost = max(costs.values(), default=0.0) or 1.0
+        max_lat = max(
+            (t.p50_latency_ms for t, _ in eligible), default=0.0
+        ) or 1.0
+        rows: list[dict[str, object]] = []
+        for tier in self.tiers:
+            if tier.name in rejected:
+                rows.append({
+                    "tier": tier.name,
+                    "eligible": False,
+                    "est_cost": tier.estimate_cost(
+                        task.est_input_tokens, task.est_output_tokens
+                    ),
+                    "est_latency_ms": tier.p50_latency_ms,
+                    "capability": tier.capability,
+                    "score": None,
+                    "rejection": rejected[tier.name],
+                })
+            else:
+                cost = costs[tier.name]
+                score = (1 - task.latency_weight) * (cost / max_cost) + (
+                    task.latency_weight
+                    * (tier.p50_latency_ms / max_lat)
+                )
+                rows.append({
+                    "tier": tier.name,
+                    "eligible": True,
+                    "est_cost": cost,
+                    "est_latency_ms": tier.p50_latency_ms,
+                    "capability": tier.capability,
+                    "score": score,
+                    "rejection": None,
+                })
+        return rows
+
     def escalation_ladder(self, task: TaskProfile) -> tuple[ModelTier, ...]:
         """Eligible tiers cheapest-first: try, verify, escalate on failure.
 
