@@ -127,6 +127,25 @@ class KernelRun:
     def tiers_tried(self) -> tuple[str, ...]:
         return tuple(attempt.tier for attempt in self.attempts)
 
+    @property
+    def total_latency_ms(self) -> float:
+        return sum(a.latency_ms for a in self.attempts)
+
+    def summary(self) -> str:
+        """One log-ready line: outcome, ladder, latency, est cost."""
+        outcome = "accepted" if self.accepted else "rejected"
+        ladder = " -> ".join(self.tiers_tried) or "no tier ran"
+        line = (
+            f"kernel run {self.spec_id}: {outcome} "
+            f"({ladder}; {self.total_latency_ms:.0f}ms; "
+            f"est ${self.total_est_cost:.4f})"
+        )
+        if self.stopped_reason:
+            line += f" stopped: {self.stopped_reason}"
+        elif self.red_reasons:
+            line += f" red gate: {'; '.join(self.red_reasons)}"
+        return line
+
     def to_state(self) -> dict[str, Any]:
         return {
             "spec_id": self.spec_id,

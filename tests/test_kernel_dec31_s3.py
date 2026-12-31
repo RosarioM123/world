@@ -350,3 +350,37 @@ def test_attempt_results_are_immutable():
     with pytest.raises(TypeError):
         attempt.results["t1"] = False  # type: ignore[index]
     assert attempt.reasons == ("ok",)
+
+
+def test_kernel_run_summary_and_total_latency():
+    # Operators logging a run had to hand-assemble the one-liner
+    # from attempts/tiers/cost; to_state() is for storage, not
+    # for a human scanning logs.
+    from world.kernel import Attempt, KernelRun
+
+    run = KernelRun(
+        spec_id="s1", spec_hash="abc123", accepted=True,
+        final_output="done",
+        attempts=(
+            Attempt(tier="free-small", output="", results={"t1": False},
+                    accepted=False, reasons=("failed",),
+                    latency_ms=120.0),
+            Attempt(tier="free-mid", output="done",
+                    results={"t1": True}, accepted=True, reasons=(),
+                    latency_ms=340.0, est_cost=0.0),
+        ),
+        recalled=(), checkpoint="kernel-s1-3", checkpoint_seq=3,
+    )
+    assert run.total_latency_ms == 460.0
+    summary = run.summary()
+    assert "s1" in summary and "accepted" in summary
+    assert "free-small -> free-mid" in summary
+    assert "460" in summary
+    rejected = KernelRun(
+        spec_id="s2", spec_hash="def", accepted=False,
+        final_output=None, attempts=(), recalled=(),
+        checkpoint=None, checkpoint_seq=None,
+        stopped_reason="cost budget: tier x would exceed",
+    )
+    assert "rejected" in rejected.summary()
+    assert "cost budget" in rejected.summary()
