@@ -134,3 +134,13 @@ def test_begin_compensation_proposes_and_is_idempotent(world):
 def test_unknown_saga_raises(world):
     with pytest.raises(KeyError):
         sagas.get_saga(world, "nope")
+
+
+def test_saga_step_actor_must_match_saga_actor(world):
+    sagas.create_saga(world, "sg", _steps(), actor="alice")
+    doc, version = world.read()
+    doc["sagas"]["sg"]["actor"] = "mallory"
+    world.update(doc, actor="mallory", expected_version=version,
+                 _allow_reserved={"sagas"})
+    with pytest.raises(sagas.SagaError, match="actor"):
+        sagas.saga_status(world, "sg")

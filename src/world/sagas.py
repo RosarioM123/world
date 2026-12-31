@@ -547,6 +547,10 @@ def _step_records(world: World, saga: dict[str, Any]) -> dict[str, dict[str, Any
             ) from None
         _validate_tx_record(record, step["tx_id"], saga["saga_id"], "step")
         problems: list[str] = []
+        if record["actor"] != saga["actor"]:
+            # create_saga proposes every step as the saga actor;
+            # renaming either side passed, breaking attribution.
+            problems.append("step actor does not match saga actor")
         if record["kind"] != step["kind"]:
             problems.append(
                 f"kind {record['kind']!r} does not match declared "
