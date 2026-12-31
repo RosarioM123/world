@@ -432,3 +432,21 @@ def test_download_caps_size_and_cleans_part(tmp_path, monkeypatch):
         _download("https://example.invalid/model.onnx", dest)
     assert not dest.exists()
     assert list(tmp_path.glob("*.part")) == []
+
+
+def test_onnx_input_validation():
+    from world.local_models import OnnxEmbedder, OnnxReranker
+
+    for bad in (0, -1, True, "512"):
+        with pytest.raises(ValueError, match="max_length"):
+            OnnxEmbedder(max_length=bad)  # type: ignore[arg-type]
+    embedder = OnnxEmbedder(session=object(), tokenizer=object())
+    with pytest.raises(TypeError, match="text"):
+        embedder.embed(123)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="text"):
+        embedder.embed_batch(["ok", 123])  # type: ignore[list-item]
+    reranker = OnnxReranker(session=object(), tokenizer=object())
+    with pytest.raises(TypeError, match="passage"):
+        reranker.score("q", ["ok", None])  # type: ignore[list-item]
+    with pytest.raises(TypeError, match="query"):
+        reranker.score(123, ["ok"])  # type: ignore[arg-type]

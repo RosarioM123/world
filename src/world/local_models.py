@@ -267,6 +267,12 @@ class _OnnxModel:
         tokenizer: Any = None,
         max_length: int = 512,
     ) -> None:
+        if (
+            isinstance(max_length, bool)
+            or not isinstance(max_length, int)
+            or max_length <= 0
+        ):
+            raise ValueError("max_length must be a positive int")
         self.spec = spec
         self._cache_dir = cache_dir
         self._session = session
@@ -355,6 +361,8 @@ class OnnxEmbedder(_OnnxModel):
     def embed_batch(self, texts: list[str]) -> list[list[float]]:
         if isinstance(texts, (str, bytes)):
             raise TypeError("embed_batch takes a list of texts, not one str")
+        if any(not isinstance(t, str) for t in texts):
+            raise TypeError("every text to embed must be a string")
         if not texts:
             return []
         np, _, _ = self._load()
@@ -377,8 +385,12 @@ class OnnxReranker(_OnnxModel):
         super().__init__(**kwargs)
 
     def score(self, query: str, passages: list[str]) -> list[float]:
+        if not isinstance(query, str):
+            raise TypeError("query must be a string")
         if isinstance(passages, (str, bytes)):
             raise TypeError("score takes a list of passages, not one str")
+        if any(not isinstance(p, str) for p in passages):
+            raise TypeError("every passage to score must be a string")
         if not passages:
             return []
         np, _, _ = self._load()
