@@ -29,16 +29,29 @@ class ModelTier:
     max_context_tokens: int = 200_000
 
     def __post_init__(self) -> None:
-        if not self.name.strip():
+        if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("tier name must not be empty")
+        # Canonicalize identity: " a" and "a " are one tier, not two
+        # tiers that shadow each other in name-keyed executor maps.
+        object.__setattr__(self, "name", self.name.strip())
         for label, value in (
             ("cost_per_1k_input", self.cost_per_1k_input),
             ("cost_per_1k_output", self.cost_per_1k_output),
             ("p50_latency_ms", self.p50_latency_ms),
         ):
-            if not math.isfinite(value) or value < 0:
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value < 0
+            ):
                 raise ValueError(f"{label} must be finite and >= 0")
-        if not math.isfinite(self.capability) or not 0 <= self.capability <= 100:
+        if (
+            isinstance(self.capability, bool)
+            or not isinstance(self.capability, (int, float))
+            or not math.isfinite(self.capability)
+            or not 0 <= self.capability <= 100
+        ):
             raise ValueError("capability must be in [0, 100]")
         if isinstance(self.max_context_tokens, bool) or (
             not isinstance(self.max_context_tokens, int)
