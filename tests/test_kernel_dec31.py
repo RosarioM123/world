@@ -397,3 +397,16 @@ def test_kernel_attempts_carry_estimated_cost():
     assert run.total_est_cost == 3.0
     assert run.to_state()["total_est_cost"] == 3.0
     assert run.to_state()["attempts"][0]["est_cost"] == 3.0
+
+
+def test_model_spec_rejects_whitespace_and_control_chars():
+    from world.local_models import ModelSpec
+
+    for kwargs in (
+        {"name": " a b ", "repo": "x/y"},
+        {"name": "ok", "repo": "x / y"},
+        {"name": "ok", "repo": "x/y", "onnx_path": "a b.onnx"},
+        {"name": "ok\nname", "repo": "x/y"},
+    ):
+        with pytest.raises(ValueError, match="ModelSpec"):
+            ModelSpec(**kwargs)

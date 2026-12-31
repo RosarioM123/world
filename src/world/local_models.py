@@ -69,6 +69,12 @@ class ModelSpec:
                 raise ValueError(
                     f"ModelSpec.{label} must not contain path traversal"
                 )
+            if value != value.strip() or any(
+                c.isspace() or ord(c) < 0x20 for c in value
+            ):
+                raise ValueError(
+                    f"ModelSpec.{label} must not contain whitespace"
+                )
             if any(c in value for c in "?#"):
                 # Would inject a query/fragment into the download URL.
                 raise ValueError(
