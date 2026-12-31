@@ -277,6 +277,12 @@ class MemoryStore:
             if digest != row["hash"]:
                 return False
             prev = row["hash"]
+            try:
+                _parsed = json.loads(row["payload"])
+            except ValueError:
+                return False
+            if not isinstance(_parsed, dict):
+                return False
             if row["event"] not in ("remember", "retract"):
                 # A correctly hash-chained row of an unknown type is
                 # still not a write this store ever made.
@@ -293,11 +299,11 @@ class MemoryStore:
                 if fact is None or fact["superseded_at"] != superseded_at:
                     return False
             if row["event"] == "remember":
-                _payload = json.loads(row["payload"])
-                if isinstance(_payload, dict) and isinstance(
-                    _payload.get("fact_id"), int
+                if not isinstance(_parsed.get("fact_id"), int) or isinstance(
+                    _parsed.get("fact_id"), bool
                 ):
-                    remembered_ids.add(_payload["fact_id"])
+                    return False
+                remembered_ids.add(_parsed["fact_id"])
                 # Cross-check the fact row itself: editing facts.text
                 # directly must break verification, not just editing
                 # the ledger. Legacy payloads without a text hash

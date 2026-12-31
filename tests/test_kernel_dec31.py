@@ -161,3 +161,13 @@ def test_verify_ledger_detects_planted_fact_without_ledger_entry():
     )
     store._conn.commit()
     assert not store.verify_ledger()
+
+
+def test_verify_ledger_malformed_payload_returns_false_not_crash():
+    from world.memory import MemoryStore
+
+    store = MemoryStore()
+    store.remember("s", "p", "o", "text here")
+    with store._conn:
+        store._append_ledger("remember", {"no_fact_id": True})
+    assert store.verify_ledger() is False
