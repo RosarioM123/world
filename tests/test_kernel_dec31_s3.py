@@ -459,3 +459,21 @@ def test_recall_filter_does_not_starve_fts_pool():
     store.remember("target", "note", "x", "alpha")
     hits = store.recall("alpha", subject="target", candidate_pool=5)
     assert hits and hits[0].fts_rank is not None
+
+
+def test_cli_memory_recall_scope_flags(tmp_path, capsys):
+    from world.cli import main
+
+    db = tmp_path / "m.db"
+    for subject, obj in (("rosario", "nyc"), ("world", "alpha")):
+        assert main([
+            "memory", "remember", "--db", str(db),
+            subject, "note", obj, "alpha note text",
+        ]) == 0
+        capsys.readouterr()
+    assert main([
+        "memory", "recall", "--db", str(db), "alpha",
+        "--subject", "world",
+    ]) == 0
+    hits = json.loads(capsys.readouterr().out)
+    assert [h["subject"] for h in hits] == ["world"]

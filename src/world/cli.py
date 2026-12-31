@@ -388,7 +388,10 @@ def cmd_memory_verify(args: argparse.Namespace) -> int:
 
 def cmd_memory_recall(args: argparse.Namespace) -> int:
     with closing(_memory_store(args)) as store:
-        hits = store.recall(args.query, limit=args.limit)
+        hits = store.recall(
+            args.query, limit=args.limit,
+            subject=args.subject, predicate=args.predicate,
+        )
     _print_json([
         {
             "subject": h.fact.subject,
@@ -1744,6 +1747,10 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--db", required=True, help="memory store SQLite file")
     m.add_argument("query")
     m.add_argument("--limit", type=_positive_int, default=5)
+    m.add_argument("--subject", default=None,
+                   help="only recall this subject's facts")
+    m.add_argument("--predicate", default=None,
+                   help="only recall this predicate's facts")
     m.set_defaults(func=cmd_memory_recall)
     m = mem.add_parser("export", help="dump every fact as JSON")
     m.add_argument("--db", required=True, help="memory store SQLite file")
