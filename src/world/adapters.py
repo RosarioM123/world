@@ -233,6 +233,10 @@ def _require_id(value: Any, label: str) -> str:
         raise TypeError(f"{label} must be a string")
     if not value:
         raise ValueError(f"{label} must be nonempty")
+    if value != value.strip():
+        # " t1 " was a separate thread and delete_thread(" t1 ")
+        # silently no-opped against the stored "t1".
+        raise ValueError(f"{label} must not have surrounding whitespace")
     try:
         value.encode("utf-8")
     except UnicodeEncodeError:
@@ -562,6 +566,35 @@ class LangGraphCheckpointer:
         checkpoint_ns = _checkpoint_ns(config)
         if not isinstance(checkpoint, dict):
             raise TypeError("checkpoint must be a dict")
+        # LangGraph checkpoint shape: malformed fields stored
+        # verbatim splintered or crashed on resume, far from put.
+        for field_name in (
+            "channel_values", "channel_versions", "versions_seen",
+        ):
+            if field_name in checkpoint and not isinstance(
+                checkpoint[field_name], dict
+            ):
+                raise TypeError(
+                    f"checkpoint {field_name} must be a dict"
+                )
+        updated = checkpoint.get("updated_channels")
+        if updated is not None and (
+            isinstance(updated, (str, bytes))
+            or not isinstance(updated, (list, tuple))
+            or not all(isinstance(c, str) for c in updated)
+        ):
+            raise TypeError(
+                "checkpoint updated_channels must be a list of "
+                "channel names or None"
+            )
+        version = checkpoint.get("v")
+        if version is not None and (
+            isinstance(version, bool) or not isinstance(version, int)
+        ):
+            raise TypeError("checkpoint v must be an int")
+        ts = checkpoint.get("ts")
+        if ts is not None and not isinstance(ts, str):
+            raise TypeError("checkpoint ts must be a string")
         if metadata is not None and not isinstance(metadata, dict):
             raise TypeError("metadata must be a dict or None")
         stored_versions = (

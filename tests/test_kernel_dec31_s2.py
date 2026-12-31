@@ -667,3 +667,37 @@ def test_kernel_wall_clock_deadline_gates_escalation():
     run = kernel.run(_kernel_task())
     assert calls == ["cheap"]
     assert "wall clock" in run.stopped_reason
+
+
+def test_checkpointer_rejects_malformed_checkpoint_shapes(tmp_path):
+    import pytest
+
+    from world.adapters import LangGraphCheckpointer
+    from world.core import World
+
+    saver = LangGraphCheckpointer(World("t", dir=tmp_path))
+    config = {"configurable": {"thread_id": "t1"}}
+    base = {
+        "id": "c1", "ts": "2026-12-31T00:00:00Z", "v": 1,
+        "channel_values": {}, "channel_versions": {},
+        "versions_seen": {}, "updated_channels": None,
+    }
+    saver.put(config, dict(base))
+    for field_name, bad in (
+        ("channel_values", [1, 2]),
+        ("channel_values", None),
+        ("channel_versions", [1]),
+        ("versions_seen", []),
+        ("updated_channels", "xy"),
+        ("v", True),
+        ("ts", 123),
+    ):
+        checkpoint = dict(base, id="c2", **{field_name: bad})
+        with pytest.raises(TypeError, match=field_name):
+            saver.put(config, checkpoint)
+    with pytest.raises(ValueError, match="whitespace"):
+        saver.delete_thread(" t1 ")
+    with pytest.raises(ValueError, match="whitespace"):
+        saver.put(
+            {"configurable": {"thread_id": " t1 "}}, dict(base, id="c3")
+        )
