@@ -468,10 +468,10 @@ class Kernel:
             # NaN makes time.sleep raise mid-run; inf hangs forever.
             raise ValueError("retry_backoff_secs must be finite and >= 0")
         if not callable(sleep_fn):
-            raise ValueError("sleep_fn must be callable")
+            raise ValueError("sleep_fn must be callable")  # noqa: TRY004
         for tier_name, executor in executors.items():
             if not callable(executor):
-                raise ValueError(
+                raise ValueError(  # noqa: TRY004
                     f"executor for {tier_name!r} must be callable"
                 )
         self.memory = memory
@@ -708,7 +708,15 @@ class Kernel:
         if self.world is None:
             return run
         state = self.world.state()
-        runs = list(state.get("kernel_runs", []))
+        prior = state.get("kernel_runs", [])
+        # A corrupt history value ("oops") used to list() into
+        # single characters and persist as run records. Keep only
+        # dict records; the new run is always recorded.
+        runs = (
+            [r for r in prior if isinstance(r, dict)]
+            if isinstance(prior, list)
+            else []
+        )
         runs.append(run.to_state())
         state["kernel_runs"] = runs[-50:]
         state["last_kernel_run"] = run.to_state()

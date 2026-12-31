@@ -276,3 +276,29 @@ def test_kernel_init_validates_callables():
             executors={"free-small": lambda *a: "x"},
             sleep_fn=123,  # type: ignore[arg-type]
         )
+
+
+def test_kernel_record_sanitizes_corrupt_run_history(tmp_path):
+    from world.contracts import LockedSpec, TestContract
+    from world.core import World
+    from world.kernel import Kernel, KernelTask
+    from world.memory import MemoryStore
+
+    world = World("corrupt-runs", dir=tmp_path)
+    world.update({"kernel_runs": "oops", "keep": 1})
+    spec = LockedSpec(
+        "s1", "t", ("r",), (TestContract("a", "c"),)
+    )
+    kernel = Kernel(
+        memory=MemoryStore(),
+        executors={"free-small": lambda *a: "done"},
+        world=world,
+    )
+    run = kernel.run(KernelTask(
+        spec=spec, check=lambda out: {"a": out is not None},
+    ))
+    assert run.accepted
+    state = world.state()
+    assert state["keep"] == 1
+    assert len(state["kernel_runs"]) == 1
+    assert state["kernel_runs"][0]["spec_id"] == "s1"
