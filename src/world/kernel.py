@@ -557,12 +557,23 @@ class Kernel:
         max_wall_secs: float | None = None,
         clock_fn: Callable[[], float] = time.monotonic,
     ) -> None:
+        if not isinstance(memory, MemoryStore):
+            raise ValueError("memory must be a MemoryStore")  # noqa: TRY004
+        if not isinstance(executors, Mapping):
+            raise ValueError(  # noqa: TRY004
+                "executors must be a mapping of tier name to callable"
+            )
+        if reranker is not None and not callable(reranker):
+            raise ValueError("reranker must be callable")  # noqa: TRY004
         if (
             isinstance(executor_retries, bool)
             or not isinstance(executor_retries, int)
-            or executor_retries < 0
+            or not 0 <= executor_retries <= 10
         ):
-            raise ValueError("executor_retries must be an int >= 0")
+            # Retrying a dead free endpoint more than a handful of
+            # times is escalation's job; an uncapped count also
+            # overflows the 2**retry backoff.
+            raise ValueError("executor_retries must be an int in [0, 10]")
         if (
             isinstance(retry_backoff_secs, bool)
             or not isinstance(retry_backoff_secs, (int, float))

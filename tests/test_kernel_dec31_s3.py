@@ -314,3 +314,23 @@ def test_kernel_task_validates_at_construction():
     task = KernelTask(spec=_spec(), check=lambda o: {"t1": True},
                       profile=TaskProfile(), recall_query="q")
     assert task.recall_query == "q"
+
+
+def test_kernel_constructor_validates_wiring():
+    # executors as a list crashed with AttributeError on .items;
+    # a bogus memory crashed inside run(); executor_retries=10**9
+    # would retry a dead endpoint effectively forever (and the
+    # backoff exponent overflows long before that).
+    from world.kernel import Kernel
+
+    with pytest.raises(ValueError):
+        Kernel(memory=MemoryStore(),
+               executors=[("free-small", lambda *a: "x")])  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        Kernel(memory=object(), executors={})  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        Kernel(memory=MemoryStore(), executors={},
+               executor_retries=10**9)
+    with pytest.raises(ValueError):
+        Kernel(memory=MemoryStore(), executors={},
+               reranker="lexical")  # type: ignore[arg-type]
