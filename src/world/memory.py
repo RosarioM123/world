@@ -229,6 +229,18 @@ class MemoryStore:
         embedder: Embedder | None = None,
         now_fn: Callable[[], float] = time.time,
     ) -> None:
+        if not isinstance(path, (str, Path)) or not str(path).strip():
+            # MemoryStore(123) used to create a file named "123"
+            # in the cwd instead of naming the type error.
+            raise ValueError(  # noqa: TRY004 - layer validation
+                "path must be a non-empty string or Path"
+            )
+        if embedder is not None and not callable(
+            getattr(embedder, "embed", None)
+        ):
+            raise ValueError("embedder must provide embed(text)")  # noqa: TRY004
+        if not callable(now_fn):
+            raise ValueError("now_fn must be callable")  # noqa: TRY004
         self._conn = sqlite3.connect(str(path), timeout=30.0)
         self._conn.row_factory = sqlite3.Row
         # Kernel runs resume across processes on the same file:

@@ -42,3 +42,19 @@ def test_huge_int_times_and_limits_fail_cleanly():
         store.recall("hello", limit=10**30)
     with pytest.raises(ValueError):
         store.recall("hello", candidate_pool=10**30)
+
+
+def test_memory_store_constructor_validates_inputs(tmp_path, monkeypatch):
+    # MemoryStore(123) silently created a file literally named
+    # "123"; a non-embedder / non-callable clock crashed later at
+    # first write with AttributeError/TypeError.
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError):
+        MemoryStore(123)  # type: ignore[arg-type]
+    assert not (tmp_path / "123").exists()
+    with pytest.raises(ValueError):
+        MemoryStore(embedder=object())  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        MemoryStore(now_fn=42)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        MemoryStore("")
