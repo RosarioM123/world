@@ -541,6 +541,36 @@ class MemoryStore:
             "ledger_entries": int(ledger),
         }
 
+    def subjects(self) -> list[dict[str, object]]:
+        """Every subject with fact/current counts, name-sorted.
+
+        The operator's map of the store: stats() gives totals, this
+        says what the memory is actually about before recall or
+        export. ``predicates`` lists the belief keys per subject.
+        """
+        rows = self._conn.execute(
+            "SELECT subject, COUNT(*) AS facts,"
+            " SUM(superseded_at IS NULL) AS current"
+            " FROM facts GROUP BY subject ORDER BY subject"
+        ).fetchall()
+        predicates: dict[str, list[str]] = {}
+        for row in self._conn.execute(
+            "SELECT DISTINCT subject, predicate FROM facts"
+            " ORDER BY subject, predicate"
+        ):
+            predicates.setdefault(row["subject"], []).append(
+                row["predicate"]
+            )
+        return [
+            {
+                "subject": row["subject"],
+                "facts": int(row["facts"]),
+                "current": int(row["current"] or 0),
+                "predicates": predicates.get(row["subject"], []),
+            }
+            for row in rows
+        ]
+
     def export_facts(
         self, *, subject: str | None = None
     ) -> list[dict[str, object]]:

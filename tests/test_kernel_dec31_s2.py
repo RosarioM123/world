@@ -98,3 +98,14 @@ def test_import_facts_validation_is_all_or_nothing():
         # Store stays usable after a rejected import.
         assert store.import_facts(good) == 3
         assert store.verify_ledger() is True
+
+
+def test_subjects_maps_the_store():
+    store = _seeded_store()
+    assert store.subjects() == [
+        {"subject": "rosario", "facts": 2, "current": 1,
+         "predicates": ["city"]},
+        {"subject": "world", "facts": 1, "current": 0,
+         "predicates": ["status"]},
+    ]
+    assert MemoryStore().subjects() == []
