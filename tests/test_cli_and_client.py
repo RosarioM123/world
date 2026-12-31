@@ -178,3 +178,19 @@ def api_client(tmp_path, monkeypatch):
     monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "world_api2.db"))
     with TestClient(api_main.app) as c:
         yield c
+
+
+def test_cli_export_tilde_path_writes_under_home(tmp_path, monkeypatch):
+    from world import cli
+    from world.core import World
+
+    store = tmp_path / "store"
+    World("w", dir=store).update({"a": 1}, actor="t")
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(tmp_path)
+    rc = cli.main(["--dir", str(store), "export", "w", "--file", "~/out.jsonl"])
+    assert rc == 0
+    assert (home / "out.jsonl").exists()
+    assert not (tmp_path / "~").exists()

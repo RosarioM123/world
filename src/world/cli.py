@@ -656,7 +656,13 @@ def cmd_export(args: argparse.Namespace) -> int:
         # so the file is private like the database: created 0o600,
         # and an existing file is tightened before any content
         # lands in it (write_text kept a pre-existing 0o644).
-        fd = os.open(args.file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        # Write the expanded path the checks validated: os.open on
+        # the literal "~/out.jsonl" landed the export in ./~/ .
+        fd = os.open(
+            Path(args.file).expanduser(),
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+            0o600,
+        )
         try:
             if hasattr(os, "fchmod"):
                 os.fchmod(fd, 0o600)
