@@ -276,6 +276,10 @@ class MemoryStore:
             if digest != row["hash"]:
                 return False
             prev = row["hash"]
+            if row["event"] not in ("remember", "retract"):
+                # A correctly hash-chained row of an unknown type is
+                # still not a write this store ever made.
+                return False
             if row["event"] == "retract":
                 payload = json.loads(row["payload"])
                 superseded_at = payload.get("superseded_at")

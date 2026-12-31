@@ -136,3 +136,14 @@ def test_retract_withdraws_every_current_row():
     assert all(
         f.superseded_at is not None for f in store.history("s", "p")
     )
+
+
+def test_verify_ledger_rejects_unknown_event_types():
+    from world.memory import MemoryStore
+
+    store = MemoryStore()
+    store.remember("s", "p", "o", "text here")
+    assert store.verify_ledger()
+    with store._conn:
+        store._append_ledger("delete_everything", {"x": 1})
+    assert not store.verify_ledger()
