@@ -450,3 +450,35 @@ def test_onnx_input_validation():
         reranker.score("q", ["ok", None])  # type: ignore[list-item]
     with pytest.raises(TypeError, match="query"):
         reranker.score(123, ["ok"])  # type: ignore[arg-type]
+
+
+def test_reranker_rejects_nonfinite_scores():
+    np = pytest.importorskip("numpy")
+    from world.local_models import OnnxReranker
+
+    class FakeInput:
+        def __init__(self, name):
+            self.name = name
+
+    class NanSession:
+        def get_inputs(self):
+            return [FakeInput("input_ids"), FakeInput("attention_mask")]
+
+        def run(self, _outputs, feeds):
+            batch = feeds["input_ids"].shape[0]
+            return [np.full((batch, 1), np.nan, dtype=np.float32)]
+
+    class FakeEncoding:
+        ids = [1, 2]
+        attention_mask = [1, 1]
+        type_ids = [0, 0]
+
+    class FakeTokenizer:
+        def encode(self, text, pair=None):
+            return FakeEncoding()
+
+    reranker = OnnxReranker(
+        session=NanSession(), tokenizer=FakeTokenizer(),
+    )
+    with pytest.raises(ValueError, match="non-finite"):
+        reranker.score("q", ["a", "b"])

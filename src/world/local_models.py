@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import math
 import os
 import urllib.parse
 import urllib.request
@@ -401,7 +402,12 @@ class OnnxReranker(_OnnxModel):
             scores = logits[:, 1] - logits[:, 0]
         else:
             scores = logits.reshape(len(passages), -1)[:, 0]
-        return [float(s) for s in scores]
+        result = [float(s) for s in scores]
+        if any(not math.isfinite(s) for s in result):
+            # NaN logits sort arbitrarily; recall would present a
+            # random order as reranked relevance.
+            raise ValueError("reranker produced non-finite scores")
+        return result
 
     def __call__(self, query: str, hits: list[RecallHit]) -> list[int]:
         if not hits:
