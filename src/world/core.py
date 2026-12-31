@@ -90,7 +90,10 @@ def _validate_allow_reserved(
     allowed = frozenset(allow_reserved)
     unknown = allowed - RESERVED_TRUST_KEYS
     if unknown:
-        raise ValueError(f"_allow_reserved names non-reserved keys {sorted(unknown)}")
+        raise ValueError(
+            "_allow_reserved names non-reserved keys "
+            f"{sorted(unknown, key=repr)}"
+        )
     return allowed
 
 
@@ -4358,7 +4361,11 @@ class World:
             # or a swapped row hash fails here. Proofs with neither
             # field are legacy leaf-only proofs and claim no seq.
             seq, row_hash = proof.get("seq"), proof.get("hash")
-            if type(seq) is not int or seq < 1 or not _is_canonical_hex_hash(row_hash):
+            if (
+                type(seq) is not int
+                or not 1 <= seq <= _SQLITE_INT_MAX
+                or not _is_canonical_hex_hash(row_hash)
+            ):
                 return False
             expect_leaf = _leaf_bytes(row_hash, seq).hex()
             if not hmac.compare_digest(expect_leaf, str(leaf).lower()):

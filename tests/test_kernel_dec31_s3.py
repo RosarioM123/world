@@ -822,3 +822,20 @@ def test_transaction_clock_moving_backwards_does_not_brick(tmp_path, monkeypatch
     )
     ats = [h["at"] for h in record["history"]]
     assert ats == sorted(ats)
+
+
+def test_verify_inclusion_huge_seq_and_reserved_error(tmp_path):
+    # seq=10**5000 raised ValueError from int-to-string digit
+    # limits instead of returning False for a malformed proof;
+    # _validate_allow_reserved crashed formatting its own error
+    # on mixed-type unknown keys.
+    from world.core import World
+
+    proof = {
+        "seq": 10**5000, "hash": "0" * 64, "leaf": "0" * 64,
+        "siblings": [], "root": "0" * 64,
+    }
+    assert World.verify_inclusion(proof) is False
+    world = World("t2", dir=tmp_path)
+    with pytest.raises(ValueError):
+        world.update({"a": 2}, _allow_reserved={1, "x"})  # type: ignore[arg-type]
