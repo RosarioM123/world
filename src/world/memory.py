@@ -292,9 +292,16 @@ class MemoryStore:
                 superseded_at = payload.get("superseded_at")
                 if superseded_at is None:
                     continue
+                fact_id = payload.get("fact_id")
+                if not isinstance(fact_id, int) or isinstance(
+                    fact_id, bool
+                ):
+                    # Hash-valid but shape-invalid is still not a
+                    # write this store made; answer False, not crash.
+                    return False
                 fact = self._conn.execute(
                     "SELECT * FROM facts WHERE id=?",
-                    (payload["fact_id"],),
+                    (fact_id,),
                 ).fetchone()
                 if fact is None or fact["superseded_at"] != superseded_at:
                     return False
@@ -350,11 +357,11 @@ class MemoryStore:
                 ):
                     return False
                 if (
-                    fact["subject"] != payload["subject"]
-                    or fact["predicate"] != payload["predicate"]
-                    or fact["object"] != payload["object"]
-                    or fact["valid_from"] != payload["valid_from"]
-                    or fact["valid_to"] != payload["valid_to"]
+                    fact["subject"] != payload.get("subject")
+                    or fact["predicate"] != payload.get("predicate")
+                    or fact["object"] != payload.get("object")
+                    or fact["valid_from"] != payload.get("valid_from")
+                    or fact["valid_to"] != payload.get("valid_to")
                 ):
                     return False
                 # When the belief was recorded and what it replaced
@@ -363,7 +370,7 @@ class MemoryStore:
                 # without recorded_at predate this check.
                 if "recorded_at" in payload and (
                     fact["recorded_at"] != payload["recorded_at"]
-                    or fact["supersedes_id"] != payload["supersedes_id"]
+                    or fact["supersedes_id"] != payload.get("supersedes_id")
                 ):
                     return False
                 supersedes_id = payload.get("supersedes_id")
