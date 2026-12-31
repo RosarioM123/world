@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import re
@@ -63,6 +64,13 @@ log = logging.getLogger("world.server")
 #: (``create_app(max_body_bytes=...)`` or ``world serve
 #: --max-body-bytes``) instead of accepting unbounded bodies.
 _DEFAULT_MAX_BODY_BYTES = 1_048_576
+
+#: Hard cap on tracked IPs per rate limiter. Past it, new IPs share
+#: one overflow bucket instead of growing the table 1:1 with
+#: distinct IPs inside a window (IPv6 rotation, botnets, spoofed
+#: X-Forwarded-For behind a trusting proxy).
+_LIMITER_MAX_IPS = 10_000
+_LIMITER_OVERFLOW = "\x00overflow"
 
 
 def _log_safe(value: object) -> str:
@@ -490,7 +498,12 @@ def create_app(
             if fwd:
                 first = fwd.split(",")[0].strip()
                 if first:
-                    return first
+                    try:
+                        # Normalize (and bound) the key: an arbitrary
+                        # unvalidated string was stored per client.
+                        return str(ipaddress.ip_address(first))
+                    except ValueError:
+                        pass  # fall through to the connection IP
                 # An empty first entry (", 1.2.3.4") used to bucket
                 # every such client under the shared key "", so
                 # unrelated clients rate-limited each other while
@@ -518,6 +531,10 @@ def create_app(
                 stale = [k for k, dq in hits.items() if not dq or dq[-1] <= now - 60]
                 for k in stale:
                     del hits[k]
+            if ip not in hits and len(hits) >= _LIMITER_MAX_IPS:
+                # Shared overflow, not eviction: evicting a tracked
+                # IP would let an attacker reset their own bucket.
+                ip = _LIMITER_OVERFLOW
             dq = hits.setdefault(ip, deque())
             while dq and dq[0] <= now - 60:
                 dq.popleft()

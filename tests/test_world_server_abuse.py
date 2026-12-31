@@ -381,3 +381,27 @@ def test_allowed_hosts_natural_forms_match(store, allowed, host):
 def test_allowed_hosts_scheme_entry_rejected_at_startup(store):
     with pytest.raises(ValueError, match="allowed_hosts"):
         create_app("srv", dir=store, allowed_hosts=["https://example.com"])
+
+
+def test_rate_limiter_table_capped_with_shared_overflow(store, monkeypatch):
+    import world.server as server_mod
+
+    monkeypatch.setattr(server_mod, "_LIMITER_MAX_IPS", 2)
+    c = _client(
+        store, trust_forwarded_for=True, read_limit_per_min=2,
+        allow_unauthenticated_writes=True,
+    )
+    def get(ip):
+        return c.get("/v1/state", headers={"x-forwarded-for": ip}).status_code
+
+    assert get("10.0.0.1") == 200
+    assert get("10.0.0.2") == 200
+    # Table full: new IPs share the overflow bucket (limit 2).
+    assert get("10.0.0.3") == 200
+    assert get("10.0.0.4") == 200
+    assert get("10.0.0.5") == 429
+    # Tracked IPs keep their own bucket.
+    assert get("10.0.0.1") == 200
+    # Invalid XFF falls back to the connection IP, which lands in
+    # the already-full overflow bucket instead of a fresh key.
+    assert get("not-an-ip") == 429
