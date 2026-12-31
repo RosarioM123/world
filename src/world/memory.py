@@ -307,6 +307,10 @@ class MemoryStore:
                     ).hexdigest() != embedding_hash
                 ):
                     return False
+                if "embedding_scale" in payload and (
+                    fact["embedding_scale"] != payload["embedding_scale"]
+                ):
+                    return False
                 if (
                     fact["subject"] != payload["subject"]
                     or fact["predicate"] != payload["predicate"]
@@ -416,6 +420,9 @@ class MemoryStore:
                     # swapping it must break verification just like
                     # editing the text does.
                     "embedding_hash": hashlib.sha256(packed).hexdigest(),
+                    # Scale sign flips the dequantized vector; the
+                    # packed-bytes hash alone cannot see it.
+                    "embedding_scale": scale,
                     "valid_from": valid_from,
                     "valid_to": valid_to,
                     "recorded_at": now,

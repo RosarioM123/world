@@ -621,3 +621,14 @@ def test_vacuous_spec_rejected_at_construction_and_from_dict():
             "spec_id": "s", "title": "t", "requirements": [],
             "acceptance_tests": [], "content_hash": "0" * 64,
         })
+
+
+def test_verify_ledger_detects_embedding_scale_tamper(tmp_path):
+    store = MemoryStore(tmp_path / "m.db", now_fn=Clock())
+    store.remember("a", "is", "b", "alpha beta gamma")
+    assert store.verify_ledger()
+    store._conn.execute(
+        "UPDATE facts SET embedding_scale = -embedding_scale"
+    )
+    store._conn.commit()
+    assert not store.verify_ledger()
