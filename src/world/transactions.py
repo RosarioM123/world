@@ -667,6 +667,24 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
     # that defensive case) and needs_review may or may not.
     status = record.get("status")
     receipt = record.get("receipt")
+    for field_name, allowed in (
+        ("review_reason", (NEEDS_REVIEW, OBSERVED, ABORTED)),
+        ("abort_reason", (ABORTED,)),
+    ):
+        if field_name in record:
+            value = record[field_name]
+            if not isinstance(value, str) or any(
+                0xD800 <= ord(c) <= 0xDFFF for c in value
+            ):
+                problems.append(f"{field_name} must be a string")
+            elif status not in allowed:
+                # A bogus reason survived commit: a stale
+                # review_reason on a committed record reads as a
+                # live objection, an abort_reason claims an abort
+                # that never happened.
+                problems.append(
+                    f"{field_name} present on status {status!r}"
+                )
     reached_outcome = isinstance(history, list) and any(
         isinstance(entry, dict) and entry.get("to") in (OBSERVED, VERIFIED, COMMITTED)
         for entry in history

@@ -555,3 +555,17 @@ def test_stored_payload_huge_int_is_malformed(world):
         tx.record_observation(
             world, "t", {"idempotency_key": key, "ok": True}, actor="a"
         )
+
+
+def test_bogus_reason_fields_are_malformed(world):
+    tx.propose(world, "t", "pay", {}, actor="a")
+    tx.authorize(world, "t", actor="a")
+    key = tx.begin_execution(world, "t", actor="a")
+    tx.record_observation(
+        world, "t", {"idempotency_key": key, "ok": True}, actor="a"
+    )
+    tx.verify(world, "t", lambda r, p: True, actor="a")
+    _tamper(world, lambda doc: doc["transactions"]["t"].update(
+        review_reason={"evil": 1}, abort_reason=123))
+    with pytest.raises(tx.TransactionError, match="reason"):
+        tx.commit(world, "t", actor="a")
