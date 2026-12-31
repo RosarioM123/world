@@ -70,3 +70,22 @@ def test_sign_flip_p_is_order_invariant():
         seed=3, monte_carlo_resamples=5000,
     )
     assert p1 == p2
+
+
+def test_handoff_flip_list_cannot_smuggle_entries():
+    # A list subclass whose __iter__ flips passed validation on the
+    # first contents and stored the second.
+    from world.handoff import _require_str_list
+
+    class FlipList(list):
+        def __init__(self) -> None:
+            super().__init__(["ok"])
+            self.calls = 0
+
+        def __iter__(self):  # type: ignore[override]
+            self.calls += 1
+            if self.calls > 1:
+                return iter([123, None])
+            return list.__iter__(self)
+
+    assert _require_str_list(FlipList(), "tags") == ["ok"]

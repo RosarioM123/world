@@ -177,18 +177,31 @@ def _require_optional_str_field(value: Any, field_name: str) -> str | None:
     return value
 
 
+def _snapshot_sequence(value: Any) -> list:
+    """Stored contents of a list/tuple, bypassing __iter__ overrides.
+
+    A list subclass whose __iter__ flips between calls passed
+    validation on its first contents and stored the second, so a
+    str list could carry ints into the saved state.
+    """
+    if isinstance(value, list):
+        return [list.__getitem__(value, i) for i in range(list.__len__(value))]
+    return [tuple.__getitem__(value, i) for i in range(tuple.__len__(value))]
+
+
 def _require_section(value: Any, field_name: str, item_type: type) -> list:
     if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
         raise TypeError(
             f"{field_name} must be a list or tuple, got {type(value).__name__}"
         )
-    for entry in value:
+    entries = _snapshot_sequence(value)
+    for entry in entries:
         if not isinstance(entry, item_type):
             raise TypeError(
                 f"{field_name} entries must be {item_type.__name__} instances, "
                 f"got {type(entry).__name__}"
             )
-    return list(value)
+    return entries
 
 
 def _require_str_list(value: Any, field_name: str) -> list[str]:
@@ -197,12 +210,13 @@ def _require_str_list(value: Any, field_name: str) -> list[str]:
             f"{field_name} must be a list or tuple of strings, "
             f"got {type(value).__name__}"
         )
-    for entry in value:
+    entries = _snapshot_sequence(value)
+    for entry in entries:
         if not isinstance(entry, str):
             raise TypeError(
                 f"{field_name} entries must be strings, got {type(entry).__name__}"
             )
-    return list(value)
+    return entries
 
 
 def _check_record_keys(
