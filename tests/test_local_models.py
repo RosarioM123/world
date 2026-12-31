@@ -116,9 +116,9 @@ def test_download_existing_file_is_noop(tmp_path):
     from world.local_models import _download
 
     dest = tmp_path / "tokenizer.json"
-    dest.write_bytes(b"{}")
+    dest.write_bytes(b'{"model": {}}')
     assert _download("https://example.invalid/x", dest) == dest
-    assert dest.read_bytes() == b"{}"
+    assert dest.read_bytes() == b'{"model": {}}' 
 
 
 def test_model_spec_rejects_traversal():
