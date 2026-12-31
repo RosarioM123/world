@@ -491,6 +491,7 @@ class InMemoryReceiptStore:
                     isinstance(recorded_at, float)
                     and not math.isfinite(float.__float__(recorded_at))
                 )
+                or recorded_at < 0
             ):
                 raise ValueError(
                     f"corrupt receipt entry for key {key!r}: "
@@ -614,6 +615,12 @@ def _validate_stored_recorded_at(
     if isinstance(recorded_at, float) and not math.isfinite(recorded_at):
         raise ValueError(
             f"corrupt receipt row for key {key!r}: recorded_at is not finite"
+        )
+    if recorded_at < 0:
+        # No store-written receipt is pre-epoch; a planted negative
+        # timestamp is evidence prune_before(0) silently deletes.
+        raise ValueError(
+            f"corrupt receipt row for key {key!r}: recorded_at is negative"
         )
 
 

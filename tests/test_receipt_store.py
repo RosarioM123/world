@@ -178,3 +178,26 @@ def test_inmemory_prune_with_subclass_key_is_not_partial():
     store._receipts[EvilStr("k")] = (_receipt("k"), 0.0)
     assert store.prune_before(1) == 2
     assert len(store) == 0
+
+
+def test_negative_recorded_at_is_corrupt_in_both_stores(tmp_path):
+    import sqlite3
+
+    from world.receipts import SqliteReceiptStore
+
+    mem = InMemoryReceiptStore()
+    mem.record(_receipt("k1"))
+    mem._receipts["k1"] = (mem._receipts["k1"][0], -100)
+    with pytest.raises(ValueError, match="recorded_at"):
+        mem.get("k1")
+
+    path = tmp_path / "receipts.db"
+    store = SqliteReceiptStore(path)
+    store.record(_receipt("k1"))
+    store.close()
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE receipts SET recorded_at=-100")
+    conn.commit()
+    conn.close()
+    with pytest.raises(ValueError, match="recorded_at"):
+        SqliteReceiptStore(path)
