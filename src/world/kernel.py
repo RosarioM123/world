@@ -227,6 +227,14 @@ class OpenAICompatibleExecutor:
             raise ValueError("temperature must be in [0, 2]")
         self.base_url = base_url.strip().rstrip("/")
         self.model = model.strip()
+        if api_key is not None:
+            api_key = api_key.strip() or None
+            if api_key is not None and any(
+                c.isspace() or ord(c) < 0x20 for c in api_key
+            ):
+                # A padded env key ("  key\n") used to go out
+                # verbatim in the Authorization header.
+                raise ValueError("api_key must not contain whitespace")
         self._api_key = api_key
         self.timeout_secs = timeout_secs
         self.temperature = temperature
@@ -336,18 +344,18 @@ def free_executors_from_env(
     frontier = _clean("WORLD_MODEL_FRONTIER")
 
     base_url = _clean("WORLD_FREE_BASE_URL")
-    api_key = env.get("WORLD_FREE_API_KEY")
+    api_key = _clean("WORLD_FREE_API_KEY")
     if not base_url and _clean("GEMINI_API_KEY"):
         base_url = (
             "https://generativelanguage.googleapis.com/v1beta/openai"
         )
-        api_key = env["GEMINI_API_KEY"]
+        api_key = _clean("GEMINI_API_KEY")
         small = small or "gemini-2.5-flash-lite"
         mid = mid or "gemini-2.5-flash"
         frontier = frontier or "gemini-2.5-pro"
     if not base_url and _clean("GROQ_API_KEY"):
         base_url = "https://api.groq.com/openai/v1"
-        api_key = env["GROQ_API_KEY"]
+        api_key = _clean("GROQ_API_KEY")
         small = small or "llama-3.1-8b-instant"
         mid = mid or "llama-3.3-70b-versatile"
         frontier = frontier or mid

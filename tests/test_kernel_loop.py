@@ -563,3 +563,21 @@ def test_kernel_rejects_typo_executor_keys(tmp_path):
             memory=MemoryStore(tmp_path / "m.db"),
             executors={"free-smal": lambda *a: "x"},
         )
+
+
+def test_free_executor_env_keys_are_stripped():
+    from world.kernel import OpenAICompatibleExecutor
+
+    gemini = free_executors_from_env({"GEMINI_API_KEY": "  key123\n"})
+    assert gemini["free-small"]._api_key == "key123"  # type: ignore[attr-defined]
+    custom = free_executors_from_env({
+        "WORLD_FREE_BASE_URL": "http://localhost:9999/v1",
+        "WORLD_MODEL_SMALL": "tiny",
+        "WORLD_FREE_API_KEY": "   ",
+    })
+    assert custom["free-small"]._api_key is None  # type: ignore[attr-defined]
+    with pytest.raises(ValueError, match="api_key"):
+        OpenAICompatibleExecutor(
+            base_url="http://localhost:11434/v1", model="m",
+            api_key="two words",
+        )
