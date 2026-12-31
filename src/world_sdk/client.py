@@ -83,7 +83,15 @@ class WorldClient:
         is validated like an intent and appended as a COMMITTED
         REGISTER_ENTITY row, so it is auditable like every other change.
         """
-        return self.ledger.register_entity(entity_id, capacity, liquidity, actor=actor)
+        result = self.ledger.register_entity(
+            entity_id, capacity, liquidity, actor=actor
+        )
+        # Registration is a block too: without its timestamp,
+        # state_at_time raised after a register-only history.
+        self.index.record_timestamp(
+            int(result["transaction_id"]), str(result["timestamp"])
+        )
+        return result
 
     def state_at_block(self, height: int) -> dict[str, dict[str, Any]]:
         """Materialized state after replaying the ledger to a block height."""
@@ -128,6 +136,9 @@ class WorldClient:
         index so ``state_at_time`` covers synced history too. Returns the
         number of rows inserted.
         """
+        # Materialize first: a generator was consumed by the
+        # ledger import and re-iterated empty for timestamps.
+        rows = list(rows)
         inserted = self.ledger.import_ledger_rows(rows)
         # Record timestamps for the imported rows (upsert, so re-importing
         # is idempotent) so state_at_time covers synced history too.

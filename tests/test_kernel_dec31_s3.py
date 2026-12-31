@@ -675,3 +675,32 @@ def test_sdk_intent_reserved_actions_and_huge_ints(tmp_path):
             ledger.intent("node_rotterdam_hub", action, deltas=(0, 0))
     with pytest.raises(ValueError):
         ledger.intent("node_rotterdam_hub", "X", deltas=(10**400, 0))
+
+
+def test_client_register_and_generator_import_record_timestamps(
+    isolated_db, tmp_path
+):
+    # register_entity never recorded a timestamp, so
+    # state_at_time after a register-only history raised despite
+    # the block existing; a generator import recorded zero
+    # timestamps (consumed by the ledger, re-iterated empty).
+    from datetime import UTC, datetime, timedelta
+
+    from world_engine.core import engine
+    from world_sdk.client import WorldClient
+
+    client = WorldClient(tmp_path / "l.db", tmp_path / "i.db")
+    client.register_entity("node2", 100, 1000)
+    future = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    state = client.state_at_time(future)
+    assert "node2" in state
+
+    engine.register_entity("node3", 50, 500)
+    rows = engine.get_ledger(limit=100)
+    client2 = WorldClient(tmp_path / "l2.db", tmp_path / "i2.db")
+    inserted = client2.import_ledger_rows(
+        iter(list(reversed(rows)))
+    )
+    assert inserted == len(rows)
+    state = client2.state_at_time(future)
+    assert "node3" in state

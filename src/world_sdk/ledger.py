@@ -583,6 +583,7 @@ class LocalLedger:
             "available_liquidity": liquidity,
             "status": "ACTIVE",
             "transaction_id": transaction_id,
+            "timestamp": timestamp,
         }
 
     def replay_to(self, height: int) -> dict[str, dict[str, Any]]:
