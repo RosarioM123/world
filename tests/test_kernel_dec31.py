@@ -371,3 +371,29 @@ def test_kernel_plan_is_side_effect_free_dry_run():
     assert plan["spec_locked"] is False
     assert calls == []
     assert memory.stats()["facts"] == 1
+
+
+def test_kernel_attempts_carry_estimated_cost():
+    from world.contracts import LockedSpec, TestContract
+    from world.kernel import Kernel, KernelTask
+    from world.memory import MemoryStore
+    from world.routing import ModelTier, Router, TaskProfile
+
+    router = Router((ModelTier("paid", 1.0, 2.0, 100, 90),))
+    kernel = Kernel(
+        memory=MemoryStore(),
+        executors={"paid": lambda *a: "done"},
+        router=router,
+    )
+    spec = LockedSpec("s1", "t", ("r",), (TestContract("a", "c"),))
+    run = kernel.run(KernelTask(
+        spec=spec,
+        check=lambda out: {"a": out is not None},
+        profile=TaskProfile(
+            est_input_tokens=1000, est_output_tokens=1000,
+        ),
+    ))
+    assert run.attempts[0].est_cost == 3.0
+    assert run.total_est_cost == 3.0
+    assert run.to_state()["total_est_cost"] == 3.0
+    assert run.to_state()["attempts"][0]["est_cost"] == 3.0

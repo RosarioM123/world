@@ -77,6 +77,9 @@ class Attempt:
     # instead of returning output the contract could judge.
     error: str | None = None
     retries: int = 0
+    # Routed estimate for this tier at the task profile (0 on free
+    # tiers); an estimate, not a provider bill.
+    est_cost: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,10 @@ class KernelRun:
     checkpoint: str | None
     checkpoint_seq: int | None
     red_reasons: tuple[str, ...] = ()
+
+    @property
+    def total_est_cost(self) -> float:
+        return sum(a.est_cost for a in self.attempts)
 
     @property
     def tiers_tried(self) -> tuple[str, ...]:
@@ -112,6 +119,7 @@ class KernelRun:
                     "latency_ms": round(a.latency_ms, 1),
                     "error": a.error,
                     "retries": a.retries,
+                    "est_cost": a.est_cost,
                 }
                 for a in self.attempts
             ],
@@ -119,6 +127,7 @@ class KernelRun:
             "checkpoint": self.checkpoint,
             "checkpoint_seq": self.checkpoint_seq,
             "red_reasons": list(self.red_reasons),
+            "total_est_cost": self.total_est_cost,
             "final_output": self.final_output,
         }
 
@@ -681,6 +690,10 @@ class Kernel:
                         latency_ms=latency_ms,
                         error=error,
                         retries=retries,
+                        est_cost=tier.estimate_cost(
+                            task.profile.est_input_tokens,
+                            task.profile.est_output_tokens,
+                        ),
                     )
                 )
                 continue
@@ -707,6 +720,10 @@ class Kernel:
                         ),
                         latency_ms=latency_ms,
                         retries=retries,
+                        est_cost=tier.estimate_cost(
+                            task.profile.est_input_tokens,
+                            task.profile.est_output_tokens,
+                        ),
                     )
                 )
                 continue
@@ -728,6 +745,10 @@ class Kernel:
                     reasons=verdict.reasons,
                     latency_ms=latency_ms,
                     retries=retries,
+                    est_cost=tier.estimate_cost(
+                        task.profile.est_input_tokens,
+                        task.profile.est_output_tokens,
+                    ),
                 )
             )
             if verdict.accepted:
