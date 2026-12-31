@@ -51,3 +51,19 @@ def test_spec_canonicalizes_identity_fields():
         )
     with pytest.raises(ValueError, match="unique"):
         LockedSpec("s", "t", (" r", "r "), (TestContract("a", "c"),))
+
+
+def test_spec_from_dict_rejects_unknown_keys():
+    from world.contracts import LockedSpec, TestContract
+
+    good = LockedSpec(
+        "s", "t", ("r",), (TestContract("a", "c"),)
+    ).lock().to_dict()
+    assert LockedSpec.from_dict(good).is_locked_and_intact
+    with pytest.raises(ValueError, match="unknown"):
+        LockedSpec.from_dict({**good, "approved_by": "nobody"})
+    bad_test = {**good, "acceptance_tests": [
+        {"name": "a", "check": "c", "optional": True},
+    ]}
+    with pytest.raises(ValueError, match="unknown"):
+        LockedSpec.from_dict(bad_test)

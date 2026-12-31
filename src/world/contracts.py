@@ -147,6 +147,16 @@ class LockedSpec:
             raise ValueError(  # noqa: TRY004 - payload shape
                 "spec payload must be a JSON object"
             )
+        unknown = set(data) - {
+            "spec_id", "title", "requirements",
+            "acceptance_tests", "content_hash",
+        }
+        if unknown:
+            # Silently dropping fields lets a payload claim approval
+            # or optionality the locked hash never covered.
+            raise ValueError(
+                f"spec payload has unknown keys {sorted(unknown, key=str)}"
+            )
         requirements = data.get("requirements")
         tests = data.get("acceptance_tests")
         if not isinstance(requirements, (list, tuple)):
@@ -159,6 +169,13 @@ class LockedSpec:
             raise ValueError(
                 "spec acceptance_tests must be a list of objects"
             )
+        for test in tests:
+            extra = set(test) - {"name", "check"}
+            if extra:
+                raise ValueError(
+                    "spec acceptance test has unknown keys "
+                    f"{sorted(extra, key=str)}"
+                )
         content_hash = data.get("content_hash", "")
         if not isinstance(content_hash, str):
             raise ValueError(  # noqa: TRY004 - payload shape
