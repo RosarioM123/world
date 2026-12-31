@@ -162,7 +162,9 @@ def _read_input(path_str: str, *, max_bytes: int) -> str:
             raw = sys.stdin.read().encode("utf-8")
     else:
         source = path_str
-        with open(path_str, "rb") as fh:
+        # Expand ~ like --dir/storage paths do: a quoted "~/in.json"
+        # (shell never expands it) failed with ENOENT.
+        with open(Path(path_str).expanduser(), "rb") as fh:
             raw = fh.read(max_bytes + 1)
     if len(raw) > max_bytes:
         raise ValueError(

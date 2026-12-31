@@ -194,3 +194,20 @@ def test_cli_export_tilde_path_writes_under_home(tmp_path, monkeypatch):
     assert rc == 0
     assert (home / "out.jsonl").exists()
     assert not (tmp_path / "~").exists()
+
+
+def test_cli_update_tilde_input_path_reads_under_home(tmp_path, monkeypatch):
+    import json
+
+    from world import cli
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "in.json").write_text(json.dumps({"a": 2}))
+    monkeypatch.setenv("HOME", str(home))
+    store = tmp_path / "store"
+    assert cli.main(["--dir", str(store), "init", "w"]) == 0
+    rc = cli.main(
+        ["--dir", str(store), "update", "w", "--file", "~/in.json"]
+    )
+    assert rc == 0
