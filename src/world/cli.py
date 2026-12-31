@@ -445,6 +445,28 @@ def cmd_memory_subjects(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_memory_remember(args: argparse.Namespace) -> int:
+    """Write one fact, creating the store if needed.
+
+    The write side of the memory CLI: without it, seeding a store
+    from the shell meant writing Python or importing a dump.
+    """
+    from .memory import MemoryStore
+
+    path = Path(args.db).expanduser()
+    with closing(MemoryStore(path)) as store:
+        fact = store.remember(
+            args.subject,
+            args.predicate,
+            args.object,
+            args.text,
+            valid_from=args.valid_from,
+            valid_to=args.valid_to,
+        )
+    _print_json(_fact_json(fact))
+    return 0
+
+
 def cmd_memory_import(args: argparse.Namespace) -> int:
     """Restore an export dump into a new/empty memory store."""
     from .memory import MemoryStore
@@ -1717,6 +1739,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     m.add_argument("--db", required=True, help="memory store SQLite file")
     m.set_defaults(func=cmd_memory_subjects)
+    m = mem.add_parser(
+        "remember", help="write one fact (creates the store if needed)"
+    )
+    m.add_argument("--db", required=True, help="memory store SQLite file")
+    m.add_argument("subject")
+    m.add_argument("predicate")
+    m.add_argument("object")
+    m.add_argument("text")
+    m.add_argument("--valid-from", type=float, default=None,
+                   help="valid-time start (epoch seconds)")
+    m.add_argument("--valid-to", type=float, default=None,
+                   help="valid-time end (epoch seconds)")
+    m.set_defaults(func=cmd_memory_remember)
     m = mem.add_parser(
         "import", help="restore an export dump into a new/empty store"
     )

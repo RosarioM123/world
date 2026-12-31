@@ -175,3 +175,29 @@ def test_current_beliefs_lists_what_the_store_believes():
         "city"
     ]
     assert store.current_beliefs("nobody") == []
+
+
+def test_cli_memory_remember_creates_and_supersedes(tmp_path, capsys):
+    # The memory CLI was read-only plus import: seeding a store
+    # from the shell (the demo/onboarding path) was impossible.
+    from world.cli import main
+
+    db = tmp_path / "m.db"
+    assert main([
+        "memory", "remember", "--db", str(db),
+        "rosario", "city", "nyc", "Rosario lives in NYC",
+    ]) == 0
+    fact = json.loads(capsys.readouterr().out)
+    assert fact["object"] == "nyc" and fact["supersedes_id"] is None
+    assert main([
+        "memory", "remember", "--db", str(db),
+        "rosario", "city", "boston", "Rosario moved to Boston",
+    ]) == 0
+    fact = json.loads(capsys.readouterr().out)
+    assert fact["supersedes_id"] is not None
+    assert main(["memory", "verify", "--db", str(db)]) == 0
+    capsys.readouterr()
+    assert main([
+        "memory", "current", "--db", str(db), "rosario", "city",
+    ]) == 0
+    assert json.loads(capsys.readouterr().out)["object"] == "boston"
