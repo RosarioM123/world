@@ -278,3 +278,16 @@ def test_api_rogue_attack_with_entity_id(api_client):
     assert all(a["verdict"]["status"] == "REJECTED" for a in attacks)
     targets = {a["intent"]["entity_id"] for a in attacks}
     assert "node_iota" in targets
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"limit": -1}, {"limit": 1.5}, {"limit": "1"}, {"limit": None},
+        {"limit": True}, {"cursor": 1.5}, {"cursor": True},
+        {"entity_id": ""},
+    ],
+)
+def test_engine_get_ledger_rejects_bad_pagination(isolated_db, kwargs):
+    with pytest.raises(ValueError):
+        get_ledger(**kwargs)

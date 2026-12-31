@@ -636,6 +636,19 @@ def get_ledger(
     older than the cursor are returned. It is the pagination primitive
     behind ``GET /api/v1/ledger``.
     """
+    # SQLite LIMIT -1 means unlimited and LIMIT 1.5/None leaks a
+    # raw IntegrityError; an empty entity filter silently meant
+    # "all". Validate like the API layer does.
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        raise ValueError("limit must be an int >= 0")
+    if cursor is not None and (
+        isinstance(cursor, bool) or not isinstance(cursor, int) or cursor < 0
+    ):
+        raise ValueError("cursor must be an int >= 0 or None")
+    if entity_id is not None and (
+        not isinstance(entity_id, str) or not entity_id
+    ):
+        raise ValueError("entity_id must be a non-empty string or None")
     query = "SELECT * FROM state_ledger"
     params: list = []
     clauses = []
