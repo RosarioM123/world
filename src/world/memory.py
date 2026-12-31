@@ -88,9 +88,12 @@ def _require_text(label: str, value: str) -> None:
 
 
 def _require_finite_time(label: str, value: float) -> None:
+    # math.isfinite on a huge int raises OverflowError instead of
+    # returning False; bound ints before the float check.
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
+        or (isinstance(value, int) and abs(value) > 10**15)
         or not math.isfinite(value)
     ):
         raise ValueError(f"{label} must be finite")
@@ -866,14 +869,22 @@ class MemoryStore:
         """FTS5 + vector candidates, RRF fusion, then rerank."""
         if not isinstance(query, str):
             raise ValueError("query must be a string")  # noqa: TRY004
-        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
-            raise ValueError("limit must be a positive int")
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 0 < limit <= 10_000
+        ):
+            # The cap also keeps a huge int from overflowing
+            # SQLite's INTEGER binding as an OverflowError crash.
+            raise ValueError("limit must be a positive int <= 10000")
         if (
             isinstance(candidate_pool, bool)
             or not isinstance(candidate_pool, int)
-            or candidate_pool <= 0
+            or not 0 < candidate_pool <= 100_000
         ):
-            raise ValueError("candidate_pool must be a positive int")
+            raise ValueError(
+                "candidate_pool must be a positive int <= 100000"
+            )
         for label, as_of in (
             ("as_of_valid", as_of_valid),
             ("as_of_recorded", as_of_recorded),

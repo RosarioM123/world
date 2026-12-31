@@ -25,3 +25,20 @@ def test_cosine_extreme_magnitudes():
     scaled = [v * 1e308 for v in HashEmbedder().embed("hello world text")]
     hits = store.recall("hello", embedding=scaled)
     assert hits and hits[0].vector_rank is not None
+
+
+def test_huge_int_times_and_limits_fail_cleanly():
+    # math.isfinite(10**400) raises OverflowError, and a huge
+    # recall limit overflowed SQLite's INTEGER binding; both must
+    # be the layer's usual ValueError, not a crash type callers
+    # do not catch.
+    store = MemoryStore()
+    with pytest.raises(ValueError):
+        store.remember("a", "p", "o", "text", valid_from=10**400)
+    with pytest.raises(ValueError):
+        store.belief_at("a", "p", as_of_valid=10**400)
+    store.remember("a", "p", "o", "hello world text")
+    with pytest.raises(ValueError):
+        store.recall("hello", limit=10**30)
+    with pytest.raises(ValueError):
+        store.recall("hello", candidate_pool=10**30)
