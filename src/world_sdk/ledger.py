@@ -680,11 +680,38 @@ class LocalLedger:
         from the merged chain, and the chain is verified before returning.
         Returns the number of rows actually inserted.
         """
+        if rows is None or isinstance(rows, (str, bytes)):
+            raise ValueError("rows must be a sequence of ledger row mappings")
         rows = list(rows)
         for row in rows:
+            if not isinstance(row, Mapping):
+                raise ValueError(  # noqa: TRY004 - payload shape
+                    "each ledger row must be a mapping"
+                )
             missing = LEDGER_ROW_KEYS - set(row.keys())
             if missing:
                 raise ValueError(f"Ledger row is missing keys: {sorted(missing)}")
+            # Validate shapes before insert: a bytes payload
+            # crashed verify_chain with TypeError after the row
+            # landed (rollback only ran on a False verdict), and
+            # a bogus status imported cleanly.
+            tx_id = row["transaction_id"]
+            if type(tx_id) is not int or tx_id < 0:
+                raise ValueError("transaction_id must be a non-negative int")
+            for key in (
+                "timestamp", "entity_id", "action", "payload",
+                "record_hash",
+            ):
+                if not isinstance(row[key], str):
+                    raise ValueError(f"{key} must be a string")  # noqa: TRY004
+            if row["previous_hash"] is not None and not isinstance(
+                row["previous_hash"], str
+            ):
+                raise ValueError("previous_hash must be a string or None")
+            if row["status"] not in ("COMMITTED", "REJECTED"):
+                raise ValueError(
+                    "status must be COMMITTED or REJECTED"
+                )
 
         inserted_ids: list[int] = []
         with closing(self._connect()) as conn:

@@ -704,3 +704,30 @@ def test_client_register_and_generator_import_record_timestamps(
     assert inserted == len(rows)
     state = client2.state_at_time(future)
     assert "node3" in state
+
+
+def test_sdk_import_ledger_rows_validates_before_insert(tmp_path):
+    # Malformed rows crashed verify_chain with TypeError after
+    # insert (rollback only ran on a False verdict, so the bad
+    # row stayed), and status="BOGUS" imported cleanly.
+    from world_sdk.ledger import LocalLedger
+
+    ledger = LocalLedger(tmp_path / "sdk.db")
+    good = {
+        "transaction_id": 1, "timestamp": "2026-01-01T00:00:00+00:00",
+        "entity_id": "e", "action": "X", "payload": "{}",
+        "previous_hash": None, "record_hash": "abc",
+        "status": "COMMITTED",
+    }
+    for bad_rows in (
+        None,
+        [None],
+        [{**good, "payload": b"{}"}],
+        [{**good, "status": "BOGUS"}],
+        [{**good, "transaction_id": True}],
+        [{**good, "transaction_id": "1"}],
+        [{**good, "timestamp": b"now"}],
+    ):
+        with pytest.raises(ValueError):
+            ledger.import_ledger_rows(bad_rows)  # type: ignore[arg-type]
+    assert ledger.latest_height == 0
