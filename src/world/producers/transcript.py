@@ -309,6 +309,13 @@ def import_transcript(work: World, text: str, *, actor: str | None = None) -> in
             raise ValueError("actor must be nonempty and non-blank")
         if "\x00" in actor:
             raise ValueError("actor must not contain NUL")
+        # " alice " committed as a distinct identity from "alice"
+        # in blame/history; canonicalize like other identity fields.
+        actor = actor.strip()
+    if "\x00" in text:
+        # NUL in text parsed to a silent no-op or was stored in
+        # item text; reject up front, as actor already is.
+        raise ValueError("text must not contain NUL")
     # Lone surrogates cannot be encoded as UTF-8: in the text they
     # crashed the idempotency-key hash with a raw
     # UnicodeEncodeError, and a surrogate actor was accepted

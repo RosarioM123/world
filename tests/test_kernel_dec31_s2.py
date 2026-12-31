@@ -624,3 +624,19 @@ def test_free_executors_from_env_misconfiguration_is_named():
         {"OLLAMA_HOST": "http://h:11434/V1"}
     )
     assert executors["free-small"].base_url == "http://h:11434/V1"
+
+
+def test_import_transcript_canonicalizes_actor_and_rejects_nul(tmp_path):
+    import pytest
+
+    from world.core import World
+    from world.producers.transcript import import_transcript
+
+    world = World("t", dir=tmp_path)
+    import_transcript(
+        world, "Decision: ship Friday.", actor=" alice "
+    )
+    actors = {row.get("actor") for row in world.history()}
+    assert "alice" in actors and " alice " not in actors
+    with pytest.raises(ValueError, match="NUL"):
+        import_transcript(world, "Decision: ship\x00now.")
