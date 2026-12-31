@@ -540,6 +540,8 @@ class Kernel:
         retry_backoff_secs: float = 0.5,
         sleep_fn: Callable[[float], None] = time.sleep,
         max_est_cost: float | None = None,
+        max_wall_secs: float | None = None,
+        clock_fn: Callable[[], float] = time.monotonic,
     ) -> None:
         if (
             isinstance(executor_retries, bool)
@@ -557,6 +559,15 @@ class Kernel:
             raise ValueError("retry_backoff_secs must be finite and >= 0")
         if not callable(sleep_fn):
             raise ValueError("sleep_fn must be callable")  # noqa: TRY004
+        if max_wall_secs is not None and (
+            isinstance(max_wall_secs, bool)
+            or not isinstance(max_wall_secs, (int, float))
+            or not math.isfinite(max_wall_secs)
+            or max_wall_secs <= 0
+        ):
+            raise ValueError("max_wall_secs must be finite and > 0")
+        if not callable(clock_fn):
+            raise ValueError("clock_fn must be callable")  # noqa: TRY004
         if max_est_cost is not None and (
             isinstance(max_est_cost, bool)
             or not isinstance(max_est_cost, (int, float))
@@ -589,6 +600,8 @@ class Kernel:
         self.retry_backoff_secs = retry_backoff_secs
         self._sleep = sleep_fn
         self.max_est_cost = max_est_cost
+        self.max_wall_secs = max_wall_secs
+        self._clock = clock_fn
 
     def _call_executor(
         self,
@@ -772,7 +785,23 @@ class Kernel:
         final_output: str | None = None
         stopped_reason = ""
         spent_est = 0.0
+        started_at = self._clock()
         for tier in ladder:
+            if (
+                self.max_wall_secs is not None
+                and attempts
+                and self._clock() - started_at > self.max_wall_secs
+            ):
+                # Deadline gates escalation, not the first attempt:
+                # a slow cheap tier must not authorize an unbounded
+                # frontier call after it. The in-flight executor is
+                # never interrupted (its own timeout governs).
+                stopped_reason = (
+                    f"wall clock: {self._clock() - started_at:.1f}s "
+                    f"exceeds max_wall_secs {self.max_wall_secs} "
+                    f"before tier {tier.name}"
+                )
+                break
             tier_est = tier.estimate_cost(
                 task.profile.est_input_tokens,
                 task.profile.est_output_tokens,

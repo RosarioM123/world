@@ -640,3 +640,30 @@ def test_import_transcript_canonicalizes_actor_and_rejects_nul(tmp_path):
     assert "alice" in actors and " alice " not in actors
     with pytest.raises(ValueError, match="NUL"):
         import_transcript(world, "Decision: ship\x00now.")
+
+
+def test_kernel_wall_clock_deadline_gates_escalation():
+    from world.kernel import Kernel
+    from world.routing import ModelTier, Router
+
+    tiers = (
+        ModelTier("cheap", 0, 0, 100, 60),
+        ModelTier("pricey", 0, 0, 100, 95),
+    )
+    clock = iter([0.0, 100.0, 100.0, 100.0])
+    calls = []
+
+    def executor(task, tier, recalled, prior):
+        calls.append(tier.name)
+        return "nope"
+
+    kernel = Kernel(
+        memory=MemoryStore(),
+        executors={"cheap": executor, "pricey": executor},
+        router=Router(tiers),
+        max_wall_secs=10.0,
+        clock_fn=lambda: next(clock, 100.0),
+    )
+    run = kernel.run(_kernel_task())
+    assert calls == ["cheap"]
+    assert "wall clock" in run.stopped_reason
