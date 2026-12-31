@@ -86,6 +86,20 @@ def _utcnow() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _is_finite_number(value: object) -> bool:
+    """Finite-number check that huge ints cannot crash.
+
+    math.isfinite(10**400) raises OverflowError instead of
+    returning False; bound ints before the float check.
+    """
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and not (isinstance(value, int) and abs(value) > 10**15)
+        and math.isfinite(value)
+    )
+
+
 def _hash_record(
     timestamp: str,
     entity_id: str,
@@ -282,7 +296,7 @@ def _validate_intent(intent: IntentTransaction) -> None:
         value = getattr(intent, name, None)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(f"Invalid intent: {name} must be a number.")  # noqa: TRY004
-        if not math.isfinite(value):
+        if not _is_finite_number(value):
             raise ValueError(f"Invalid intent: {name} must be finite.")
 
 
@@ -303,9 +317,7 @@ def check_constraints(
     then the physical limit, then the financial limit.
     """
     if not all(
-        isinstance(v, (int, float))
-        and not isinstance(v, bool)
-        and math.isfinite(v)
+        _is_finite_number(v)
         for v in (
             current_capacity, current_cash, delta_capacity, delta_cash
         )
@@ -516,7 +528,7 @@ def register_entity(
             raise ValueError(  # noqa: TRY004
                 f"Invalid entity: {name} must be a number."
             )
-        if not math.isfinite(value):
+        if not _is_finite_number(value):
             raise ValueError(f"Invalid entity: {name} must be finite.")
         if value < 0:
             raise ValueError(f"Invalid entity: {name} must be non-negative.")
@@ -670,10 +682,16 @@ def get_ledger(
     # SQLite LIMIT -1 means unlimited and LIMIT 1.5/None leaks a
     # raw IntegrityError; an empty entity filter silently meant
     # "all". Validate like the API layer does.
-    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
-        raise ValueError("limit must be an int >= 0")
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or not 0 <= limit <= 100_000
+    ):
+        raise ValueError("limit must be an int in [0, 100000]")
     if cursor is not None and (
-        isinstance(cursor, bool) or not isinstance(cursor, int) or cursor < 0
+        isinstance(cursor, bool)
+        or not isinstance(cursor, int)
+        or not 0 <= cursor <= 2**63 - 1
     ):
         raise ValueError("cursor must be an int >= 0 or None")
     if entity_id is not None and (

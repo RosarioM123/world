@@ -573,3 +573,23 @@ def test_engine_finite_deltas_cannot_commit_infinite_state(isolated_db):
         float("nan"), 0, "ACTIVE", 0, 0
     ) is not None
     assert engine.check_constraints(0, 0, "ACTIVE", float("inf"), 0)
+
+
+def test_engine_huge_ints_fail_cleanly(isolated_db):
+    # math.isfinite(10**400) raises OverflowError; a huge ledger
+    # limit/cursor overflowed SQLite INTEGER binding (API 500).
+    from world_engine.core import engine
+
+    with pytest.raises(ValueError):
+        engine.execute_deterministic_transition(
+            engine.IntentTransaction(
+                engine.SEED_ENTITY_ID, "X", 10**400, 0
+            )
+        )
+    with pytest.raises(ValueError):
+        engine.register_entity("big", 10**400, 0)
+    with pytest.raises(ValueError):
+        engine.get_ledger(limit=10**30)
+    with pytest.raises(ValueError):
+        engine.get_ledger(cursor=10**30)
+    assert engine.check_constraints(0, 0, "ACTIVE", 10**400, 0)
