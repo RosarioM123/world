@@ -731,3 +731,36 @@ def test_sdk_import_ledger_rows_validates_before_insert(tmp_path):
         with pytest.raises(ValueError):
             ledger.import_ledger_rows(bad_rows)  # type: ignore[arg-type]
     assert ledger.latest_height == 0
+
+
+def test_api_request_models_are_strict(tmp_path, monkeypatch):
+    # Pydantic lax coercion committed delta_capacity=true as +1.0
+    # and "-5" as -5.0, bypassing the engine's bool check; extra
+    # fields were silently ignored.
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from world_engine.api.main import app
+    from world_engine.core import engine
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "api.db"))
+    base = {
+        "entity_id": engine.SEED_ENTITY_ID,
+        "action": "ALLOCATE",
+        "delta_capacity": 0,
+        "delta_cash": 0,
+    }
+    with TestClient(app) as client:
+        for bad in (
+            {**base, "delta_capacity": True},
+            {**base, "delta_capacity": "-5"},
+            {**base, "surprise": 1},
+        ):
+            r = client.post("/api/v1/intent", json=bad)
+            assert r.status_code == 422, bad
+        r = client.post("/api/v1/intent", json=base)
+        assert r.status_code == 200
+        r = client.post("/api/v1/entities", json={
+            "entity_id": "e1", "capacity": True, "liquidity": 10,
+        })
+        assert r.status_code == 422

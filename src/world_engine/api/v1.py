@@ -9,7 +9,7 @@ import logging
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from world_engine.api.auth import require_api_key
 from world_engine.core.engine import (
@@ -31,6 +31,11 @@ router = APIRouter()
 
 
 class IntentRequest(BaseModel):
+    # Strict: lax coercion committed delta_capacity=true as +1.0
+    # and "-5" as -5.0, bypassing the engine's own bool check;
+    # extra fields were silently ignored.
+    model_config = ConfigDict(strict=True, extra="forbid")
+
     entity_id: str = Field(max_length=64)
     action: str = Field(max_length=128)
     delta_capacity: float
@@ -103,6 +108,8 @@ def trigger_rogue_attack(entity_id: str | None = None) -> dict[str, list[dict]]:
 
 
 class EntityRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
     entity_id: str = Field(max_length=64)
     capacity: float = Field(ge=0)
     liquidity: float = Field(ge=0)
