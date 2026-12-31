@@ -577,6 +577,159 @@ class MemoryStore:
             for r in rows
         ]
 
+    def import_facts(
+        self, records: Sequence[dict[str, object]]
+    ) -> int:
+        """Restore an :meth:`export_facts` dump into an empty store.
+
+        Backup was one-way until now: export existed, restore did
+        not. Both time axes and the supersedes chain are preserved
+        (ids remapped), embeddings are recomputed from text, and a
+        ledger ``remember`` entry is written per fact so the
+        restored store passes :meth:`verify_ledger`. Restore
+        semantics: the target must be empty, so a merge can never
+        create two current beliefs for one (subject, predicate).
+        Validation is all-or-nothing: one malformed record imports
+        nothing. Returns the number of facts imported.
+        """
+        if isinstance(records, (str, bytes)) or not isinstance(
+            records, Sequence
+        ):
+            raise ValueError("records must be a list of fact objects")
+        existing = self._conn.execute(
+            "SELECT COUNT(*) AS n FROM facts"
+        ).fetchone()["n"]
+        if existing:
+            raise ValueError(
+                "import_facts restores into an empty store; "
+                f"this store already holds {existing} facts"
+            )
+        allowed = {
+            "id", "subject", "predicate", "object", "text",
+            "valid_from", "valid_to", "recorded_at",
+            "superseded_at", "supersedes_id",
+        }
+        cleaned: list[dict[str, object]] = []
+        seen_ids: set[int] = set()
+        for i, record in enumerate(records):
+            where = f"records[{i}]"
+            if not isinstance(record, dict):
+                raise ValueError(f"{where} must be a JSON object")
+            unknown = set(record) - allowed
+            if unknown:
+                raise ValueError(
+                    f"{where} has unknown keys "
+                    f"{sorted(unknown, key=str)}"
+                )
+            for label in ("subject", "predicate", "object", "text"):
+                _require_text(f"{where}.{label}", record.get(label))  # type: ignore[arg-type]
+            for label in ("valid_from", "recorded_at"):
+                _require_finite_time(
+                    f"{where}.{label}", record.get(label)  # type: ignore[arg-type]
+                )
+            for label in ("valid_to", "superseded_at"):
+                if record.get(label) is not None:
+                    _require_finite_time(
+                        f"{where}.{label}", record[label]  # type: ignore[arg-type]
+                    )
+            if (
+                record.get("valid_to") is not None
+                and record["valid_to"] <= record["valid_from"]  # type: ignore[operator]
+            ):
+                raise ValueError(
+                    f"{where}.valid_to must be after valid_from"
+                )
+            if (
+                record.get("superseded_at") is not None
+                and record["superseded_at"] < record["recorded_at"]  # type: ignore[operator]
+            ):
+                raise ValueError(
+                    f"{where}.superseded_at is before recorded_at"
+                )
+            old_id = record.get("id")
+            if old_id is not None:
+                if isinstance(old_id, bool) or not isinstance(
+                    old_id, int
+                ):
+                    raise ValueError(f"{where}.id must be an int")
+                if old_id in seen_ids:
+                    raise ValueError(f"duplicate fact id {old_id}")
+                seen_ids.add(old_id)
+            supersedes = record.get("supersedes_id")
+            if supersedes is not None and (
+                isinstance(supersedes, bool)
+                or not isinstance(supersedes, int)
+                or supersedes not in seen_ids
+                or supersedes == old_id
+            ):
+                # Export order is recorded order, so a superseded
+                # fact always precedes its successor; anything else
+                # is a dangling or forward reference.
+                raise ValueError(
+                    f"{where}.supersedes_id {supersedes!r} does not "
+                    "reference an earlier record"
+                )
+            cleaned.append(record)
+        id_map: dict[int, int] = {}
+        with self._conn:  # one transaction: all facts or none
+            for record in cleaned:
+                packed, scale = quantize_embedding(
+                    self._embedder.embed(record["text"])  # type: ignore[arg-type]
+                )
+                supersedes = record.get("supersedes_id")
+                new_supersedes = (
+                    id_map[supersedes]  # type: ignore[index]
+                    if supersedes is not None
+                    else None
+                )
+                cur = self._conn.execute(
+                    "INSERT INTO facts(subject, predicate, object,"
+                    " text, valid_from, valid_to, recorded_at,"
+                    " superseded_at, supersedes_id, embedding,"
+                    " embedding_scale)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        record["subject"], record["predicate"],
+                        record["object"], record["text"],
+                        record["valid_from"], record.get("valid_to"),
+                        record["recorded_at"],
+                        record.get("superseded_at"), new_supersedes,
+                        packed, scale,
+                    ),
+                )
+                fact_id = int(cur.lastrowid or 0)
+                if record.get("id") is not None:
+                    id_map[record["id"]] = fact_id  # type: ignore[index]
+                self._conn.execute(
+                    "INSERT INTO facts_fts(rowid, text, subject,"
+                    " predicate) VALUES (?, ?, ?, ?)",
+                    (
+                        fact_id, record["text"], record["subject"],
+                        record["predicate"],
+                    ),
+                )
+                self._append_ledger(
+                    "remember",
+                    {
+                        "fact_id": fact_id,
+                        "subject": record["subject"],
+                        "predicate": record["predicate"],
+                        "object": record["object"],
+                        "text_hash": hashlib.sha256(
+                            record["text"].encode("utf-8")  # type: ignore[union-attr]
+                        ).hexdigest(),
+                        "embedding_hash": hashlib.sha256(
+                            packed
+                        ).hexdigest(),
+                        "embedding_scale": scale,
+                        "valid_from": record["valid_from"],
+                        "valid_to": record.get("valid_to"),
+                        "recorded_at": record["recorded_at"],
+                        "supersedes_id": new_supersedes,
+                    },
+                )
+        return len(cleaned)
+
     def _get(self, fact_id: int) -> Fact:
         row = self._conn.execute(
             "SELECT * FROM facts WHERE id=?", (fact_id,)

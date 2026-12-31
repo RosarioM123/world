@@ -34,3 +34,40 @@ def test_verify_ledger_malformed_payloads_return_false_not_crash():
         store = MemoryStore()
         _plant_ledger(store, event, payload)
         assert store.verify_ledger() is False, (event, payload)
+
+
+def _seeded_store() -> MemoryStore:
+    clock = iter([100.0, 100.0, 200.0, 200.0, 300.0, 300.0, 400.0, 400.0])
+    store = MemoryStore(now_fn=lambda: next(clock, 500.0))
+    store.remember("rosario", "city", "nyc", "Rosario lives in NYC")
+    store.remember("rosario", "city", "boston", "Rosario moved to Boston")
+    store.remember("world", "status", "alpha", "World is alpha software")
+    store.retract("world", "status")
+    return store
+
+
+def test_import_facts_round_trips_export_with_history():
+    source = _seeded_store()
+    dump = source.export_facts()
+    restored = MemoryStore()
+    assert restored.import_facts(dump) == len(dump) == 3
+    assert restored.verify_ledger() is True
+    history = restored.history("rosario", "city")
+    assert [f.object for f in history] == ["nyc", "boston"]
+    assert history[1].supersedes_id == history[0].id
+    assert history[0].superseded_at == history[1].recorded_at
+    # Retracted belief stays retracted; past belief still answerable.
+    assert restored.current("world", "status") is None
+    assert restored.belief_at(
+        "rosario", "city", as_of_valid=150.0, as_of_recorded=150.0
+    ).object == "nyc"
+    assert restored.recall("Boston")[0].fact.object == "boston"
+
+
+def test_import_facts_refuses_non_empty_store():
+    import pytest
+
+    restored = MemoryStore()
+    restored.remember("a", "b", "c", "already here")
+    with pytest.raises(ValueError, match="empty store"):
+        restored.import_facts(_seeded_store().export_facts())
