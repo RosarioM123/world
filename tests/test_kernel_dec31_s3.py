@@ -627,3 +627,22 @@ def test_sdk_import_preserves_entity_locks(isolated_db, tmp_path):
     assert ledger.get_entity("node2")["status"] == "LOCKED"
     verdict = ledger.intent("node2", "X", deltas=(-1, 0))
     assert verdict["status"] == "REJECTED"
+
+
+def test_transcript_items_rejected_while_locked_are_not_lost(isolated_db):
+    # The dedup hash was recorded regardless of verdict: items
+    # rejected while the knowledge entity was locked were
+    # skipped as duplicates forever after unlocking.
+    from world_engine.core import engine
+    from world_engine.ingestion import transcript as transcript_mod
+
+    text = "Alice: Decision: we will ship the new gateway in Q3.\n"
+    transcript_mod.ensure_knowledge_entity()
+    engine.lock_entity(transcript_mod.ENTITY_ID)
+    first = transcript_mod.import_transcript(text)
+    assert first["rejected"] == 1 and first["committed"] == 0
+    engine.unlock_entity(transcript_mod.ENTITY_ID)
+    second = transcript_mod.import_transcript(text)
+    assert second["committed"] == 1
+    third = transcript_mod.import_transcript(text)
+    assert third["skipped_duplicate"] == 1

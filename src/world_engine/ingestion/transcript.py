@@ -377,7 +377,12 @@ def import_transcript(
             # Shares this connection: the transition joins the import's
             # transaction instead of committing on its own.
             outcome = execute_deterministic_transition(intent, conn=conn)
-            _record_import(digest, source, item, note, conn=conn)
+            if outcome["status"] == "COMMITTED":
+                # Only committed items earn a dedup record: an
+                # item rejected while the knowledge entity was
+                # locked must land on a later import, not be
+                # skipped as a duplicate forever.
+                _record_import(digest, source, item, note, conn=conn)
             result["statuses"].append(outcome["status"])
             if outcome["status"] == "COMMITTED":
                 result["committed"] += 1
