@@ -31,3 +31,23 @@ def test_task_profile_rejects_bool_numbers():
     ):
         with pytest.raises(ValueError):
             TaskProfile(**kwargs)  # type: ignore[arg-type]
+
+
+def test_spec_canonicalizes_identity_fields():
+    from world.contracts import LockedSpec, TestContract
+
+    spec = LockedSpec(
+        " s1 ", " Title ", (" req ",),
+        (TestContract(" a ", " check "),),
+    )
+    assert spec.spec_id == "s1"
+    assert spec.title == "Title"
+    assert spec.requirements == ("req",)
+    assert spec.acceptance_tests[0].name == "a"
+    with pytest.raises(ValueError, match="unique"):
+        LockedSpec(
+            "s", "t", ("r",),
+            (TestContract(" a", "c1"), TestContract("a ", "c2")),
+        )
+    with pytest.raises(ValueError, match="unique"):
+        LockedSpec("s", "t", (" r", "r "), (TestContract("a", "c"),))

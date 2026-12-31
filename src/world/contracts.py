@@ -29,6 +29,10 @@ class TestContract:
             raise ValueError("acceptance test name must not be empty")
         if not isinstance(self.check, str) or not self.check.strip():
             raise ValueError("acceptance test check must not be empty")
+        # " a" and "a " are one test identity, not two tests whose
+        # results dict keys differ only by padding.
+        object.__setattr__(self, "name", self.name.strip())
+        object.__setattr__(self, "check", self.check.strip())
 
 
 @dataclass(frozen=True)
@@ -59,7 +63,12 @@ class LockedSpec:
             raise ValueError(
                 "acceptance_tests must be a sequence of TestContract"
             )
-        object.__setattr__(self, "requirements", tuple(self.requirements))
+        object.__setattr__(self, "spec_id", self.spec_id.strip())
+        object.__setattr__(self, "title", self.title.strip())
+        object.__setattr__(
+            self, "requirements",
+            tuple(req.strip() for req in self.requirements),
+        )
         object.__setattr__(
             self, "acceptance_tests", tuple(self.acceptance_tests)
         )
