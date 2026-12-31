@@ -532,3 +532,23 @@ def test_build_prompt_flattens_spec_field_newlines():
     assert lines[-1] == (
         "Reply with only the deliverable that satisfies the spec."
     )
+
+
+def test_engine_rejects_reserved_action_names(isolated_db):
+    # A normal intent with action REGISTER_ENTITY committed, then
+    # replay_ledger() crashed with KeyError (it dispatches on the
+    # free-text action); LOCK_ENTITY replayed as a lock the live
+    # state never had. Reserved names are engine-only.
+    from world_engine.core import engine
+
+    for action in ("REGISTER_ENTITY", "LOCK_ENTITY", "UNLOCK_ENTITY",
+                   " LOCK_ENTITY "):
+        with pytest.raises(ValueError):
+            engine.execute_deterministic_transition(
+                engine.IntentTransaction(
+                    engine.SEED_ENTITY_ID, action, 0, 0
+                )
+            )
+    report = engine.replay_ledger()
+    assert report["chain_ok"] is True
+    assert report["divergences"] == []

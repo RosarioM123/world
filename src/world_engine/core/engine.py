@@ -56,6 +56,12 @@ INTENT_KIND_INTERNAL = "INTERNAL_STATE"
 INTENT_KIND_EXTERNAL = "EXTERNAL_EFFECT"
 INTENT_KINDS = frozenset({INTENT_KIND_INTERNAL, INTENT_KIND_EXTERNAL})
 
+# Ledger-event actions the engine writes itself; user intents may
+# not claim them (replay dispatches on the action name).
+RESERVED_ACTIONS = frozenset(
+    {"REGISTER_ENTITY", "LOCK_ENTITY", "UNLOCK_ENTITY"}
+)
+
 
 def _db_path() -> str:
     """Resolve the database file. WORLD_DB_PATH overrides the default so
@@ -250,6 +256,14 @@ def _validate_intent(intent: IntentTransaction) -> None:
         raise ValueError("Invalid intent: entity_id must be a non-empty string.")
     if not isinstance(intent.action, str) or not intent.action:
         raise ValueError("Invalid intent: action must be a non-empty string.")
+    if intent.action.strip() in RESERVED_ACTIONS:
+        # Replay dispatches on the action name: a user intent
+        # called REGISTER_ENTITY committed, then replay crashed
+        # (or LOCK_ENTITY replayed as a lock live state lacked).
+        raise ValueError(
+            f"Invalid intent: action {intent.action.strip()!r} is "
+            "reserved for engine ledger events."
+        )
     if not isinstance(intent.note, str):
         raise ValueError("Invalid intent: note must be a string.")  # noqa: TRY004
     if intent.actor is not None and (
