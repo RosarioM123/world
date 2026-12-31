@@ -477,3 +477,29 @@ def test_cli_memory_recall_scope_flags(tmp_path, capsys):
     ]) == 0
     hits = json.loads(capsys.readouterr().out)
     assert [h["subject"] for h in hits] == ["world"]
+
+
+def test_escalation_bench_measures_ladder_savings():
+    # The kernel's core claim (cheap tiers first, escalate on
+    # contract failure) had no measured number behind it.
+    import importlib.util
+    from pathlib import Path
+
+    tool = (
+        Path(__file__).resolve().parents[1]
+        / "tools" / "bench_kernel_escalation.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "bench_kernel_escalation", tool
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    result = module.bench(tasks=100)
+    # A few tasks exceed even frontier capability; the ladder
+    # accepts exactly what frontier-first would.
+    assert result["accepted"] >= 95
+    assert result["ladder_est_cost"] < result["frontier_first_est_cost"]
+    assert result["savings_pct"] > 50
+    assert result["mean_attempts"] >= 1.0
+    # Deterministic: same numbers on a second run.
+    assert module.bench(tasks=100) == result
