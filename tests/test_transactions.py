@@ -580,3 +580,17 @@ def test_history_timestamps_must_be_monotonic(world):
     )
     with pytest.raises(tx.TransactionError, match="nondecreasing"):
         tx.begin_execution(world, "t", actor="a")
+
+
+def test_reconcile_all_malformed_needs_review_is_unknown(world):
+    tx.propose(world, "t", "pay", {}, actor="a")
+    tx.authorize(world, "t", actor="a")
+    tx.begin_execution(world, "t", actor="a")
+    tx.flag_for_review(world, "t", actor="a", reason="crash")
+    _tamper(
+        world,
+        lambda doc: doc["transactions"]["t"].update(history="abc"),
+    )
+    report = tx.reconcile_all(world, lambda k: None, actor="a")
+    assert report["unknown"] == ["t"]
+    assert report["skipped"] == []

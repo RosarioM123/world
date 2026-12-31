@@ -1728,6 +1728,15 @@ def reconcile_all(
             report["unknown"].append(str(key))
             continue
         tx_id = str(record["tx_id"])
+        if record.get("status") in (EXECUTING, NEEDS_REVIEW):
+            try:
+                _validate_record(record, tx_id)
+            except TransactionError:
+                # Malformed in-flight record: unknown, not skipped.
+                # _unknown_outcome returns False for corrupted
+                # history, so it was silently skipped before.
+                report["unknown"].append(tx_id)
+                continue
         if record.get("status") != EXECUTING and not _unknown_outcome(record):
             report["skipped"].append(tx_id)
             continue
