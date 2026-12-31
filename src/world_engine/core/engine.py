@@ -302,6 +302,23 @@ def check_constraints(
     one function. Check order is fixed and deterministic: node lock first,
     then the physical limit, then the financial limit.
     """
+    if not all(
+        isinstance(v, (int, float))
+        and not isinstance(v, bool)
+        and math.isfinite(v)
+        for v in (
+            current_capacity, current_cash, delta_capacity, delta_cash
+        )
+    ):
+        # NaN comparisons are all False, so NaN read as "allowed".
+        return "Constraint Violation: amounts must be finite numbers."
+    if not (
+        math.isfinite(current_capacity + delta_capacity)
+        and math.isfinite(current_cash + delta_cash)
+    ):
+        # Finite deltas can still sum to inf (1e308 + 1e308),
+        # which committed infinite state and a non-JSON payload.
+        return "Constraint Violation: resulting state must be finite."
     if status == "LOCKED":
         return "Node is locked due to active macro shock wave."
     if current_capacity + delta_capacity < 0:

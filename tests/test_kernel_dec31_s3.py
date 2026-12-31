@@ -552,3 +552,24 @@ def test_engine_rejects_reserved_action_names(isolated_db):
     report = engine.replay_ledger()
     assert report["chain_ok"] is True
     assert report["divergences"] == []
+
+
+def test_engine_finite_deltas_cannot_commit_infinite_state(isolated_db):
+    # Deltas were finite-checked, targets were not: 1e308 + 1e308
+    # committed inf state, the ledger payload carried the
+    # non-JSON token Infinity, and the API serialized it as null.
+    from world_engine.core import engine
+
+    engine.register_entity("huge", 1e308, 1e308)
+    result = engine.execute_deterministic_transition(
+        engine.IntentTransaction("huge", "GROW", 1e308, 1e308)
+    )
+    assert result["status"] == "REJECTED"
+    entity = engine.get_entity("huge")
+    assert entity["capacity"] == 1e308
+    # check_constraints itself: NaN comparisons are all False, so
+    # NaN used to read as "allowed".
+    assert engine.check_constraints(
+        float("nan"), 0, "ACTIVE", 0, 0
+    ) is not None
+    assert engine.check_constraints(0, 0, "ACTIVE", float("inf"), 0)
