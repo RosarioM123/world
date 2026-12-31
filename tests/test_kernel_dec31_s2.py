@@ -720,3 +720,29 @@ def test_dependency_graph_rejects_cross_section_id_collision():
         dependency_graph(state)
     # Typed queries still answer on the same state.
     assert impact_of_evidence(state, "x1")["claims"] == []
+
+
+def test_local_model_spec_and_injection_validation(tmp_path):
+    import pytest
+
+    from world.local_models import (
+        ModelSpec,
+        OnnxEmbedder,
+        ensure_model_files,
+    )
+
+    for kwargs in (
+        {"name": 123, "repo": "a/b"},
+        {"name": None, "repo": "a/b"},
+        {"name": "x", "repo": b"a/b"},
+    ):
+        with pytest.raises(ValueError, match="ModelSpec"):
+            ModelSpec(**kwargs)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="spec"):
+        OnnxEmbedder(spec=None)
+    with pytest.raises(ValueError, match="together"):
+        OnnxEmbedder(session=object())
+    with pytest.raises(ValueError, match="cache_dir"):
+        ensure_model_files(
+            ModelSpec(name="x", repo="a/b"), cache_dir=123  # type: ignore[arg-type]
+        )

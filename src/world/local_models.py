@@ -63,6 +63,8 @@ class ModelSpec:
             ("onnx_path", self.onnx_path),
             ("tokenizer_path", self.tokenizer_path),
         ):
+            if not isinstance(value, str):
+                raise ValueError(f"ModelSpec.{label} must be a string")
             if not value.strip():
                 raise ValueError(f"ModelSpec.{label} must not be empty")
             parts = value.replace("\\", "/").split("/")
@@ -192,7 +194,13 @@ def ensure_model_files(
     spec: ModelSpec, cache_dir: Path | None = None
 ) -> tuple[Path, Path]:
     """Return (onnx_path, tokenizer_path), downloading if needed."""
-    base = (cache_dir or model_cache_dir()) / spec.name
+    if not isinstance(spec, ModelSpec):
+        raise ValueError("spec must be a ModelSpec")
+    if cache_dir is not None and not isinstance(cache_dir, (str, Path)):
+        raise ValueError("cache_dir must be a path or None")
+    base = (
+        Path(cache_dir).expanduser() if cache_dir else model_cache_dir()
+    ) / spec.name
     onnx = _download(spec.onnx_url, base / "model_quantized.onnx")
     tokenizer = _download(spec.tokenizer_url, base / "tokenizer.json")
     return onnx, tokenizer
@@ -274,8 +282,24 @@ class _OnnxModel:
             or max_length <= 0
         ):
             raise ValueError("max_length must be a positive int")
+        if not isinstance(spec, ModelSpec):
+            raise ValueError("spec must be a ModelSpec")
+        if cache_dir is not None and not isinstance(
+            cache_dir, (str, Path)
+        ):
+            raise ValueError("cache_dir must be a path or None")
+        if (session is None) != (tokenizer is None):
+            # Partial injection was silently discarded and a real
+            # download attempted instead.
+            raise ValueError(
+                "session and tokenizer must be injected together"
+            )
         self.spec = spec
-        self._cache_dir = cache_dir
+        self._cache_dir = (
+            Path(cache_dir).expanduser()
+            if cache_dir is not None
+            else None
+        )
         self._session = session
         self._tokenizer = tokenizer
         self._max_length = max_length
