@@ -569,3 +569,14 @@ def test_bogus_reason_fields_are_malformed(world):
         review_reason={"evil": 1}, abort_reason=123))
     with pytest.raises(tx.TransactionError, match="reason"):
         tx.commit(world, "t", actor="a")
+
+
+def test_history_timestamps_must_be_monotonic(world):
+    tx.propose(world, "t", "pay", {}, actor="a")
+    tx.authorize(world, "t", actor="a")
+    _tamper(
+        world,
+        lambda doc: doc["transactions"]["t"]["history"][1].update(at=0),
+    )
+    with pytest.raises(tx.TransactionError, match="nondecreasing"):
+        tx.begin_execution(world, "t", actor="a")

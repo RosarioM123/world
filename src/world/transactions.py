@@ -59,6 +59,7 @@ import time
 import unicodedata
 import uuid
 from collections.abc import Callable
+from itertools import pairwise
 from typing import Any
 
 from .actors import ActorRegistry, Permission
@@ -583,6 +584,14 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
             ):
                 problems.append(f"history entry {index} at is malformed")
             previous_to = to_status
+        ats = [entry.get("at") for entry in history]
+        if all(
+            isinstance(at, (int, float)) and not isinstance(at, bool)
+            for at in ats
+        ) and any(b < a for a, b in pairwise(ats)):
+            # Time-travel history: recovery ordering trusts these
+            # stamps, and no lived lifecycle writes them backwards.
+            problems.append("history timestamps must be nondecreasing")
         if history[0].get("actor") != record.get("actor"):
             # The record actor is the proposer approval separation
             # is checked against. Renaming it while history keeps
