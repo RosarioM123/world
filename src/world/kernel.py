@@ -195,14 +195,21 @@ def build_prompt(
     prior_failures: tuple[Attempt, ...],
 ) -> str:
     """The builder prompt: locked spec, memory, and what already failed."""
+
+    def flat(text: str) -> str:
+        # Spec fields are author text, but a newline in one must
+        # not forge prompt structure (a competing final
+        # instruction at line start), same as recalled memory.
+        return " ".join(text.split())
+
     lines = [
-        f"Task: {task.spec.title}",
+        f"Task: {flat(task.spec.title)}",
         f"Spec hash (locked, do not change the spec): {task.spec.content_hash}",
         "Requirements:",
-        *[f"- {req}" for req in task.spec.requirements],
+        *[f"- {flat(req)}" for req in task.spec.requirements],
         "Acceptance tests that must pass:",
         *[
-            f"- {test.name}: {test.check}"
+            f"- {flat(test.name)}: {flat(test.check)}"
             for test in task.spec.acceptance_tests
         ],
     ]
