@@ -63,7 +63,7 @@ named and fixed at the source).
 **License:** MIT. **Not deployed, not production-ready, no external
 users.**
 
-**Tests:** 2736 passing, 0 failing (full suite run locally
+**Tests:** 2789 passing, 0 failing (full suite run locally
 2026-12-30, Python 3.12.3, 10 skipped; before that 2620 passing
 2026-12-13; the Day 30 10:00 ramp session added 46 tests (receipt store, sagas, freshness, crash recovery, batch reconciliation, attempt caps, audit history). The Day 30 07:00 session added 13
 tests pinning non-string key rejection (parametrized key types
