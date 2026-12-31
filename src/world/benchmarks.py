@@ -773,6 +773,11 @@ def sign_flip_permutation_p(
     monte_carlo_resamples = plain_mc
     if not diffs:
         return 1.0
+    # Canonical order: the same pairs shuffled are the same
+    # evidence, but Monte Carlo sign assignment followed list
+    # order, so a shuffled report quoted a different p-value at
+    # the same seed (bootstrap already sorts for this reason).
+    diffs.sort()
     observed = abs(sum(diffs))
     # Compare sums, not means: the divisor n is common to every
     # assignment. The small epsilon keeps float summation order

@@ -50,3 +50,23 @@ def test_lying_confidence_and_z_use_stored_value():
     assert wilson_interval(5, 10, z=LyingFloat(1.96, 0.001)) == wilson_interval(
         5, 10, z=1.96
     )
+
+
+def test_sign_flip_p_is_order_invariant():
+    # Monte Carlo sign assignment followed list order, so the same
+    # pairs shuffled quoted a different p at the same seed.
+    import random
+
+    from world.benchmarks import sign_flip_permutation_p
+
+    rng = random.Random(7)
+    a = [rng.random() for _ in range(40)]
+    b = [max(0.0, min(1.0, x + rng.uniform(-0.1, 0.1))) for x in a]
+    pairs = list(zip(a, b, strict=True))
+    rng.shuffle(pairs)
+    p1 = sign_flip_permutation_p(a, b, seed=3, monte_carlo_resamples=5000)
+    p2 = sign_flip_permutation_p(
+        [x for x, _ in pairs], [y for _, y in pairs],
+        seed=3, monte_carlo_resamples=5000,
+    )
+    assert p1 == p2
