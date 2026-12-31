@@ -53,11 +53,19 @@ Models download once (no account or key) into
 `$WORLD_MODEL_CACHE` or `~/.cache/world/models`, then run offline.
 The core stays dependency-free; `local` is an opt-in extra.
 
-## Measured recall (2026-12-30)
+## Measured recall
 
-`tools/bench_kernel_recall.py`: 10 stored facts, 10 paraphrase
-queries written to avoid the facts' keywords. Small sample, a smoke
-benchmark, not a leaderboard number.
+`tools/bench_kernel_recall.py`: paraphrase queries written to
+avoid the facts' keywords. Small sample, a smoke benchmark, not a
+leaderboard number.
+
+2026-12-31, expanded set (30 stored facts, 30 queries), hash
+embedder only (no downloads): recall@1 0.20, recall@3 0.33,
+recall@5 0.47, MRR 0.28, about 2.2ms/query. The hash embedder is
+a deterministic stand-in, not a semantic model; these numbers are
+the floor the local stack has to beat.
+
+2026-12-30, original set (10 facts, 10 queries):
 
 | stack | recall@1 | recall@3 |
 |---|---|---|
