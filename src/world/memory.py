@@ -963,6 +963,8 @@ class MemoryStore:
         embedding: Sequence[float] | None = None,
         reranker: Reranker | None = None,
         candidate_pool: int = 50,
+        subject: str | None = None,
+        predicate: str | None = None,
     ) -> list[RecallHit]:
         """FTS5 + vector candidates, RRF fusion, then rerank."""
         if not isinstance(query, str):
@@ -1014,9 +1016,15 @@ class MemoryStore:
         _require_finite_time("now", now)
         as_of_valid = now if as_of_valid is None else as_of_valid
         as_of_recorded = now if as_of_recorded is None else as_of_recorded
+        if subject is not None:
+            subject = _canonical_id("subject", subject)
+        if predicate is not None:
+            predicate = _canonical_id("predicate", predicate)
         visible = {
             row["id"]: row
             for row in self._visible(as_of_valid, as_of_recorded)
+            if (subject is None or row["subject"] == subject)
+            and (predicate is None or row["predicate"] == predicate)
         }
         if not visible:
             return []

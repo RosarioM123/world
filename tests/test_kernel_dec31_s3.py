@@ -431,3 +431,18 @@ def test_free_executors_ollama_flag_values():
         assert free_executors_from_env({"WORLD_USE_OLLAMA": off}) == {}
     executors = free_executors_from_env({"WORLD_USE_OLLAMA": "yes"})
     assert "free-small" in executors
+
+
+def test_recall_subject_predicate_filter():
+    # Recall ranked across the whole store; an agent asking
+    # about one entity got other entities' facts in its prompt
+    # context with no way to scope the search.
+    store = MemoryStore()
+    store.remember("rosario", "city", "nyc", "alpha city note")
+    store.remember("world", "status", "alpha", "alpha status note")
+    store.remember("world", "plan", "beta", "alpha plan note")
+    hits = store.recall("alpha", subject="world")
+    assert {h.fact.subject for h in hits} == {"world"}
+    hits = store.recall("alpha", subject=" world ", predicate="plan")
+    assert [h.fact.predicate for h in hits] == ["plan"]
+    assert store.recall("alpha", subject="nobody") == []
