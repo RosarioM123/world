@@ -28,6 +28,7 @@ import threading
 import unicodedata
 from dataclasses import dataclass, field
 from enum import Enum
+from types import MappingProxyType
 from typing import Any, cast
 
 from . import ed25519
@@ -63,14 +64,16 @@ class Role(Enum):
     ADMIN = "admin"
 
 
-ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
+# MappingProxyType: an exported mutable dict let any import
+# grant every viewer full permissions process-wide.
+ROLE_PERMISSIONS = MappingProxyType({
     Role.VIEWER: frozenset({Permission.READ}),
     Role.CONTRIBUTOR: frozenset({Permission.READ, Permission.PROPOSE}),
     Role.APPROVER: frozenset({Permission.READ, Permission.APPROVE}),
     Role.EXECUTOR: frozenset({Permission.READ, Permission.EXECUTE}),
     Role.VERIFIER: frozenset({Permission.READ, Permission.VERIFY}),
     Role.ADMIN: frozenset(Permission),
-}
+})
 
 
 class PermissionDenied(Exception):

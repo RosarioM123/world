@@ -789,3 +789,13 @@ def test_lying_str_subclass_cannot_shred_other_fields(tmp_path):
     receipts = world.redact_field(EvilEq("secret"), b"K" * 32)
     assert len(receipts) == 1
     assert world.blame(EvilEq("zzz")) is None
+
+
+def test_role_permissions_is_immutable():
+    # ROLE_PERMISSIONS was an exported mutable dict: any import
+    # could grant every viewer full permissions process-wide.
+    from world import actors
+    from world.actors import Permission, Role
+
+    with pytest.raises(TypeError):
+        actors.ROLE_PERMISSIONS[Role.VIEWER] = frozenset(Permission)  # type: ignore[index]
