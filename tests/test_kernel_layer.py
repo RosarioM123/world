@@ -604,3 +604,20 @@ def test_router_free_tiers_at_zero_latency_weight_pick_smallest():
     )
     decision = Router(tiers).route(TaskProfile(latency_weight=0.0))
     assert decision.tier.name == "free-small"
+
+
+def test_vacuous_spec_rejected_at_construction_and_from_dict():
+    with pytest.raises(ValueError, match="requirement"):
+        LockedSpec("s", "t", (), (TestContract("a", "c"),))
+    with pytest.raises(ValueError, match="acceptance test"):
+        LockedSpec("s", "t", ("r",), ())
+    with pytest.raises(ValueError, match="unique"):
+        LockedSpec(
+            "s", "t", ("r",),
+            (TestContract("a", "c1"), TestContract("a", "c2")),
+        )
+    with pytest.raises(ValueError):
+        LockedSpec.from_dict({
+            "spec_id": "s", "title": "t", "requirements": [],
+            "acceptance_tests": [], "content_hash": "0" * 64,
+        })

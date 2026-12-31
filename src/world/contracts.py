@@ -67,6 +67,16 @@ class LockedSpec:
             raise ValueError("requirements must not be blank")
         if len(set(self.requirements)) != len(self.requirements):
             raise ValueError("requirements must be unique")
+        # Non-empty at construction, not only in lock(): a vacuous
+        # spec built directly (or via from_dict) with its computed
+        # hash supplied passed both gates proving nothing.
+        if not self.requirements:
+            raise ValueError("a spec needs at least one requirement")
+        if not self.acceptance_tests:
+            raise ValueError("a spec needs at least one acceptance test")
+        names = [t.name for t in self.acceptance_tests]
+        if len(set(names)) != len(names):
+            raise ValueError("acceptance test names must be unique")
 
     def canonical(self) -> str:
         return json.dumps(
