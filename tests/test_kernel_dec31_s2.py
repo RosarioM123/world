@@ -535,3 +535,62 @@ def test_executor_base_url_validation():
         base_url="http://localhost:11434/v1/", model="m"
     )
     assert ok.base_url == "http://localhost:11434/v1"
+
+
+def test_executor_finish_reason_variants_and_empty_content(monkeypatch):
+    import http.client
+
+    import pytest
+
+    from world.kernel import FREE_TIERS, OpenAICompatibleExecutor
+
+    def fake_opener(body=None, exc=None):
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, size=-1):
+                if exc is not None:
+                    raise exc
+                return json.dumps(body).encode()
+
+        return lambda *h: type(
+            "Opener", (),
+            {"open": staticmethod(lambda req, timeout=None: Resp())},
+        )()
+
+    executor = OpenAICompatibleExecutor(
+        base_url="http://localhost:11434/v1", model="m"
+    )
+    for finish in ("max_tokens", "error", "Length", " LENGTH "):
+        monkeypatch.setattr(
+            "world.kernel.urllib.request.build_opener",
+            fake_opener({"choices": [{
+                "message": {"content": "half"},
+                "finish_reason": finish,
+            }]}),
+        )
+        with pytest.raises(RuntimeError, match="stopped early"):
+            executor(_kernel_task(), FREE_TIERS[0], [], ())
+    monkeypatch.setattr(
+        "world.kernel.urllib.request.build_opener",
+        fake_opener({"choices": [{
+            "message": {"content": "  "}, "finish_reason": "stop",
+        }]}),
+    )
+    with pytest.raises(RuntimeError, match="no text content"):
+        executor(_kernel_task(), FREE_TIERS[0], [], ())
+    monkeypatch.setattr(
+        "world.kernel.urllib.request.build_opener",
+        fake_opener(exc=http.client.IncompleteRead(b"partial")),
+    )
+    with pytest.raises(RuntimeError, match="cannot reach"):
+        executor(_kernel_task(), FREE_TIERS[0], [], ())
+    with pytest.raises(ValueError, match="api_key"):
+        OpenAICompatibleExecutor(
+            base_url="http://localhost:11434/v1", model="m",
+            api_key="key\U0001f511",
+        )

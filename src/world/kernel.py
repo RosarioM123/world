@@ -24,6 +24,7 @@ interface if a key is ever supplied; nothing here requires one.
 
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import os
@@ -314,11 +315,13 @@ class OpenAICompatibleExecutor:
         if api_key is not None:
             api_key = api_key.strip() or None
             if api_key is not None and any(
-                c.isspace() or ord(c) < 0x20 for c in api_key
+                c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F
+                or ord(c) > 0xFF
+                for c in api_key
             ):
                 # A padded env key ("  key\n") used to go out
                 # verbatim in the Authorization header.
-                raise ValueError("api_key must not contain whitespace")
+                raise ValueError("api_key must be header-safe (no whitespace/control/non-latin-1)")
         self._api_key = api_key
         self.timeout_secs = timeout_secs
         self.temperature = temperature
@@ -375,7 +378,10 @@ class OpenAICompatibleExecutor:
                 f"{self.model} at {self.base_url} returned "
                 f"HTTP {exc.code}: {detail}"
             ) from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (
+            urllib.error.URLError, TimeoutError, OSError,
+            http.client.HTTPException,
+        ) as exc:
             # Connection refused (Ollama not running), DNS, socket
             # timeout: one readable error type for retry/escalation.
             raise RuntimeError(
@@ -395,7 +401,9 @@ class OpenAICompatibleExecutor:
                 f"{str(body)[:500]}"
             ) from exc
         finish = choice.get("finish_reason") if isinstance(choice, dict) else None
-        if finish in ("length", "content_filter"):
+        if isinstance(finish, str) and finish.strip().lower() in (
+            "length", "max_tokens", "content_filter", "error",
+        ):
             # A truncated/filtered deliverable handed to the
             # contract as if complete wastes escalation, or worse
             # passes lenient tests with half an answer.
@@ -403,7 +411,7 @@ class OpenAICompatibleExecutor:
                 f"chat response from {self.model} stopped early "
                 f"(finish_reason={finish})"
             )
-        if not isinstance(content, str):
+        if not isinstance(content, str) or not content.strip():
             # Tool-call responses carry content=None; str(None) would
             # hand the builder the literal text "None".
             raise RuntimeError(  # noqa: TRY004 - provider shape error
