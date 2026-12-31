@@ -144,3 +144,18 @@ def test_saga_step_actor_must_match_saga_actor(world):
                  _allow_reserved={"sagas"})
     with pytest.raises(sagas.SagaError, match="actor"):
         sagas.saga_status(world, "sg")
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda r: r.update(created_at=-5),
+    lambda r: r.pop("created_at"),
+    lambda r: r.pop("compensating"),
+])
+def test_saga_record_requires_created_at_and_compensating(world, mutate):
+    sagas.create_saga(world, "sg", _steps(), actor="alice")
+    doc, version = world.read()
+    mutate(doc["sagas"]["sg"])
+    world.update(doc, actor="mallory", expected_version=version,
+                 _allow_reserved={"sagas"})
+    with pytest.raises(sagas.SagaError, match="malformed"):
+        sagas.get_saga(world, "sg")

@@ -384,15 +384,16 @@ def _validate_saga_record(record: Any, saga_id: str) -> dict[str, Any]:
         _require_canonical(record.get("actor"), "actor")
     except ValueError:
         problems.append("actor must be a canonical string")
-    if "compensating" in record and not isinstance(record["compensating"], bool):
+    if not isinstance(record.get("compensating"), bool):
         problems.append("compensating must be a bool")
     created = record.get("created_at")
-    if created is not None and (
+    if (
         isinstance(created, bool)
         or not isinstance(created, (int, float))
         or (isinstance(created, float) and not math.isfinite(created))
+        or created < 0
     ):
-        problems.append("created_at must be a finite number")
+        problems.append("created_at must be a finite nonnegative number")
     steps = record.get("steps")
     if not isinstance(steps, list) or not steps:
         problems.append("steps must be a non-empty list")
