@@ -444,3 +444,44 @@ def test_embedder_rejects_bad_output_shapes_and_nonfinite():
         tokenizer=Tok(),
     )
     assert len(good.embed_batch(iter(["a", "b"]))) == 2
+
+
+def test_reranker_rejects_wrong_shaped_logits():
+    import pytest
+
+    np = pytest.importorskip("numpy")
+    from world.local_models import OnnxReranker
+
+    class Tok:
+        def encode(self, text, pair=None):
+            class Enc:
+                ids = [1, 2]
+                attention_mask = [1, 1]
+                type_ids = [0, 0]
+            return Enc()
+
+    class Session:
+        def __init__(self, out):
+            self.out = out
+
+        def get_inputs(self):
+            class I:
+                name = "input_ids"
+            return [I()]
+
+        def run(self, _o, _f):
+            return [self.out]
+
+    for out in (
+        np.array([[10.0], [0.0], [0.0], [0.0]]),  # 4 rows, 2 passages
+        np.zeros((2, 2, 2)),
+        np.zeros((2, 0)),
+        np.zeros((1, 1)),
+    ):
+        reranker = OnnxReranker(session=Session(out), tokenizer=Tok())
+        with pytest.raises(ValueError, match="logits shape"):
+            reranker.score("q", ["a", "b"])
+    good = OnnxReranker(
+        session=Session(np.array([1.0, 2.0])), tokenizer=Tok()
+    )
+    assert good.score("q", iter(["a", "b"])) == [1.0, 2.0]

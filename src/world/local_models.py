@@ -407,6 +407,7 @@ class OnnxReranker(_OnnxModel):
             raise TypeError("query must be a string")
         if isinstance(passages, (str, bytes)):
             raise TypeError("score takes a list of passages, not one str")
+        passages = list(passages)  # materialize generators once
         if any(not isinstance(p, str) for p in passages):
             raise TypeError("every passage to score must be a string")
         if not passages:
@@ -414,11 +415,24 @@ class OnnxReranker(_OnnxModel):
         np, _, _ = self._load()
         outputs = self._run([(query, passage) for passage in passages])
         logits = np.asarray(outputs[0], dtype=np.float64)
-        if logits.ndim == 2 and logits.shape[1] > 1:
+        if logits.ndim == 1:
+            logits = logits.reshape(-1, 1)
+        if (
+            logits.ndim != 2
+            or logits.shape[0] != len(passages)
+            or logits.shape[1] == 0
+        ):
+            # reshape() invented scores from wrong-shaped logits
+            # (4 rows for 2 passages scored rows 0 and 2 silently).
+            raise ValueError(
+                f"reranker logits shape {logits.shape} does not "
+                f"match {len(passages)} passages"
+            )
+        if logits.shape[1] > 1:
             # Two-label head: score is the positive-class logit gap.
             scores = logits[:, 1] - logits[:, 0]
         else:
-            scores = logits.reshape(len(passages), -1)[:, 0]
+            scores = logits[:, 0]
         result = [float(s) for s in scores]
         if any(not math.isfinite(s) for s in result):
             # NaN logits sort arbitrarily; recall would present a
@@ -427,6 +441,7 @@ class OnnxReranker(_OnnxModel):
         return result
 
     def __call__(self, query: str, hits: list[RecallHit]) -> list[int]:
+        hits = list(hits)
         if not hits:
             return []
         scores = self.score(query, [hit.fact.text for hit in hits])
