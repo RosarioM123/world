@@ -438,6 +438,18 @@ class LocalLedger:
         ``cursor`` is an exclusive upper bound on transaction_id: only
         rows older than the cursor are returned.
         """
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+            raise ValueError("limit must be an int >= 0")
+        if cursor is not None and (
+            isinstance(cursor, bool)
+            or not isinstance(cursor, int)
+            or cursor < 0
+        ):
+            raise ValueError("cursor must be an int >= 0 or None")
+        if entity_id is not None and (
+            not isinstance(entity_id, str) or not entity_id
+        ):
+            raise ValueError("entity_id must be a non-empty string or None")
         query = "SELECT * FROM state_ledger"
         params: list = []
         clauses = []

@@ -291,3 +291,13 @@ def test_api_rogue_attack_with_entity_id(api_client):
 def test_engine_get_ledger_rejects_bad_pagination(isolated_db, kwargs):
     with pytest.raises(ValueError):
         get_ledger(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"limit": -1}, {"limit": 1.5}, {"cursor": True}, {"entity_id": ""}],
+)
+def test_sdk_get_ledger_rejects_bad_pagination(tmp_path, kwargs):
+    ledger = LocalLedger(tmp_path / "sdk.db")
+    with pytest.raises(ValueError):
+        ledger.get_ledger(**kwargs)
