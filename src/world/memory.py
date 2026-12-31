@@ -877,6 +877,7 @@ class MemoryStore:
         subject = _canonical_id("subject", subject)
         predicate = _canonical_id("predicate", predicate)
         now = self._now()
+        _require_finite_time("now", now)
         row = self._conn.execute(
             "SELECT * FROM facts WHERE subject=? AND predicate=?"
             " AND superseded_at IS NULL"
@@ -986,6 +987,7 @@ class MemoryStore:
         # returning fewer hits than asked for.
         candidate_pool = max(candidate_pool, limit)
         now = self._now()
+        _require_finite_time("now", now)
         as_of_valid = now if as_of_valid is None else as_of_valid
         as_of_recorded = now if as_of_recorded is None else as_of_recorded
         visible = {

@@ -141,3 +141,15 @@ def test_embedding_dim_is_capped():
     with pytest.raises(ValueError):
         quantize_embedding([1.0], dim=10**7)
     assert HashEmbedder(dim=4096).dim == 4096
+
+
+def test_non_finite_clock_fails_reads_loudly():
+    # A NaN clock made current() return None and recall() return
+    # [] for facts that exist: silent amnesia instead of an error.
+    store = MemoryStore()
+    store.remember("a", "p", "o", "hello world text")
+    store._now = lambda: float("nan")  # type: ignore[method-assign]
+    with pytest.raises(ValueError):
+        store.current("a", "p")
+    with pytest.raises(ValueError):
+        store.recall("hello")
