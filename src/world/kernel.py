@@ -303,12 +303,22 @@ class OpenAICompatibleExecutor:
                 f"at {self.base_url}"
             ) from exc
         try:
-            content = body["choices"][0]["message"]["content"]
+            choice = body["choices"][0]
+            content = choice["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
             raise RuntimeError(
                 f"unexpected chat response shape from {self.model}: "
                 f"{str(body)[:500]}"
             ) from exc
+        finish = choice.get("finish_reason") if isinstance(choice, dict) else None
+        if finish in ("length", "content_filter"):
+            # A truncated/filtered deliverable handed to the
+            # contract as if complete wastes escalation, or worse
+            # passes lenient tests with half an answer.
+            raise RuntimeError(
+                f"chat response from {self.model} stopped early "
+                f"(finish_reason={finish})"
+            )
         if not isinstance(content, str):
             # Tool-call responses carry content=None; str(None) would
             # hand the builder the literal text "None".

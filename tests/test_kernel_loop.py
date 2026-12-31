@@ -582,3 +582,34 @@ def test_free_executor_env_keys_are_stripped():
             base_url="http://localhost:11434/v1", model="m",
             api_key="two words",
         )
+
+
+@pytest.mark.parametrize("finish", ["length", "content_filter"])
+def test_openai_executor_rejects_truncated_completion(monkeypatch, finish):
+    from world.kernel import OpenAICompatibleExecutor
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, size=-1):
+            return json.dumps({"choices": [{
+                "message": {"content": "partial"},
+                "finish_reason": finish,
+            }]}).encode()
+
+    monkeypatch.setattr(
+        "world.kernel.urllib.request.build_opener",
+        lambda *handlers: type(
+            "Opener", (), {"open": staticmethod(
+                lambda request, timeout=None: FakeResponse())}
+        )(),
+    )
+    executor = OpenAICompatibleExecutor(
+        base_url="http://localhost:11434/v1", model="m"
+    )
+    with pytest.raises(RuntimeError, match="stopped early"):
+        executor(_task(), FREE_TIERS[0], [], ())
