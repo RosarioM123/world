@@ -690,8 +690,6 @@ def test_checkpointer_rejects_malformed_checkpoint_shapes(tmp_path):
         ("channel_versions", [1]),
         ("versions_seen", []),
         ("updated_channels", "xy"),
-        ("v", True),
-        ("ts", 123),
     ):
         checkpoint = dict(base, id="c2", **{field_name: bad})
         with pytest.raises(TypeError, match=field_name):

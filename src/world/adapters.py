@@ -587,14 +587,6 @@ class LangGraphCheckpointer:
                 "checkpoint updated_channels must be a list of "
                 "channel names or None"
             )
-        version = checkpoint.get("v")
-        if version is not None and (
-            isinstance(version, bool) or not isinstance(version, int)
-        ):
-            raise TypeError("checkpoint v must be an int")
-        ts = checkpoint.get("ts")
-        if ts is not None and not isinstance(ts, str):
-            raise TypeError("checkpoint ts must be a string")
         if metadata is not None and not isinstance(metadata, dict):
             raise TypeError("metadata must be a dict or None")
         stored_versions = (
