@@ -334,3 +334,19 @@ def test_kernel_constructor_validates_wiring():
     with pytest.raises(ValueError):
         Kernel(memory=MemoryStore(), executors={},
                reranker="lexical")  # type: ignore[arg-type]
+
+
+def test_attempt_results_are_immutable():
+    # Attempt is frozen but its results dict was not: recorded
+    # history could be rewritten in place after the run, and the
+    # caller's dict aliased the attempt's.
+    from world.kernel import Attempt
+
+    results = {"t1": True}
+    attempt = Attempt(tier="t", output="o", results=results,
+                      accepted=True, reasons=["ok"], latency_ms=1.0)  # type: ignore[arg-type]
+    results["t1"] = False
+    assert attempt.results["t1"] is True
+    with pytest.raises(TypeError):
+        attempt.results["t1"] = False  # type: ignore[index]
+    assert attempt.reasons == ("ok",)

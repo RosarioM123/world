@@ -33,6 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
+from types import MappingProxyType
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -93,6 +94,14 @@ class Attempt:
     # Routed estimate for this tier at the task profile (0 on free
     # tiers); an estimate, not a provider bill.
     est_cost: float = 0.0
+
+    def __post_init__(self) -> None:
+        # Frozen dataclass, mutable dict: recorded history could
+        # be rewritten in place, and the caller's dict aliased it.
+        object.__setattr__(
+            self, "results", MappingProxyType(dict(self.results))
+        )
+        object.__setattr__(self, "reasons", tuple(self.reasons))
 
 
 @dataclass(frozen=True)
