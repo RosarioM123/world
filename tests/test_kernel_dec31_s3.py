@@ -231,3 +231,30 @@ def test_cli_memory_retract(tmp_path, capsys):
         "memory", "retract", "--db", str(missing), "world", "status",
     ]) == 1
     assert not missing.exists()
+
+
+def test_cli_memory_belief_at(tmp_path, capsys):
+    # belief_at() is the bitemporal headline query ("what did we
+    # believe last Tuesday about March?") but had no CLI surface.
+    from world.cli import main
+
+    db = tmp_path / "m.db"
+    store = MemoryStore(db, now_fn=lambda: 100.0)
+    store.remember("rosario", "city", "nyc", "Rosario lives in NYC",
+                   valid_from=0.0)
+    store.close()
+    store = MemoryStore(db, now_fn=lambda: 200.0)
+    store.remember("rosario", "city", "boston", "Rosario in Boston",
+                   valid_from=150.0)
+    store.close()
+    assert main([
+        "memory", "belief-at", "--db", str(db), "rosario", "city",
+        "--as-of-recorded", "150", "--as-of-valid", "50",
+    ]) == 0
+    assert json.loads(capsys.readouterr().out)["object"] == "nyc"
+    assert main([
+        "memory", "belief-at", "--db", str(db), "rosario", "city",
+    ]) == 0
+    # Defaults are now/now on the real clock: both facts are in
+    # the past, so the latest belief wins.
+    assert json.loads(capsys.readouterr().out)["object"] == "boston"

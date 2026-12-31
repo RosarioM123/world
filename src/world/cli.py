@@ -475,6 +475,19 @@ def cmd_memory_retract(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_memory_belief_at(args: argparse.Namespace) -> int:
+    """The bitemporal query: believed then, about then."""
+    with closing(_memory_store(args)) as store:
+        fact = store.belief_at(
+            args.subject,
+            args.predicate,
+            as_of_valid=args.as_of_valid,
+            as_of_recorded=args.as_of_recorded,
+        )
+    _print_json(_fact_json(fact) if fact is not None else None)
+    return 0
+
+
 def cmd_memory_import(args: argparse.Namespace) -> int:
     """Restore an export dump into a new/empty memory store."""
     from .memory import MemoryStore
@@ -1767,6 +1780,18 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("subject")
     m.add_argument("predicate")
     m.set_defaults(func=cmd_memory_retract)
+    m = mem.add_parser(
+        "belief-at",
+        help="belief at a point on both time axes as JSON",
+    )
+    m.add_argument("--db", required=True, help="memory store SQLite file")
+    m.add_argument("subject")
+    m.add_argument("predicate")
+    m.add_argument("--as-of-valid", type=float, default=None,
+                   help="valid-time point (epoch seconds, default now)")
+    m.add_argument("--as-of-recorded", type=float, default=None,
+                   help="recorded-time point (epoch seconds, default now)")
+    m.set_defaults(func=cmd_memory_belief_at)
     m = mem.add_parser(
         "import", help="restore an export dump into a new/empty store"
     )
