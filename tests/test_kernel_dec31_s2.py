@@ -354,3 +354,25 @@ def test_invisible_and_nfd_identities_canonicalize():
         ))
     with pytest.raises(ValueError, match="empty"):
         TestContract("\u200b", "x")
+
+
+def test_padded_entity_ids_are_rejected():
+    import pytest
+
+    from world.freshness import evidence_freshness
+    from world.handoff import AgentState, Claim, Evidence, validate_state
+
+    state = AgentState(
+        objective="o",
+        evidence=[Evidence("x", id="e1"), Evidence("y", id=" e1 ")],
+        claims=[Claim("c", id="c1", evidence_ids=["e1"])],
+    )
+    with pytest.raises(ValueError, match="whitespace"):
+        validate_state(state)
+    with pytest.raises(ValueError, match="whitespace"):
+        evidence_freshness(state)
+    ok = AgentState(
+        objective="o", evidence=[Evidence("x", id="e1")],
+        claims=[Claim("c", id="c1", evidence_ids=["e1"])],
+    )
+    validate_state(ok)

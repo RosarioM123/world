@@ -1043,6 +1043,26 @@ def validate_state(state: AgentState) -> None:
             if link in seen_links:
                 raise ValueError(f"{owner} carries duplicate link {link!r}")
             seen_links.add(link)
+    # Padded ids (" e1 ") are a second identity that bypasses every
+    # duplicate-id guard below while reading as the same id; reject
+    # them in every section rather than canonicalizing silently.
+    for section, items in (
+        ("decision", state.decisions),
+        ("evidence", state.evidence),
+        ("assumption", state.assumptions),
+        ("source", state.sources),
+        ("claim", state.claims),
+        ("artifact", state.artifacts),
+        ("verification", state.verifications),
+        ("task", state.tasks),
+    ):
+        for item in items:
+            item_id = getattr(item, "id", "")
+            if item_id and item_id != item_id.strip():
+                raise ValueError(
+                    f"{section} id {item_id!r} has surrounding "
+                    "whitespace"
+                )
     decision_ids: set[str] = set()
     for d in state.decisions:
         if d.id:

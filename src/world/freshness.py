@@ -64,6 +64,11 @@ def evidence_freshness(
     seen_ids: set[str] = set()
     for item in state.evidence:
         if item.id:
+            if item.id != item.id.strip():
+                raise ValueError(
+                    f"evidence id {item.id!r} has surrounding "
+                    "whitespace"
+                )
             if item.id in seen_ids:
                 raise ValueError(
                     f"duplicate evidence id {item.id!r}: freshness by id "
