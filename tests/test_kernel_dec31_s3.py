@@ -153,3 +153,25 @@ def test_non_finite_clock_fails_reads_loudly():
         store.current("a", "p")
     with pytest.raises(ValueError):
         store.recall("hello")
+
+
+def test_current_beliefs_lists_what_the_store_believes():
+    # subjects() maps the store and current() reads one key, but
+    # "show me everything believed now" (optionally per subject)
+    # had no API; export_facts dumps superseded history too.
+    clock = iter([100.0, 100.0, 200.0, 200.0, 300.0, 300.0])
+    store = MemoryStore(now_fn=lambda: next(clock, 400.0))
+    store.remember("rosario", "city", "nyc", "Rosario lives in NYC")
+    store.remember("rosario", "city", "boston", "Rosario in Boston")
+    store.remember("world", "status", "alpha", "World is alpha")
+    store.remember("world", "plan", "later", "World plan",
+                   valid_from=10_000.0)
+    beliefs = store.current_beliefs()
+    assert [(f.subject, f.predicate, f.object) for f in beliefs] == [
+        ("rosario", "city", "boston"),
+        ("world", "status", "alpha"),
+    ]
+    assert [f.predicate for f in store.current_beliefs(" rosario ")] == [
+        "city"
+    ]
+    assert store.current_beliefs("nobody") == []

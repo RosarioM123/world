@@ -887,6 +887,30 @@ class MemoryStore:
         ).fetchone()
         return _row_to_fact(row) if row else None
 
+    def current_beliefs(
+        self, subject: str | None = None
+    ) -> list[Fact]:
+        """Every belief held now and true now, optionally one subject.
+
+        The read side of subjects(): what the store currently
+        believes, without superseded history or future-valid facts
+        (same visibility rule as current()). Sorted by belief key.
+        """
+        now = self._now()
+        _require_finite_time("now", now)
+        sql = (
+            "SELECT * FROM facts WHERE superseded_at IS NULL"
+            " AND valid_from <= ?"
+            " AND (valid_to IS NULL OR valid_to > ?)"
+        )
+        params: list[object] = [now, now]
+        if subject is not None:
+            sql += " AND subject=?"
+            params.append(_canonical_id("subject", subject))
+        sql += " ORDER BY subject, predicate, id"
+        rows = self._conn.execute(sql, params).fetchall()
+        return [_row_to_fact(row) for row in rows]
+
     def history(self, subject: str, predicate: str) -> list[Fact]:
         """Every version of a belief, oldest first, superseded included."""
         subject = _canonical_id("subject", subject)
