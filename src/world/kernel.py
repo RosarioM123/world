@@ -516,10 +516,16 @@ def free_executors_from_env(
         small = small or "llama-3.1-8b-instant"
         mid = mid or "llama-3.3-70b-versatile"
         frontier = frontier or mid
+    ollama_flag = (_clean("WORLD_USE_OLLAMA") or "").lower()
+    if ollama_flag not in (
+        "", "1", "true", "yes", "on", "0", "false", "no", "off",
+    ):
+        # "maybe" used to mean "nothing configured" silently.
+        raise ValueError(
+            "WORLD_USE_OLLAMA must be 1/true/yes/on or 0/false/no/off"
+        )
     if not base_url and (
-        _clean("OLLAMA_HOST")
-        or (_clean("WORLD_USE_OLLAMA") or "").lower()
-        in ("1", "true", "yes", "on")
+        _clean("OLLAMA_HOST") or ollama_flag in ("1", "true", "yes", "on")
     ):
         host = _clean("OLLAMA_HOST") or "http://localhost:11434"
         if "://" not in host:

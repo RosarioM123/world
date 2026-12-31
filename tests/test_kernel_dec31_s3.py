@@ -417,3 +417,17 @@ def test_kernel_recall_limit_is_configurable():
         Kernel(memory=store, executors={}, recall_limit=0)
     with pytest.raises(ValueError):
         Kernel(memory=store, executors={}, recall_limit=True)
+
+
+def test_free_executors_ollama_flag_values():
+    # WORLD_USE_OLLAMA=maybe silently meant "nothing configured",
+    # surfacing later as the generic no-executor error; explicit
+    # false values must stay a clean opt-out.
+    from world.kernel import free_executors_from_env
+
+    with pytest.raises(ValueError):
+        free_executors_from_env({"WORLD_USE_OLLAMA": "maybe"})
+    for off in ("0", "false", "no", "off", ""):
+        assert free_executors_from_env({"WORLD_USE_OLLAMA": off}) == {}
+    executors = free_executors_from_env({"WORLD_USE_OLLAMA": "yes"})
+    assert "free-small" in executors
