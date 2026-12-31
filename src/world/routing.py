@@ -17,6 +17,20 @@ import math
 from dataclasses import dataclass, field
 
 
+
+def _is_finite_number(value: object) -> bool:
+    """Finite int/float, bool excluded, huge ints rejected cleanly.
+
+    math.isfinite(10**400) raises OverflowError converting to
+    float, so a huge int crashed validation instead of failing it.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
 @dataclass(frozen=True)
 class ModelTier:
     """One routable model. Capability is a 0-100 caller-scored scale."""
@@ -39,18 +53,10 @@ class ModelTier:
             ("cost_per_1k_output", self.cost_per_1k_output),
             ("p50_latency_ms", self.p50_latency_ms),
         ):
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not math.isfinite(value)
-                or value < 0
-            ):
+            if not _is_finite_number(value) or value < 0:
                 raise ValueError(f"{label} must be finite and >= 0")
-        if (
-            isinstance(self.capability, bool)
-            or not isinstance(self.capability, (int, float))
-            or not math.isfinite(self.capability)
-            or not 0 <= self.capability <= 100
+        if not _is_finite_number(self.capability) or not (
+            0 <= self.capability <= 100
         ):
             raise ValueError("capability must be in [0, 100]")
         if isinstance(self.max_context_tokens, bool) or (
@@ -70,6 +76,10 @@ class ModelTier:
                 )
             if value < 0:
                 raise ValueError("token counts must be >= 0")
+            if value > 10**15:
+                # Beyond any real context window; also keeps the
+                # float cost math from OverflowError on huge ints.
+                raise ValueError(f"{label} is implausibly large")
         return (
             input_tokens / 1000 * self.cost_per_1k_input
             + output_tokens / 1000 * self.cost_per_1k_output
@@ -89,11 +99,8 @@ class TaskProfile:
     latency_weight: float = 0.35
 
     def __post_init__(self) -> None:
-        if (
-            isinstance(self.min_capability, bool)
-            or not isinstance(self.min_capability, (int, float))
-            or not math.isfinite(self.min_capability)
-            or not 0 <= self.min_capability <= 100
+        if not _is_finite_number(self.min_capability) or not (
+            0 <= self.min_capability <= 100
         ):
             raise ValueError("min_capability must be in [0, 100]")
         for label, value in (
@@ -107,17 +114,11 @@ class TaskProfile:
             ("max_cost", self.max_cost),
         ):
             if cap is not None and (
-                isinstance(cap, bool)
-                or not isinstance(cap, (int, float))
-                or not math.isfinite(cap)
-                or cap < 0
+                not _is_finite_number(cap) or cap < 0
             ):
                 raise ValueError(f"{label} must be finite and >= 0")
-        if (
-            isinstance(self.latency_weight, bool)
-            or not isinstance(self.latency_weight, (int, float))
-            or not math.isfinite(self.latency_weight)
-            or not 0.0 <= self.latency_weight <= 1.0
+        if not _is_finite_number(self.latency_weight) or not (
+            0.0 <= self.latency_weight <= 1.0
         ):
             raise ValueError("latency_weight must be in [0, 1]")
 

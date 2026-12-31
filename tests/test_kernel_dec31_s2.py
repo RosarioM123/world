@@ -272,3 +272,21 @@ def test_router_rejects_infinite_estimated_cost():
     assert rows["inf-tier"]["eligible"] is False
     assert "overflow" in rows["inf-tier"]["rejection"]
     assert [t.name for t in router.escalation_ladder(task)] == ["cheap"]
+
+
+def test_routing_huge_ints_raise_value_error_not_overflow():
+    import pytest
+
+    from world.routing import ModelTier, TaskProfile
+
+    huge = 10**400
+    for make in (
+        lambda: ModelTier("a", huge, 0, 0, 50),
+        lambda: ModelTier("a", 0, 0, 0, huge),
+        lambda: TaskProfile(min_capability=huge),
+        lambda: TaskProfile(max_cost=huge),
+        lambda: TaskProfile(latency_weight=huge),
+        lambda: ModelTier("a", 1, 1, 0, 50).estimate_cost(huge, 0),
+    ):
+        with pytest.raises(ValueError):
+            make()
