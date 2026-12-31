@@ -246,7 +246,7 @@ class OpenAICompatibleExecutor:
         recalled: list[RecallHit],
         prior_failures: tuple[Attempt, ...],
     ) -> str:
-        payload = {
+        payload: dict[str, Any] = {
             "model": self.model,
             "temperature": self.temperature,
             "messages": [
@@ -260,6 +260,10 @@ class OpenAICompatibleExecutor:
                 },
             ],
         }
+        if task.profile.est_output_tokens > 0:
+            # Bound generation to the routed estimate instead of
+            # letting a free endpoint run to its own default cap.
+            payload["max_tokens"] = task.profile.est_output_tokens
         headers = {"Content-Type": "application/json"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"

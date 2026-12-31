@@ -202,6 +202,7 @@ def test_openai_compatible_executor_parses_response(monkeypatch):
     assert out == "done"
     assert captured["url"].endswith("/v1/chat/completions")
     assert captured["body"]["model"] == "llama3.2:3b"
+    assert captured["body"]["max_tokens"] == 500
 
 
 def test_kernel_refuses_tampered_locked_spec(tmp_path):
