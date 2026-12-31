@@ -35,6 +35,7 @@ from typing import Any
 from world_engine.core.engine import (
     INTENT_KIND_INTERNAL,
     INTENT_KINDS,
+    RESERVED_ACTIONS,
     SEED_CAPACITY,
     SEED_ENTITY_ID,
     SEED_LIQUIDITY,
@@ -128,7 +129,9 @@ def _as_float(value: Any, name: str) -> float:
         raise ValueError(  # noqa: TRY004
             f"Invalid intent: {name} must be a number."
         )
-    if not math.isfinite(value):
+    if (isinstance(value, int) and abs(value) > 10**15) or not (
+        math.isfinite(value)
+    ):
         raise ValueError(f"Invalid intent: {name} must be finite.")
     return float(value)
 
@@ -249,6 +252,11 @@ class LocalLedger:
             raise ValueError("Invalid intent: entity_id must be a non-empty string.")
         if not isinstance(action, str) or not action:
             raise ValueError("Invalid intent: action must be a non-empty string.")
+        if action.strip() in RESERVED_ACTIONS:
+            raise ValueError(
+                f"Invalid intent: action {action.strip()!r} is "
+                "reserved for engine ledger events."
+            )
         if not isinstance(note, str):
             raise ValueError(  # noqa: TRY004
                 "Invalid intent: note must be a string."

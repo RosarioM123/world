@@ -661,3 +661,17 @@ def test_cli_memory_import_malformed_record_leaves_no_db(tmp_path, capsys):
         "memory", "import", "--db", str(db), "--file", str(bad),
     ]) == 1
     assert not db.exists()
+
+
+def test_sdk_intent_reserved_actions_and_huge_ints(tmp_path):
+    # SDK parity with the engine: reserved action names corrupt
+    # replay the same way locally, and huge-int deltas crashed
+    # _as_float with OverflowError.
+    from world_sdk.ledger import LocalLedger
+
+    ledger = LocalLedger(tmp_path / "sdk.db")
+    for action in ("REGISTER_ENTITY", "LOCK_ENTITY"):
+        with pytest.raises(ValueError):
+            ledger.intent("node_rotterdam_hub", action, deltas=(0, 0))
+    with pytest.raises(ValueError):
+        ledger.intent("node_rotterdam_hub", "X", deltas=(10**400, 0))
