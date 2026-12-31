@@ -411,6 +411,12 @@ def thesis_challenge_report(state: AgentState) -> dict[str, Any]:
     _by_unique_id(state.decisions, "decision")
     _by_unique_id(state.assumptions, "assumption")
     _by_unique_id(state.tasks, "task")
+    # Sources/claims/verifications/artifacts were exempt: duplicate
+    # source or claim ids produced a clean-looking empty report.
+    _by_unique_id(state.sources, "source")
+    _by_unique_id(state.claims, "claim")
+    _by_unique_id(state.verifications, "verification")
+    _by_unique_id(state.artifacts, "artifact")
     return {
         "unsupported_decisions": [
             {

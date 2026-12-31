@@ -376,3 +376,28 @@ def test_padded_entity_ids_are_rejected():
         claims=[Claim("c", id="c1", evidence_ids=["e1"])],
     )
     validate_state(ok)
+
+
+def test_duplicate_source_and_claim_ids_are_rejected_in_reports():
+    import pytest
+
+    from world.freshness import reverification_triggers
+    from world.handoff import AgentState, Claim, Decision, Evidence, Source
+    from world.research import thesis_challenge_report
+
+    dup_sources = AgentState(
+        objective="o",
+        sources=[Source("r", id="s1"), Source("r2", id="s1")],
+        evidence=[Evidence("s", id="e1", source_id="s1")],
+        decisions=[Decision("d", id="d1", status="accepted",
+                            evidence_ids=["e1"])],
+    )
+    with pytest.raises(ValueError, match="duplicate source"):
+        thesis_challenge_report(dup_sources)
+    with pytest.raises(ValueError, match="duplicate source"):
+        reverification_triggers(dup_sources)
+    dup_claims = AgentState(
+        objective="o", claims=[Claim("a", id="c1"), Claim("b", id="c1")]
+    )
+    with pytest.raises(ValueError, match="duplicate claim"):
+        thesis_challenge_report(dup_claims)

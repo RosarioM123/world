@@ -145,6 +145,7 @@ def reverification_triggers(
         ("claim", state.claims),
         ("decision", state.decisions),
         ("assumption", state.assumptions),
+        ("source", state.sources),
     ):
         seen_subject_ids: set[str] = set()
         for item in items:
