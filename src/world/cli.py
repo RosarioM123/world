@@ -410,6 +410,33 @@ def cmd_memory_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_memory_subjects(args: argparse.Namespace) -> int:
+    with closing(_memory_store(args)) as store:
+        _print_json(store.subjects())
+    return 0
+
+
+def cmd_memory_import(args: argparse.Namespace) -> int:
+    """Restore an export dump into a new/empty memory store."""
+    from .memory import MemoryStore
+
+    data = _parse_json(
+        _read_input(args.file, max_bytes=args.max_input_bytes)
+    )
+    if not isinstance(data, list):
+        raise ValueError("memory import file must be a JSON array")
+    path = Path(args.db).expanduser()
+    # Parse first, create second: a malformed dump must not leave a
+    # fresh empty .db behind that looks like a successful restore.
+    with closing(MemoryStore(path)) as store:
+        count = store.import_facts(data)
+        ok = store.verify_ledger()
+    if not ok:
+        raise ValueError("imported store failed ledger verification")
+    _print_json({"imported": count, "db": str(path)})
+    return 0
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     w = _world(args, must_exist=True)
     report = w.verify_report()
@@ -1640,6 +1667,18 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--db", required=True, help="memory store SQLite file")
     m.add_argument("--subject", default=None)
     m.set_defaults(func=cmd_memory_export)
+    m = mem.add_parser(
+        "subjects", help="subjects with fact/current counts as JSON"
+    )
+    m.add_argument("--db", required=True, help="memory store SQLite file")
+    m.set_defaults(func=cmd_memory_subjects)
+    m = mem.add_parser(
+        "import", help="restore an export dump into a new/empty store"
+    )
+    m.add_argument("--db", required=True, help="memory store SQLite file")
+    m.add_argument("--file", required=True,
+                   help="export JSON file ('-' for stdin)")
+    m.set_defaults(func=cmd_memory_import)
 
     s = sub.add_parser("serve", help="serve the world over HTTP")
     s.add_argument("name")

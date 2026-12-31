@@ -109,3 +109,33 @@ def test_subjects_maps_the_store():
          "predicates": ["status"]},
     ]
     assert MemoryStore().subjects() == []
+
+
+def test_cli_memory_import_subjects_round_trip(tmp_path, capsys):
+    from world.cli import main
+
+    source = _seeded_store()
+    dump_file = tmp_path / "dump.json"
+    dump_file.write_text(json.dumps(source.export_facts()))
+    db = tmp_path / "restored.db"
+    assert main([
+        "memory", "import", "--db", str(db), "--file", str(dump_file),
+    ]) == 0
+    assert json.loads(capsys.readouterr().out)["imported"] == 3
+    assert main(["memory", "verify", "--db", str(db)]) == 0
+    capsys.readouterr()
+    assert main(["memory", "subjects", "--db", str(db)]) == 0
+    subjects = json.loads(capsys.readouterr().out)
+    assert [s["subject"] for s in subjects] == ["rosario", "world"]
+    # Re-import into the now-populated store is refused, not merged.
+    assert main([
+        "memory", "import", "--db", str(db), "--file", str(dump_file),
+    ]) == 1
+    # Malformed dump: clean error, no .db left behind.
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"not": "a list"}')
+    fresh = tmp_path / "fresh.db"
+    assert main([
+        "memory", "import", "--db", str(fresh), "--file", str(bad),
+    ]) == 1
+    assert not fresh.exists()
