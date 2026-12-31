@@ -406,6 +406,7 @@ class MemoryStore:
         ):
             _require_text(label, value)
         now = self._now()
+        _require_finite_time("now", now)
         valid_from = now if valid_from is None else valid_from
         _require_finite_time("valid_from", valid_from)
         if valid_to is not None:
@@ -486,6 +487,7 @@ class MemoryStore:
         _require_text("subject", subject)
         _require_text("predicate", predicate)
         now = self._now()
+        _require_finite_time("now", now)
         with self._conn:
             row = self._conn.execute(
                 "SELECT id FROM facts WHERE subject=? AND predicate=?"

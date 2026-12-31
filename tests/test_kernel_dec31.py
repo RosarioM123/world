@@ -207,3 +207,14 @@ def test_memory_export_facts_json_ready_history():
     assert exported[0]["superseded_at"] is not None
     assert exported[1]["supersedes_id"] == exported[0]["id"]
     assert store.export_facts(subject="missing") == []
+
+
+def test_memory_rejects_nonfinite_clock():
+    from world.memory import MemoryStore
+
+    store = MemoryStore(now_fn=lambda: float("nan"))
+    with pytest.raises(ValueError, match="now"):
+        store.remember("s", "p", "o", "text", valid_from=0.0)
+    store2 = MemoryStore(now_fn=lambda: float("inf"))
+    with pytest.raises(ValueError, match="now"):
+        store2.retract("s", "p")
