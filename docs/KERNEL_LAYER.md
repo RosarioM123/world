@@ -120,13 +120,23 @@ the floor the local stack has to beat.
   escalation by cumulative estimated cost and wall clock, recording
   `stopped_reason` on the run; `plan()` shows per-tier budget fit.
   `Router.explain()` scores or rejects every tier for debugging a
-  route. `MemoryStore.stats()` / `subjects()` / `export_facts()`
-  give the store shape and a JSON audit dump, and
-  `import_facts()` restores a dump into an empty store with both
-  time axes and the supersedes chain intact. CLI:
-  `world memory stats|verify|recall|export|subjects|history|current
-  --db <file>` (read commands never create a store) and
+  route. `Kernel(recall_limit=...)` sets recall depth;
+  `KernelRun.summary()` is the one-line log form of a run.
+  `MemoryStore.stats()` / `subjects()` / `current_beliefs()` /
+  `export_facts()` give the store shape, current beliefs, and a
+  JSON audit dump, and `import_facts()` restores a dump into an
+  empty store with both time axes and the supersedes chain
+  intact (inconsistent chains are rejected). Recall can scope to
+  one `subject=`/`predicate=`. CLI:
+  `world memory stats|verify|recall|export|subjects|history|current|beliefs|belief-at|retract
+  --db <file>` (read commands never create a store),
+  `world memory remember --db <file> <subject> <predicate> <object> <text>`
+  (creates the store if needed), and
   `world memory import --db <new-file> --file dump.json`.
+  `tools/bench_kernel_escalation.py` measures the ladder against
+  frontier-first on deterministic simulated tasks (200 tasks:
+  198 accepted, mean 1.475 attempts, est. cost 81.6% below
+  frontier-first at illustrative tier prices).
 
 ## Honest limits
 
@@ -144,7 +154,8 @@ the floor the local stack has to beat.
 
 `tests/test_kernel_layer.py`, `tests/test_kernel_loop.py`,
 `tests/test_local_models.py`, `tests/test_kernel_bench.py`,
-`tests/test_kernel_dec31.py`, `tests/test_kernel_dec31_s2.py`: routing
+`tests/test_kernel_dec31.py`, `tests/test_kernel_dec31_s2.py`,
+`tests/test_kernel_dec31_s3.py`: routing
 selection/caps/ladder and input validation, spec-hash tamper
 detection and serialization, red/green gate, supersession,
 retraction, and bitemporal recall/history, ledger tamper detection
