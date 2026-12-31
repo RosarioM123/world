@@ -345,3 +345,29 @@ def test_build_prompt_delimits_untrusted_memory_and_truncates():
     assert "untrusted" in prompt.lower()
     assert "[truncated]" in prompt
     assert "x" * 5000 not in prompt
+
+
+def test_kernel_plan_is_side_effect_free_dry_run():
+    from world.contracts import LockedSpec, TestContract
+    from world.kernel import Kernel, KernelTask
+    from world.memory import MemoryStore
+
+    memory = MemoryStore()
+    memory.remember("s", "p", "o", "prior fact")
+    calls = []
+    kernel = Kernel(
+        memory=memory,
+        executors={
+            "free-small": lambda *a: calls.append(1) or "x",
+            "free-mid": lambda *a: "y",
+        },
+    )
+    spec = LockedSpec("s1", "t", ("r",), (TestContract("a", "c"),))
+    plan = kernel.plan(KernelTask(
+        spec=spec, check=lambda out: {"a": False},
+    ))
+    assert plan["ladder"] == ["free-small", "free-mid"]
+    assert plan["est_cost_if_all_tiers_run"] == 0.0
+    assert plan["spec_locked"] is False
+    assert calls == []
+    assert memory.stats()["facts"] == 1

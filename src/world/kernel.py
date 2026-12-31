@@ -543,6 +543,44 @@ class Kernel:
             return output, None, retry, latency
         raise AssertionError("unreachable")  # pragma: no cover
 
+    def plan(self, task: KernelTask) -> dict[str, Any]:
+        """Dry-run: the escalation ladder and its cost, no side effects.
+
+        Nothing executes, nothing is recalled or recorded, and an
+        unlocked spec stays unlocked. Operators can price a run
+        (paid tiers included) before committing to it.
+        """
+        ladder = [
+            tier
+            for tier in self.router.escalation_ladder(task.profile)
+            if tier.name in self.executors
+        ]
+        return {
+            "spec_id": task.spec.spec_id,
+            "spec_locked": task.spec.is_locked_and_intact,
+            "ladder": [tier.name for tier in ladder],
+            "tiers": [
+                {
+                    "tier": tier.name,
+                    "est_cost": tier.estimate_cost(
+                        task.profile.est_input_tokens,
+                        task.profile.est_output_tokens,
+                    ),
+                    "est_latency_ms": tier.p50_latency_ms,
+                    "capability": tier.capability,
+                }
+                for tier in ladder
+            ],
+            "est_cost_if_all_tiers_run": sum(
+                tier.estimate_cost(
+                    task.profile.est_input_tokens,
+                    task.profile.est_output_tokens,
+                )
+                for tier in ladder
+            ),
+            "executor_retries": self.executor_retries,
+        }
+
     def run(self, task: KernelTask) -> KernelRun:
         spec = task.spec
         if spec.content_hash and not spec.is_locked_and_intact:
