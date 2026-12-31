@@ -675,6 +675,9 @@ class MemoryStore:
         }
         cleaned: list[dict[str, object]] = []
         seen_ids: set[int] = set()
+        by_old_id: dict[int, dict[str, object]] = {}
+        superseded_by: set[int] = set()
+        current_keys: set[tuple[str, str]] = set()
         for i, record in enumerate(records):
             where = f"records[{i}]"
             if not isinstance(record, dict):
@@ -744,6 +747,38 @@ class MemoryStore:
                     f"{where}.predicate", record["predicate"]  # type: ignore[arg-type]
                 ),
             }
+            if supersedes is not None:
+                prior = by_old_id[supersedes]
+                if (
+                    prior["subject"] != record["subject"]
+                    or prior["predicate"] != record["predicate"]
+                ):
+                    raise ValueError(
+                        f"{where}.supersedes_id crosses a belief key"
+                    )
+                if prior.get("superseded_at") != record["recorded_at"]:
+                    # remember() stamps the predecessor superseded
+                    # at the successor's recorded_at; anything else
+                    # restores into a store verify_ledger rejects.
+                    raise ValueError(
+                        f"{where} supersedes a fact not superseded "
+                        "at its recorded_at"
+                    )
+                if supersedes in superseded_by:
+                    raise ValueError(
+                        f"{where}.supersedes_id already has a successor"
+                    )
+                superseded_by.add(supersedes)
+            if record.get("superseded_at") is None:
+                key = (record["subject"], record["predicate"])  # type: ignore[assignment]
+                if key in current_keys:
+                    raise ValueError(
+                        f"{where} is a second current belief for "
+                        f"{key[0]}/{key[1]}"
+                    )
+                current_keys.add(key)  # type: ignore[arg-type]
+            if old_id is not None:
+                by_old_id[old_id] = record
             cleaned.append(record)
         id_map: dict[int, int] = {}
         with self._conn:  # one transaction: all facts or none

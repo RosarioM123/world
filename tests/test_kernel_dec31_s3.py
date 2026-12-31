@@ -75,3 +75,56 @@ def test_padded_subject_predicate_identity_canonicalizes():
     assert store.export_facts(subject=" alice ")[0]["subject"] == "alice"
     assert store.retract("alice ", " role").object == "y"
     assert store.current("alice", "role") is None
+
+
+def _import_record(**over):
+    rec = {
+        "id": 1, "subject": "a", "predicate": "p", "object": "x",
+        "text": "a is x", "valid_from": 0.0, "valid_to": None,
+        "recorded_at": 0.0, "superseded_at": None,
+        "supersedes_id": None,
+    }
+    rec.update(over)
+    return rec
+
+
+def test_import_rejects_inconsistent_supersedes_chain():
+    # A successor recorded before its predecessor, a cross-subject
+    # supersedes link, and two successors for one fact all
+    # imported cleanly; the first then failed verify_ledger on
+    # the restored store, breaking all-or-nothing restore.
+    base = _import_record(superseded_at=10.0)
+    for successor in (
+        _import_record(id=2, object="y", text="a is y",
+                       recorded_at=1.0, supersedes_id=1),
+        _import_record(id=2, subject="b", object="y", text="b is y",
+                       recorded_at=10.0, supersedes_id=1),
+        _import_record(id=2, predicate="q", object="y", text="a q y",
+                       recorded_at=10.0, supersedes_id=1),
+    ):
+        store = MemoryStore()
+        with pytest.raises(ValueError):
+            store.import_facts([base, successor])
+        assert store.stats()["facts"] == 0
+    store = MemoryStore()
+    with pytest.raises(ValueError):
+        store.import_facts([
+            base,
+            _import_record(id=2, object="y", text="a is y",
+                           recorded_at=10.0, supersedes_id=1),
+            _import_record(id=3, object="z", text="a is z",
+                           recorded_at=10.0, supersedes_id=1),
+        ])
+
+
+def test_import_rejects_two_current_beliefs():
+    # Two un-superseded rows for one (subject, predicate) made
+    # current() pick by id while recall surfaced both as current.
+    store = MemoryStore()
+    with pytest.raises(ValueError):
+        store.import_facts([
+            _import_record(),
+            _import_record(id=2, object="y", text="a is y",
+                           recorded_at=1.0),
+        ])
+    assert store.stats()["facts"] == 0
