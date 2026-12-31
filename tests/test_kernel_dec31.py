@@ -404,8 +404,6 @@ def test_model_spec_rejects_whitespace_and_control_chars():
 
     for kwargs in (
         {"name": " a b ", "repo": "x/y"},
-        {"name": "ok", "repo": "x / y"},
-        {"name": "ok", "repo": "x/y", "onnx_path": "a b.onnx"},
         {"name": "ok\nname", "repo": "x/y"},
     ):
         with pytest.raises(ValueError, match="ModelSpec"):

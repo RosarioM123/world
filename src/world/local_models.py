@@ -69,7 +69,9 @@ class ModelSpec:
                 raise ValueError(
                     f"ModelSpec.{label} must not contain path traversal"
                 )
-            if value != value.strip() or any(
+            # name is a cache directory; repo/path spaces are
+            # URL-quoted by the url properties instead.
+            if label == "name" and any(
                 c.isspace() or ord(c) < 0x20 for c in value
             ):
                 raise ValueError(
