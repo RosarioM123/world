@@ -669,7 +669,13 @@ class Kernel:
                 Attempt(
                     tier=tier.name,
                     output=output,
-                    results=results,
+                    # Record strict bools: a harness returning 1 or
+                    # "false" must not persist as a truthy result in
+                    # work-state JSON.
+                    results={
+                        name: value is True
+                        for name, value in results.items()
+                    },
                     accepted=verdict.accepted,
                     reasons=verdict.reasons,
                     latency_ms=latency_ms,

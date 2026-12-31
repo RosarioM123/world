@@ -302,3 +302,21 @@ def test_kernel_record_sanitizes_corrupt_run_history(tmp_path):
     assert state["keep"] == 1
     assert len(state["kernel_runs"]) == 1
     assert state["kernel_runs"][0]["spec_id"] == "s1"
+
+
+def test_kernel_attempt_results_are_strict_bools():
+    from world.contracts import LockedSpec, TestContract
+    from world.kernel import Kernel, KernelTask
+    from world.memory import MemoryStore
+
+    spec = LockedSpec("s1", "t", ("r",), (TestContract("a", "c"),))
+    kernel = Kernel(
+        memory=MemoryStore(),
+        executors={"free-small": lambda *a: "done"},
+    )
+    run = kernel.run(KernelTask(
+        spec=spec,
+        check=lambda out: {"a": 1 if out else False},  # type: ignore[dict-item]
+    ))
+    assert run.attempts[0].results == {"a": False}
+    assert run.to_state()["attempts"][0]["results"] == {"a": False}
