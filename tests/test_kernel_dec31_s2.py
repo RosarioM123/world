@@ -401,3 +401,46 @@ def test_duplicate_source_and_claim_ids_are_rejected_in_reports():
     )
     with pytest.raises(ValueError, match="duplicate claim"):
         thesis_challenge_report(dup_claims)
+
+
+def test_embedder_rejects_bad_output_shapes_and_nonfinite():
+    import pytest
+
+    np = pytest.importorskip("numpy")
+    from world.local_models import OnnxEmbedder
+
+    class Tok:
+        def encode(self, text, pair=None):
+            class Enc:
+                ids = [1, 2]
+                attention_mask = [1, 1]
+                type_ids = [0, 0]
+            return Enc()
+
+    class Session:
+        def __init__(self, out):
+            self.out = out
+
+        def get_inputs(self):
+            class I:
+                name = "input_ids"
+            return [I()]
+
+        def run(self, _o, _f):
+            return [self.out]
+
+    for out in (
+        np.array([[float("nan"), 1.0]]),
+        np.array([[float("inf"), 1.0]]),
+        np.zeros((3, 2)),          # 3 rows for 1 text
+        np.zeros((1, 2, 3, 4)),    # 4-D
+        np.zeros((2,)),            # 1-D
+    ):
+        embedder = OnnxEmbedder(session=Session(out), tokenizer=Tok())
+        with pytest.raises(ValueError):
+            embedder.embed("hi")
+    good = OnnxEmbedder(
+        session=Session(np.array([[3.0, 4.0], [0.0, 2.0]])),
+        tokenizer=Tok(),
+    )
+    assert len(good.embed_batch(iter(["a", "b"]))) == 2

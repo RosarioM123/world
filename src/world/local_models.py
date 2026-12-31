@@ -362,6 +362,7 @@ class OnnxEmbedder(_OnnxModel):
     def embed_batch(self, texts: list[str]) -> list[list[float]]:
         if isinstance(texts, (str, bytes)):
             raise TypeError("embed_batch takes a list of texts, not one str")
+        texts = list(texts)  # materialize generators once
         if any(not isinstance(t, str) for t in texts):
             raise TypeError("every text to embed must be a string")
         if not texts:
@@ -371,8 +372,24 @@ class OnnxEmbedder(_OnnxModel):
         hidden = np.asarray(outputs[0], dtype=np.float64)
         if hidden.ndim == 2:  # already pooled: (batch, dim)
             pooled = hidden
-        else:  # (batch, tokens, dim): BGE uses CLS pooling
+        elif hidden.ndim == 3:  # (batch, tokens, dim): CLS pooling
             pooled = hidden[:, 0, :]
+        else:
+            raise ValueError(
+                f"embedder output must be 2-D or 3-D, got "
+                f"shape {hidden.shape}"
+            )
+        if pooled.shape[0] != len(texts) or pooled.shape[1] == 0:
+            # A wrong-row-count output silently paired texts with
+            # other texts' vectors downstream.
+            raise ValueError(
+                f"embedder returned {pooled.shape[0]} vectors for "
+                f"{len(texts)} texts"
+            )
+        if not np.isfinite(pooled).all():
+            # NaN vectors poison recall ordering silently; the
+            # reranker already guards its scores the same way.
+            raise ValueError("embedder produced non-finite vectors")
         norms = np.linalg.norm(pooled, axis=1, keepdims=True)
         norms[norms == 0] = 1.0
         return (pooled / norms).tolist()
