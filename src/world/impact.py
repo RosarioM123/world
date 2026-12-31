@@ -109,10 +109,34 @@ def dependency_graph(state: AgentState) -> dict[str, list[str]]:
       verification depends on the entity it checked.
 
     Entities without ids cannot be linked and do not appear.
-    Duplicate ids within a section raise ValueError.
+    Duplicate ids within a section raise ValueError, as does the
+    same id in two sections: keys are untyped, so an evidence item
+    and a claim both named x1 would merge into one node and read
+    as one entity's blast radius. (The typed impact_of_* queries
+    remain usable on such states.)
     """
     _require_state(state)
     _require_unique_ids(state)
+    owner: dict[str, str] = {}
+    for label, section in (
+        ("source", state.sources),
+        ("evidence", state.evidence),
+        ("claim", state.claims),
+        ("decision", state.decisions),
+        ("assumption", state.assumptions),
+        ("task", state.tasks),
+        ("artifact", state.artifacts),
+        ("verification", state.verifications),
+    ):
+        for item in section:
+            if not item.id:
+                continue
+            if item.id in owner:
+                raise ValueError(
+                    f"id {item.id!r} is both a {owner[item.id]} and "
+                    f"a {label}: untyped graph keys would merge them"
+                )
+            owner[item.id] = label
     dependents: dict[str, list[str]] = {}
     # Seen sets beside the ordered buckets: dedupe by linear
     # scan made hub graphs quadratic (one evidence item cited

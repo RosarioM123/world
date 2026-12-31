@@ -701,3 +701,22 @@ def test_checkpointer_rejects_malformed_checkpoint_shapes(tmp_path):
         saver.put(
             {"configurable": {"thread_id": " t1 "}}, dict(base, id="c3")
         )
+
+
+def test_dependency_graph_rejects_cross_section_id_collision():
+    import pytest
+
+    from world.handoff import AgentState, Claim, Decision, Evidence, Task
+    from world.impact import dependency_graph, impact_of_evidence
+
+    state = AgentState(
+        objective="o",
+        evidence=[Evidence("x", id="x1")],
+        claims=[Claim("c", id="x1", evidence_ids=[])],
+        decisions=[Decision("d", id="d1", claim_ids=["x1"])],
+        tasks=[Task("t", id="t1", serves=["x1"])],
+    )
+    with pytest.raises(ValueError, match="both a evidence and a claim"):
+        dependency_graph(state)
+    # Typed queries still answer on the same state.
+    assert impact_of_evidence(state, "x1")["claims"] == []
