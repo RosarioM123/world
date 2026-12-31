@@ -191,7 +191,19 @@ class Router:
                 task.latency_weight * (tier.p50_latency_ms / max_lat)
             )
             scored.append((score, tier, cost))
-        scored.sort(key=lambda item: (item[0], item[1].name))
+        # Tie-break like escalation_ladder: equal scores (every free
+        # tier at latency_weight=0 scores 0) must pick the cheapest,
+        # least-capable, fastest tier, not the alphabetically first
+        # name, which routed free work to free-frontier.
+        scored.sort(
+            key=lambda item: (
+                item[0],
+                item[2],
+                item[1].capability,
+                item[1].p50_latency_ms,
+                item[1].name,
+            )
+        )
         score, tier, cost = scored[0]
         reasons = (
             f"capability {tier.capability} >= {task.min_capability}",

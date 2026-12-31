@@ -594,3 +594,13 @@ def test_memory_store_file_db_uses_wal_and_busy_timeout(tmp_path):
     assert busy == 30000
     assert fk == 1
     store.close()
+
+
+def test_router_free_tiers_at_zero_latency_weight_pick_smallest():
+    tiers = (
+        ModelTier("free-frontier", 0.0, 0.0, 6_000, 95),
+        ModelTier("free-mid", 0.0, 0.0, 2_500, 80),
+        ModelTier("free-small", 0.0, 0.0, 800, 55),
+    )
+    decision = Router(tiers).route(TaskProfile(latency_weight=0.0))
+    assert decision.tier.name == "free-small"
