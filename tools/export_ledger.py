@@ -32,9 +32,21 @@ def main() -> None:
             file=sys.stderr,
         )
         raise SystemExit(1)
-    # get_ledger returns newest-first; the export is oldest-first so a
-    # verifier can walk the chain forward from genesis.
-    rows = list(reversed(get_ledger(limit=10_000_000)))
+    # get_ledger returns newest-first and caps limit; page through
+    # with the cursor so a large ledger exports completely instead
+    # of silently truncating at one page. The export is
+    # oldest-first so a verifier can walk the chain from genesis.
+    rows = []
+    cursor = None
+    while True:
+        page = get_ledger(limit=1000, cursor=cursor)
+        if not page:
+            break
+        rows.extend(page)
+        cursor = page[-1]["transaction_id"]
+        if len(page) < 1000:
+            break
+    rows.reverse()
     doc = [
         {
             "transaction_id": r["transaction_id"],
