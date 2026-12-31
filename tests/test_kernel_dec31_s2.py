@@ -235,3 +235,21 @@ def test_kernel_rejects_bad_budget():
                 memory=MemoryStore(), executors={},
                 max_est_cost=bad,  # type: ignore[arg-type]
             )
+
+
+def test_plan_shows_budget_fit_and_empty_ladder_warning():
+    from world.kernel import Kernel
+
+    kernel, _ = _paid_kernel(max_est_cost=10.0)
+    plan = kernel.plan(_kernel_task())
+    assert plan["max_est_cost"] == 10.0
+    assert [t["within_budget"] for t in plan["tiers"]] == [True, False]
+    assert plan["tiers"][1]["cumulative_est_cost"] == 102.0
+    assert plan["warnings"] == []
+
+    empty = Kernel(memory=MemoryStore(), executors={})
+    plan = empty.plan(_kernel_task())
+    assert plan["ladder"] == [] and plan["warnings"]
+
+    broke, _ = _paid_kernel(max_est_cost=1.0)
+    assert broke.plan(_kernel_task())["warnings"]

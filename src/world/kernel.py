@@ -577,29 +577,52 @@ class Kernel:
             for tier in self.router.escalation_ladder(task.profile)
             if tier.name in self.executors
         ]
-        return {
-            "spec_id": task.spec.spec_id,
-            "spec_locked": task.spec.is_locked_and_intact,
-            "ladder": [tier.name for tier in ladder],
-            "tiers": [
+        tiers = []
+        cumulative = 0.0
+        for tier in ladder:
+            est = tier.estimate_cost(
+                task.profile.est_input_tokens,
+                task.profile.est_output_tokens,
+            )
+            cumulative += est
+            tiers.append(
                 {
                     "tier": tier.name,
-                    "est_cost": tier.estimate_cost(
-                        task.profile.est_input_tokens,
-                        task.profile.est_output_tokens,
+                    "est_cost": est,
+                    "cumulative_est_cost": cumulative,
+                    # Whether run() would actually reach this tier
+                    # under the configured budget.
+                    "within_budget": (
+                        self.max_est_cost is None
+                        or cumulative <= self.max_est_cost
                     ),
                     "est_latency_ms": tier.p50_latency_ms,
                     "capability": tier.capability,
                 }
-                for tier in ladder
-            ],
-            "est_cost_if_all_tiers_run": sum(
-                tier.estimate_cost(
-                    task.profile.est_input_tokens,
-                    task.profile.est_output_tokens,
-                )
-                for tier in ladder
-            ),
+            )
+        warnings = []
+        if not ladder:
+            # run() raises in this state; plan must not present an
+            # empty ladder as a runnable $0 plan.
+            warnings.append(
+                "no executor configured for any eligible tier; "
+                "run() would raise"
+            )
+        elif self.max_est_cost is not None and not tiers[0][
+            "within_budget"
+        ]:
+            warnings.append(
+                "first tier already exceeds max_est_cost; "
+                "run() would stop before any attempt"
+            )
+        return {
+            "spec_id": task.spec.spec_id,
+            "spec_locked": task.spec.is_locked_and_intact,
+            "ladder": [tier.name for tier in ladder],
+            "tiers": tiers,
+            "est_cost_if_all_tiers_run": cumulative,
+            "max_est_cost": self.max_est_cost,
+            "warnings": warnings,
             "executor_retries": self.executor_retries,
         }
 
