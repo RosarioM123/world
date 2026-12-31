@@ -478,13 +478,20 @@ def live_transactions(
     """
     w = _coerce_world(world)
     records = _records(w.state(version=version))
-    return [
-        _deepcopy_state(records[k])
-        for k in sorted(records)
-        if isinstance(records[k], dict)
-        and isinstance(records[k].get("status"), str)
-        and records[k].get("status") in NON_TERMINAL_STATUSES
-    ]
+    live = []
+    for k in sorted(records):
+        record = records[k]
+        if (
+            isinstance(record, dict)
+            and isinstance(record.get("status"), str)
+            and record.get("status") in NON_TERMINAL_STATUSES
+        ):
+            # Fail closed like saga reads: a forged executing
+            # record presented to a successor as reconcilable
+            # invites acting on invented state.
+            _validate_record(record, k)
+            live.append(_deepcopy_state(record))
+    return live
 
 
 def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:

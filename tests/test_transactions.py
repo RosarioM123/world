@@ -594,3 +594,11 @@ def test_reconcile_all_malformed_needs_review_is_unknown(world):
     report = tx.reconcile_all(world, lambda k: None, actor="a")
     assert report["unknown"] == ["t"]
     assert report["skipped"] == []
+
+
+def test_live_transactions_rejects_malformed_record(world):
+    tx.propose(world, "t", "pay", {}, actor="a")
+    _tamper(world, lambda doc: doc["transactions"]["t"].update(
+        status="executing", attempts=99, history=[]))
+    with pytest.raises(tx.TransactionError, match="malformed"):
+        tx.live_transactions(world)
