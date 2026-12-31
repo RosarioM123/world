@@ -88,3 +88,18 @@ def test_router_explain_scores_every_tier():
     assert winner["tier"] == router.route(
         TaskProfile(min_capability=40)
     ).tier.name
+
+
+def test_recall_validates_query_and_accepts_generator_embedding():
+    from world.memory import MemoryStore
+
+    store = MemoryStore()
+    store.remember("s", "p", "o", "hello world")
+    with pytest.raises(ValueError, match="query"):
+        store.recall(123)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="as_of_valid"):
+        store.recall("hello", as_of_valid=True)  # type: ignore[arg-type]
+    hits = store.recall(
+        "hello", embedding=(x for x in [1.0] + [0.0] * 255)
+    )
+    assert hits and hits[0].fact.text == "hello world"

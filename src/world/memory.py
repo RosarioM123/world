@@ -568,6 +568,8 @@ class MemoryStore:
         candidate_pool: int = 50,
     ) -> list[RecallHit]:
         """FTS5 + vector candidates, RRF fusion, then rerank."""
+        if not isinstance(query, str):
+            raise ValueError("query must be a string")
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive int")
         if (
@@ -580,12 +582,25 @@ class MemoryStore:
             ("as_of_valid", as_of_valid),
             ("as_of_recorded", as_of_recorded),
         ):
-            if as_of is not None and not math.isfinite(as_of):
-                raise ValueError(f"{label} must be finite")
-        if embedding is not None and (
-            not embedding or any(not math.isfinite(v) for v in embedding)
-        ):
-            raise ValueError("query embedding must be non-empty and finite")
+            if as_of is not None:
+                _require_finite_time(label, as_of)
+        if embedding is not None:
+            # Materialize once: a generator embedding was consumed
+            # by the validation check and then read as empty.
+            if isinstance(embedding, (str, bytes)):
+                raise ValueError(
+                    "query embedding must be non-empty and finite"
+                )
+            embedding = list(embedding)
+            if not embedding or any(
+                isinstance(v, bool)
+                or not isinstance(v, (int, float))
+                or not math.isfinite(v)
+                for v in embedding
+            ):
+                raise ValueError(
+                    "query embedding must be non-empty and finite"
+                )
         # A pool smaller than the requested limit can never fill
         # it; raise the effective pool instead of silently
         # returning fewer hits than asked for.
