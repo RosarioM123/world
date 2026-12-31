@@ -171,3 +171,23 @@ def test_verify_ledger_malformed_payload_returns_false_not_crash():
     with store._conn:
         store._append_ledger("remember", {"no_fact_id": True})
     assert store.verify_ledger() is False
+
+
+def test_memory_stats_counts_current_superseded_and_ledger():
+    from world.memory import MemoryStore
+
+    store = MemoryStore()
+    assert store.stats() == {
+        "facts": 0, "current": 0, "superseded": 0,
+        "subjects": 0, "ledger_entries": 0,
+    }
+    store.remember("a", "p", "o1", "first")
+    store.remember("a", "p", "o2", "second")
+    store.remember("b", "p", "o3", "third")
+    store.retract("b", "p")
+    stats = store.stats()
+    assert stats["facts"] == 3
+    assert stats["current"] == 1
+    assert stats["superseded"] == 2
+    assert stats["subjects"] == 2
+    assert stats["ledger_entries"] == 4

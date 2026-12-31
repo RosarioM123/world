@@ -512,6 +512,26 @@ class MemoryStore:
             )
         return self._get(fact_id)
 
+    def stats(self) -> dict[str, int]:
+        """Store shape at a glance: facts, beliefs, ledger size."""
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS facts,"
+            " SUM(superseded_at IS NULL) AS current,"
+            " COUNT(DISTINCT subject) AS subjects FROM facts"
+        ).fetchone()
+        ledger = self._conn.execute(
+            "SELECT COUNT(*) AS n FROM memory_ledger"
+        ).fetchone()["n"]
+        facts = int(row["facts"] or 0)
+        current = int(row["current"] or 0)
+        return {
+            "facts": facts,
+            "current": current,
+            "superseded": facts - current,
+            "subjects": int(row["subjects"] or 0),
+            "ledger_entries": int(ledger),
+        }
+
     def _get(self, fact_id: int) -> Fact:
         row = self._conn.execute(
             "SELECT * FROM facts WHERE id=?", (fact_id,)
