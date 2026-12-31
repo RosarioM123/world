@@ -360,6 +360,56 @@ def cmd_checkpoints(args: argparse.Namespace) -> int:
     return 0
 
 
+def _memory_store(args: argparse.Namespace):
+    """Open an existing memory store read-side; never create one."""
+    from .memory import MemoryStore
+
+    path = Path(args.db).expanduser()
+    if not path.is_file():
+        raise ValueError(f"memory store not found: {path}")
+    return MemoryStore(path)
+
+
+def cmd_memory_stats(args: argparse.Namespace) -> int:
+    with closing(_memory_store(args)) as store:
+        _print_json(store.stats())
+    return 0
+
+
+def cmd_memory_verify(args: argparse.Namespace) -> int:
+    with closing(_memory_store(args)) as store:
+        ok = store.verify_ledger()
+    if ok:
+        print("ok")
+        return 0
+    print("FAILED: memory ledger verification failed", file=sys.stderr)
+    return 1
+
+
+def cmd_memory_recall(args: argparse.Namespace) -> int:
+    with closing(_memory_store(args)) as store:
+        hits = store.recall(args.query, limit=args.limit)
+    _print_json([
+        {
+            "subject": h.fact.subject,
+            "predicate": h.fact.predicate,
+            "object": h.fact.object,
+            "text": h.fact.text,
+            "score": h.score,
+            "fts_rank": h.fts_rank,
+            "vector_rank": h.vector_rank,
+        }
+        for h in hits
+    ])
+    return 0
+
+
+def cmd_memory_export(args: argparse.Namespace) -> int:
+    with closing(_memory_store(args)) as store:
+        _print_json(store.export_facts(subject=args.subject))
+    return 0
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     w = _world(args, must_exist=True)
     report = w.verify_report()
@@ -1570,6 +1620,26 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--file", required=True, help="transcript file ('-' for stdin)")
     s.add_argument("--actor", default=None)
     s.set_defaults(func=cmd_import_transcript)
+
+    s = sub.add_parser(
+        "memory", help="inspect a bitemporal memory store (kernel layer)"
+    )
+    mem = s.add_subparsers(dest="memory_cmd", required=True)
+    m = mem.add_parser("stats", help="fact/belief/ledger counts as JSON")
+    m.add_argument("--db", required=True, help="memory store SQLite file")
+    m.set_defaults(func=cmd_memory_stats)
+    m = mem.add_parser("verify", help="check the memory ledger hash chain")
+    m.add_argument("--db", required=True, help="memory store SQLite file")
+    m.set_defaults(func=cmd_memory_verify)
+    m = mem.add_parser("recall", help="hybrid recall over stored facts")
+    m.add_argument("--db", required=True, help="memory store SQLite file")
+    m.add_argument("query")
+    m.add_argument("--limit", type=_positive_int, default=5)
+    m.set_defaults(func=cmd_memory_recall)
+    m = mem.add_parser("export", help="dump every fact as JSON")
+    m.add_argument("--db", required=True, help="memory store SQLite file")
+    m.add_argument("--subject", default=None)
+    m.set_defaults(func=cmd_memory_export)
 
     s = sub.add_parser("serve", help="serve the world over HTTP")
     s.add_argument("name")

@@ -469,9 +469,10 @@ def test_reranker_rejects_nonfinite_scores():
             return [np.full((batch, 1), np.nan, dtype=np.float32)]
 
     class FakeEncoding:
-        ids = [1, 2]
-        attention_mask = [1, 1]
-        type_ids = [0, 0]
+        def __init__(self):
+            self.ids = [1, 2]
+            self.attention_mask = [1, 1]
+            self.type_ids = [0, 0]
 
     class FakeTokenizer:
         def encode(self, text, pair=None):
@@ -482,3 +483,35 @@ def test_reranker_rejects_nonfinite_scores():
     )
     with pytest.raises(ValueError, match="non-finite"):
         reranker.score("q", ["a", "b"])
+
+
+def test_cli_memory_stats_verify_recall_export(tmp_path, capsys):
+    import json
+
+    from world.cli import main
+    from world.memory import MemoryStore
+
+    db = tmp_path / "memory.db"
+    store = MemoryStore(db)
+    store.remember("project", "url_style", "hyphenated",
+                   "URLs use hyphens not underscores")
+    store.close()
+
+    assert main(["memory", "stats", "--db", str(db)]) == 0
+    assert json.loads(capsys.readouterr().out)["facts"] == 1
+
+    assert main(["memory", "verify", "--db", str(db)]) == 0
+    assert capsys.readouterr().out.strip() == "ok"
+
+    assert main([
+        "memory", "recall", "--db", str(db), "hyphens in URLs",
+    ]) == 0
+    hits = json.loads(capsys.readouterr().out)
+    assert hits[0]["object"] == "hyphenated"
+
+    assert main(["memory", "export", "--db", str(db)]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["subject"] == "project"
+
+    missing = tmp_path / "nope.db"
+    assert main(["memory", "stats", "--db", str(missing)]) == 1
+    assert not missing.exists()  # read commands never create a store
