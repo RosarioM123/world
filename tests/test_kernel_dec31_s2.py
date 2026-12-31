@@ -329,3 +329,28 @@ def test_router_materializes_generators_and_rejects_wrong_types():
         with pytest.raises(ValueError, match="TaskProfile"):
             router.explain(bad_task)  # type: ignore[arg-type]
     assert router.route(TaskProfile()).tier.name == "a"
+
+
+def test_invisible_and_nfd_identities_canonicalize():
+    import pytest
+
+    from world.contracts import LockedSpec, TestContract
+    from world.routing import ModelTier, Router
+
+    with pytest.raises(ValueError, match="empty"):
+        ModelTier("\u200b", 0, 0, 0, 1)
+    with pytest.raises(ValueError, match="empty"):
+        ModelTier("\u2800", 0, 0, 0, 1)
+    with pytest.raises(ValueError, match="unique"):
+        Router((ModelTier("a", 0, 0, 0, 1), ModelTier("a\u200b", 0, 0, 0, 1)))
+    with pytest.raises(ValueError, match="unique"):
+        Router((
+            ModelTier("\u00e9", 0, 0, 0, 1),
+            ModelTier("e\u0301", 0, 0, 0, 1),
+        ))
+    with pytest.raises(ValueError, match="unique"):
+        LockedSpec("s", "t", ("r",), (
+            TestContract("\u00e9", "x"), TestContract("e\u0301", "y"),
+        ))
+    with pytest.raises(ValueError, match="empty"):
+        TestContract("\u200b", "x")

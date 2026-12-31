@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
@@ -40,7 +41,16 @@ class TestContract:
             raise ValueError("acceptance test check must not be empty")
         # " a" and "a " are one test identity, not two tests whose
         # results dict keys differ only by padding.
-        object.__setattr__(self, "name", self.name.strip())
+        # NFC + drop format chars, as tier names do: composed vs
+        # decomposed "é" is one visible test, not two.
+        canonical = "".join(
+            ch
+            for ch in unicodedata.normalize("NFC", self.name)
+            if unicodedata.category(ch) not in ("Cf", "Cc")
+        ).strip()
+        if not canonical.strip("\u2800\u3164\uffa0"):
+            raise ValueError("acceptance test name must not be empty")
+        object.__setattr__(self, "name", canonical)
         object.__setattr__(self, "check", self.check.strip())
 
 

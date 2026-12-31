@@ -14,6 +14,7 @@ only as honest as the table fed in.
 from __future__ import annotations
 
 import math
+import unicodedata
 from dataclasses import dataclass, field
 
 
@@ -47,7 +48,16 @@ class ModelTier:
             raise ValueError("tier name must not be empty")
         # Canonicalize identity: " a" and "a " are one tier, not two
         # tiers that shadow each other in name-keyed executor maps.
-        object.__setattr__(self, "name", self.name.strip())
+        # NFC + drop format chars: "é" composed vs decomposed and
+        # "a" vs "a\u200b" are one visible identity, not two tiers.
+        canonical = "".join(
+            ch
+            for ch in unicodedata.normalize("NFC", self.name)
+            if unicodedata.category(ch) not in ("Cf", "Cc")
+        ).strip()
+        if not canonical.strip("\u2800\u3164\uffa0"):
+            raise ValueError("tier name must not be empty")
+        object.__setattr__(self, "name", canonical)
         for label, value in (
             ("cost_per_1k_input", self.cost_per_1k_input),
             ("cost_per_1k_output", self.cost_per_1k_output),
