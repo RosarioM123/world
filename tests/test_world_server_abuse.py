@@ -111,13 +111,27 @@ def test_history_limit_one_returns_one_row(store):
     assert len(r.json()["history"]) == 1
 
 
-def test_history_limit_beyond_sqlite_range_returns_all_rows(store):
+def test_history_limit_beyond_cap_is_400_not_full_log(store):
     c = _open_client(store)
     c.post("/v1/update", json={"state": {"a": 1}})
     c.post("/v1/update", json={"state": {"a": 2}})
     r = c.get("/v1/history?limit=9223372036854775808")
-    assert r.status_code == 200
-    assert len(r.json()["history"]) == 2
+    assert r.status_code == 400
+    assert "1000" in r.json()["detail"]
+
+
+def test_history_since_seq_pages_past_default_cap(store):
+    from world.core import World as _World
+
+    w = _World("srv", dir=store)
+    w.update_many([{"i": i} for i in range(1005)], actor="t")
+    c = _client(store)
+    first = c.get("/v1/history").json()["history"]
+    assert len(first) == 1000
+    rest = c.get(
+        f"/v1/history?since_seq={first[-1]['seq']}"
+    ).json()["history"]
+    assert [r["seq"] for r in rest] == [1001, 1002, 1003, 1004, 1005]
 
 
 def test_state_version_beyond_sqlite_range_is_404_not_500(store):

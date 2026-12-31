@@ -838,24 +838,43 @@ def create_app(
         )
 
     @app.get("/v1/history")
-    def get_history(request: Request, limit: str | None = None) -> Any:
+    def get_history(
+        request: Request,
+        limit: str | None = None,
+        since_seq: str | None = None,
+    ) -> Any:
         denied = _read_guard(request)
         if denied is not None:
             return denied
-        unknown = _unknown_query(request, {"limit"})
+        unknown = _unknown_query(request, {"limit", "since_seq"})
         if unknown is not None:
             return unknown
         parsed_limit = _strict_int_param(limit, "limit")
         if isinstance(parsed_limit, JSONResponse):
             return parsed_limit
-        limit_int = parsed_limit
-        if limit_int is not None and limit_int < 0:
-            # SQLite treats a negative LIMIT as unlimited, so an
-            # unvalidated negative limit silently returns the whole
-            # log (Prompt 8).
+        parsed_since = _strict_int_param(since_seq, "since_seq")
+        if isinstance(parsed_since, JSONResponse):
+            return parsed_since
+        # Reads are unauthenticated: no default/maximum meant one
+        # request serialized the whole verdict log, however long.
+        # Default and cap at 1000 rows; since_seq pages the rest.
+        # Reject over-cap instead of clamping so an audit client
+        # never silently receives a truncated log.
+        limit_int = 1000 if parsed_limit is None else parsed_limit
+        if limit_int < 0:
             return _bad_request("limit must be zero or more")
+        if limit_int > 1000:
+            return _bad_request(
+                "limit must be at most 1000; page with since_seq"
+            )
+        if parsed_since is not None and parsed_since < 0:
+            return _bad_request("since_seq must be zero or more")
         try:
-            return {"history": work.history(limit=limit_int)}
+            return {
+                "history": work.history(
+                    limit=limit_int, since_seq=parsed_since
+                )
+            }
         except ValueError as e:
             # BLOB or otherwise corrupt stored columns are a clean
             # error in the app shape, not a serialization 500.
