@@ -253,3 +253,22 @@ def test_plan_shows_budget_fit_and_empty_ladder_warning():
 
     broke, _ = _paid_kernel(max_est_cost=1.0)
     assert broke.plan(_kernel_task())["warnings"]
+
+
+def test_router_rejects_infinite_estimated_cost():
+    from world.routing import ModelTier, Router, TaskProfile
+
+    router = Router((
+        ModelTier("inf-tier", 1e308, 0, 100, 50),
+        ModelTier("cheap", 1, 0, 100, 50),
+    ))
+    task = TaskProfile(
+        est_input_tokens=2000, est_output_tokens=0, latency_weight=0
+    )
+    decision = router.route(task)
+    assert decision.tier.name == "cheap"
+    assert decision.score == decision.score  # not NaN
+    rows = {r["tier"]: r for r in router.explain(task)}
+    assert rows["inf-tier"]["eligible"] is False
+    assert "overflow" in rows["inf-tier"]["rejection"]
+    assert [t.name for t in router.escalation_ladder(task)] == ["cheap"]

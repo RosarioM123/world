@@ -171,7 +171,12 @@ class Router:
         rejected: dict[str, str] = {}
         for tier in self.tiers:
             cost = tier.estimate_cost(task.est_input_tokens, task.est_output_tokens)
-            if tier.capability < task.min_capability:
+            if not math.isfinite(cost):
+                # Finite per-1k prices can still overflow to inf at
+                # huge token counts; inf/inf made the normalized
+                # score NaN and sort order picked the inf tier.
+                rejected[tier.name] = "est cost overflowed to infinity"
+            elif tier.capability < task.min_capability:
                 rejected[tier.name] = (
                     f"capability {tier.capability} < {task.min_capability}"
                 )
