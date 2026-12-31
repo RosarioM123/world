@@ -138,6 +138,11 @@ def _looks_valid(dest: Path, kind: str | None = None) -> bool:
     return not ((kind or dest.suffix) == ".onnx" and size < 1_000_000)
 
 
+# Real models here are tens of MB; a runaway or hostile response
+# must not fill the disk before validation ever runs.
+_MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
+
+
 def _download(url: str, dest: Path) -> Path:
     """Download ``url`` to ``dest`` atomically; no-op if valid."""
     if dest.exists() and _looks_valid(dest):
@@ -153,10 +158,17 @@ def _download(url: str, dest: Path) -> Path:
         with urllib.request.urlopen(request, timeout=120) as response, open(
             part, "wb"
         ) as fh:
+            written = 0
             while True:
                 chunk = response.read(1 << 20)
                 if not chunk:
                     break
+                written += len(chunk)
+                if written > _MAX_DOWNLOAD_BYTES:
+                    raise OSError(
+                        f"download from {url} exceeds "
+                        f"{_MAX_DOWNLOAD_BYTES} bytes; not caching it"
+                    )
                 fh.write(chunk)
     except BaseException:
         # A truncated .part must not linger: the next run would

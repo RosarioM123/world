@@ -408,3 +408,27 @@ def test_model_spec_rejects_whitespace_and_control_chars():
     ):
         with pytest.raises(ValueError, match="ModelSpec"):
             ModelSpec(**kwargs)
+
+
+def test_download_caps_size_and_cleans_part(tmp_path, monkeypatch):
+    from world.local_models import _download
+
+    monkeypatch.setattr(
+        "world.local_models._MAX_DOWNLOAD_BYTES", 1024,
+    )
+    chunks = iter([b"x" * 2048, b""])
+    monkeypatch.setattr(
+        "world.local_models.urllib.request.urlopen",
+        lambda req, timeout=None: type(
+            "R", (), {
+                "__enter__": lambda s: s,
+                "__exit__": lambda s, *e: False,
+                "read": lambda s, size=-1: next(chunks, b""),
+            },
+        )(),
+    )
+    dest = tmp_path / "model_quantized.onnx"
+    with pytest.raises(OSError, match="exceeds"):
+        _download("https://example.invalid/model.onnx", dest)
+    assert not dest.exists()
+    assert list(tmp_path.glob("*.part")) == []
