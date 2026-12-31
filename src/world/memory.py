@@ -311,6 +311,21 @@ class MemoryStore:
                     fact["embedding_scale"] != payload["embedding_scale"]
                 ):
                     return False
+                # The FTS row decides what text search surfaces;
+                # poisoning it made a fact match an attacker's term
+                # while verification stayed green.
+                fts = self._conn.execute(
+                    "SELECT text, subject, predicate FROM facts_fts"
+                    " WHERE rowid=?",
+                    (payload["fact_id"],),
+                ).fetchone()
+                if (
+                    fts is None
+                    or fts["text"] != fact["text"]
+                    or fts["subject"] != fact["subject"]
+                    or fts["predicate"] != fact["predicate"]
+                ):
+                    return False
                 if (
                     fact["subject"] != payload["subject"]
                     or fact["predicate"] != payload["predicate"]

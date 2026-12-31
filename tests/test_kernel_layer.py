@@ -632,3 +632,14 @@ def test_verify_ledger_detects_embedding_scale_tamper(tmp_path):
     )
     store._conn.commit()
     assert not store.verify_ledger()
+
+
+def test_verify_ledger_detects_fts_tamper(tmp_path):
+    store = MemoryStore(tmp_path / "m.db", now_fn=Clock())
+    store.remember("a", "is", "b", "alpha beta gamma")
+    assert store.verify_ledger()
+    store._conn.execute(
+        "UPDATE facts_fts SET text='poisonedterm'"
+    )
+    store._conn.commit()
+    assert not store.verify_ledger()
