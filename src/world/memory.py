@@ -265,6 +265,7 @@ class MemoryStore:
 
     def verify_ledger(self) -> bool:
         prev = _GENESIS
+        remembered_ids: set[int] = set()
         for row in self._conn.execute(
             "SELECT * FROM memory_ledger ORDER BY seq"
         ):
@@ -292,6 +293,11 @@ class MemoryStore:
                 if fact is None or fact["superseded_at"] != superseded_at:
                     return False
             if row["event"] == "remember":
+                _payload = json.loads(row["payload"])
+                if isinstance(_payload, dict) and isinstance(
+                    _payload.get("fact_id"), int
+                ):
+                    remembered_ids.add(_payload["fact_id"])
                 # Cross-check the fact row itself: editing facts.text
                 # directly must break verification, not just editing
                 # the ledger. Legacy payloads without a text hash
@@ -365,7 +371,13 @@ class MemoryStore:
                         or prior["superseded_at"] != payload["recorded_at"]
                     ):
                         return False
-        return True
+        # Every fact row must trace to a remember entry: a planted
+        # row inserted directly into facts surfaces in recall while
+        # the chain itself stays intact.
+        fact_ids = {
+            r["id"] for r in self._conn.execute("SELECT id FROM facts")
+        }
+        return fact_ids == remembered_ids
 
     # -- writes ------------------------------------------------------
     def remember(

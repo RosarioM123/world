@@ -147,3 +147,17 @@ def test_verify_ledger_rejects_unknown_event_types():
     with store._conn:
         store._append_ledger("delete_everything", {"x": 1})
     assert not store.verify_ledger()
+
+
+def test_verify_ledger_detects_planted_fact_without_ledger_entry():
+    from world.memory import MemoryStore
+
+    store = MemoryStore()
+    store.remember("s", "p", "o", "text here")
+    assert store.verify_ledger()
+    store._conn.execute(
+        "INSERT INTO facts(subject,predicate,object,text,valid_from,"
+        "recorded_at) VALUES ('evil','p','o','planted',0,9999999999)"
+    )
+    store._conn.commit()
+    assert not store.verify_ledger()
