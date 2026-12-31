@@ -440,6 +440,8 @@ def free_executors_from_env(
     that honestly instead of pretending a tier exists.
     """
     env = os.environ if env is None else env
+    if not isinstance(env, Mapping):
+        raise ValueError("env must be a mapping of strings")
 
     def _clean(name: str) -> str | None:
         raw = env.get(name)
@@ -454,6 +456,10 @@ def free_executors_from_env(
 
     base_url = _clean("WORLD_FREE_BASE_URL")
     api_key = _clean("WORLD_FREE_API_KEY")
+    if base_url and not api_key:
+        # A provider key beside a manually configured endpoint was
+        # silently ignored, surfacing later as an auth failure.
+        api_key = _clean("GEMINI_API_KEY") or _clean("GROQ_API_KEY")
     if not base_url and _clean("GEMINI_API_KEY"):
         base_url = (
             "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -478,13 +484,23 @@ def free_executors_from_env(
             host = f"http://{host}"
         host = host.rstrip("/")
         # OLLAMA_HOST copied from an OpenAI-compatible config may
-        # already end in /v1; appending again gives /v1/v1.
-        base_url = host if host.endswith("/v1") else f"{host}/v1"
+        # already end in /v1; appending again gives /v1/v1. A host
+        # with any other path is a full base URL; use it as given.
+        path = urllib.parse.urlparse(host).path
+        base_url = host if path else f"{host}/v1"
         api_key = None
         small = small or "llama3.2:3b"
         mid = mid or "qwen2.5:7b"
         frontier = frontier or mid
     if not base_url:
+        if small or mid or frontier or api_key:
+            # Models/key with no endpoint is a misconfiguration to
+            # name, not "nothing configured".
+            raise ValueError(
+                "free executor model/key is configured but no "
+                "endpoint is set; set WORLD_FREE_BASE_URL, "
+                "GEMINI_API_KEY, GROQ_API_KEY, or OLLAMA_HOST"
+            )
         return {}
     if not (small or mid or frontier):
         # A configured endpoint with no model is a misconfiguration

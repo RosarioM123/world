@@ -594,3 +594,33 @@ def test_executor_finish_reason_variants_and_empty_content(monkeypatch):
             base_url="http://localhost:11434/v1", model="m",
             api_key="key\U0001f511",
         )
+
+
+def test_free_executors_from_env_misconfiguration_is_named():
+    import pytest
+
+    from world.kernel import free_executors_from_env
+
+    with pytest.raises(ValueError, match="mapping"):
+        free_executors_from_env([])  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="no endpoint"):
+        free_executors_from_env({"WORLD_MODEL_SMALL": "m"})
+    with pytest.raises(ValueError, match="no endpoint"):
+        free_executors_from_env({"WORLD_FREE_API_KEY": "k"})
+    assert free_executors_from_env({}) == {}
+    # Provider key beside a manual endpoint is used, not ignored.
+    executors = free_executors_from_env({
+        "WORLD_FREE_BASE_URL": "https://example.com/v1",
+        "GEMINI_API_KEY": "gk",
+        "WORLD_MODEL_SMALL": "m",
+    })
+    assert executors["free-small"]._api_key == "gk"
+    # OLLAMA_HOST with a path is a full base URL, used as given.
+    executors = free_executors_from_env(
+        {"OLLAMA_HOST": "localhost:11434/custom"}
+    )
+    assert executors["free-small"].base_url.endswith("/custom")
+    executors = free_executors_from_env(
+        {"OLLAMA_HOST": "http://h:11434/V1"}
+    )
+    assert executors["free-small"].base_url == "http://h:11434/V1"
