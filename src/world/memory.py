@@ -1037,6 +1037,17 @@ class MemoryStore:
             # matches (future-valid, superseded, not yet recorded)
             # must not eat the candidate pool and starve the one
             # visible fact of its lexical rank.
+            # Subject/predicate scope in SQL too, before LIMIT:
+            # filtering after would let other entities' matches
+            # fill the pool and starve the scoped fact's rank.
+            scope_sql = ""
+            scope_params: list[object] = []
+            if subject is not None:
+                scope_sql += " AND facts.subject=?"
+                scope_params.append(subject)
+            if predicate is not None:
+                scope_sql += " AND facts.predicate=?"
+                scope_params.append(predicate)
             rows = self._conn.execute(
                 "SELECT facts_fts.rowid AS rowid FROM facts_fts"
                 " JOIN facts ON facts.id = facts_fts.rowid"
@@ -1046,10 +1057,11 @@ class MemoryStore:
                 " AND facts.recorded_at <= ?"
                 " AND (facts.superseded_at IS NULL"
                 "      OR facts.superseded_at > ?)"
-                " ORDER BY bm25(facts_fts) LIMIT ?",
+                + scope_sql
+                + " ORDER BY bm25(facts_fts) LIMIT ?",
                 (
                     match, as_of_valid, as_of_valid, as_of_recorded,
-                    as_of_recorded, candidate_pool,
+                    as_of_recorded, *scope_params, candidate_pool,
                 ),
             ).fetchall()
             rank = 0

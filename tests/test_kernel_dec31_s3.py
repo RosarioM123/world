@@ -446,3 +446,16 @@ def test_recall_subject_predicate_filter():
     hits = store.recall("alpha", subject=" world ", predicate="plan")
     assert [h.fact.predicate for h in hits] == ["plan"]
     assert store.recall("alpha", subject="nobody") == []
+
+
+def test_recall_filter_does_not_starve_fts_pool():
+    # The subject filter applied after the FTS LIMIT: other
+    # subjects' matches filled the candidate pool and the scoped
+    # fact lost its lexical rank.
+    store = MemoryStore()
+    for i in range(60):
+        store.remember(f"other{i}", "note", str(i),
+                       "alpha alpha alpha alpha")
+    store.remember("target", "note", "x", "alpha")
+    hits = store.recall("alpha", subject="target", candidate_pool=5)
+    assert hits and hits[0].fts_rank is not None
