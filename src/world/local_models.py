@@ -135,10 +135,24 @@ def _looks_valid(dest: Path, kind: str | None = None) -> bool:
         return False
     if (kind or dest.suffix) == ".json":
         try:
-            json.loads(dest.read_text(encoding="utf-8"))
+            parsed = json.loads(dest.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return False
-    return not ((kind or dest.suffix) == ".onnx" and size < 1_000_000)
+        # "{}" and "123" parse as JSON but are not tokenizers; a
+        # poisoned cache passed this gate and failed load forever.
+        return isinstance(parsed, dict) and "model" in parsed
+    if (kind or dest.suffix) == ".onnx":
+        if size < 1_000_000:
+            return False
+        try:
+            with open(dest, "rb") as fh:
+                head = fh.read(1)
+        except OSError:
+            return False
+        # ONNX ModelProto starts with field 1 (ir_version) varint
+        # tag 0x08; a zero-filled or HTML file never does.
+        return head == b"\x08"
+    return True
 
 
 # Real models here are tens of MB; a runaway or hostile response

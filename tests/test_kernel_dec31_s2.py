@@ -746,3 +746,19 @@ def test_local_model_spec_and_injection_validation(tmp_path):
         ensure_model_files(
             ModelSpec(name="x", repo="a/b"), cache_dir=123  # type: ignore[arg-type]
         )
+
+
+def test_poisoned_model_cache_fails_structural_validation(tmp_path):
+    from world.local_models import _looks_valid
+
+    onnx = tmp_path / "model_quantized.onnx"
+    onnx.write_bytes(b"\x00" * 1_000_001)
+    assert _looks_valid(onnx) is False
+    onnx.write_bytes(b"\x08" + b"\x00" * 1_000_000)
+    assert _looks_valid(onnx) is True
+    tok = tmp_path / "tokenizer.json"
+    for bad in ("{}", "123", "[]"):
+        tok.write_text(bad)
+        assert _looks_valid(tok) is False
+    tok.write_text('{"model": {"type": "WordPiece"}}')
+    assert _looks_valid(tok) is True
