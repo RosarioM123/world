@@ -33,8 +33,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Protocol
 
 from .contracts import ContractGate, LockedSpec
@@ -606,7 +606,7 @@ class Kernel:
                 "executors must be a mapping of tier name to callable"
             )
         if reranker is not None and not callable(reranker):
-            raise ValueError("reranker must be callable")  # noqa: TRY004
+            raise ValueError("reranker must be callable")
         if (
             isinstance(executor_retries, bool)
             or not isinstance(executor_retries, int)

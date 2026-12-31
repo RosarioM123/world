@@ -252,13 +252,13 @@ class MemoryStore:
         if not isinstance(path, (str, Path)) or not str(path).strip():
             # MemoryStore(123) used to create a file named "123"
             # in the cwd instead of naming the type error.
-            raise ValueError(  # noqa: TRY004 - layer validation
+            raise ValueError(
                 "path must be a non-empty string or Path"
             )
         if embedder is not None and not callable(
             getattr(embedder, "embed", None)
         ):
-            raise ValueError("embedder must provide embed(text)")  # noqa: TRY004
+            raise ValueError("embedder must provide embed(text)")
         if not callable(now_fn):
             raise ValueError("now_fn must be callable")  # noqa: TRY004
         self._conn = sqlite3.connect(str(path), timeout=30.0)
@@ -779,13 +779,13 @@ class MemoryStore:
                     )
                 superseded_by.add(supersedes)
             if record.get("superseded_at") is None:
-                key = (record["subject"], record["predicate"])  # type: ignore[assignment]
+                key = (str(record["subject"]), str(record["predicate"]))
                 if key in current_keys:
                     raise ValueError(
                         f"{where} is a second current belief for "
                         f"{key[0]}/{key[1]}"
                     )
-                current_keys.add(key)  # type: ignore[arg-type]
+                current_keys.add(key)
             if old_id is not None:
                 by_old_id[old_id] = record
             cleaned.append(record)

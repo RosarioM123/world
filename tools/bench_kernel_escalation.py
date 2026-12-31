@@ -50,7 +50,7 @@ def bench(tasks: int = 200) -> dict[str, object]:
     for task_id in range(tasks):
         difficulty = _difficulty(task_id)
 
-        def make_executor(capability: int):
+        def make_executor(capability: float, difficulty: int = difficulty):
             def executor(task, tier, recalled, prior):
                 return "solved" if capability >= difficulty else "nope"
 
