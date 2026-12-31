@@ -611,3 +611,19 @@ def test_rogue_attack_cannot_drain_large_entity(isolated_db):
     assert entity["available_liquidity"] == 200_000_000
     with pytest.raises(ValueError):
         engine.rogue_agent_attack("")
+
+
+def test_sdk_import_preserves_entity_locks(isolated_db, tmp_path):
+    # replay_to had no LOCK/UNLOCK branch: a locked server entity
+    # synced to the SDK as ACTIVE and accepted intents locally.
+    from world_engine.core import engine
+    from world_sdk.ledger import LocalLedger
+
+    engine.register_entity("node2", 100, 1000)
+    engine.lock_entity("node2")
+    rows = engine.get_ledger(limit=100)
+    ledger = LocalLedger(tmp_path / "sdk.db")
+    ledger.import_ledger_rows(list(reversed(rows)))
+    assert ledger.get_entity("node2")["status"] == "LOCKED"
+    verdict = ledger.intent("node2", "X", deltas=(-1, 0))
+    assert verdict["status"] == "REJECTED"

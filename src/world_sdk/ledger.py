@@ -614,6 +614,34 @@ class LocalLedger:
             ).fetchall()
         for row in rows:
             payload = json.loads(row["payload"])
+            if payload.get("action") in ("LOCK_ENTITY", "UNLOCK_ENTITY"):
+                # Locks are ledger events; dropping them synced a
+                # locked server entity as ACTIVE locally.
+                locked_id = payload.get("entity_id")
+                entity = (
+                    state.get(locked_id)
+                    if isinstance(locked_id, str)
+                    else None
+                )
+                if entity is None and isinstance(locked_id, str):
+                    # Entity created outside the ledger (seed,
+                    # transcript-knowledge): materialize from the
+                    # lock row's recorded pre-image.
+                    entity = state[locked_id] = {
+                        "entity_id": locked_id,
+                        "capacity": payload.get("previous_capacity", 0.0),
+                        "available_liquidity": payload.get(
+                            "previous_cash", 0.0
+                        ),
+                        "status": "ACTIVE",
+                    }
+                if entity is not None:
+                    entity["status"] = (
+                        "LOCKED"
+                        if payload["action"] == "LOCK_ENTITY"
+                        else "ACTIVE"
+                    )
+                continue
             if payload.get("action") == "REGISTER_ENTITY":
                 new_id = payload.get("entity_id")
                 if isinstance(new_id, str) and new_id:
