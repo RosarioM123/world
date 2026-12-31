@@ -410,6 +410,35 @@ def cmd_memory_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _fact_json(fact) -> dict:
+    return {
+        "id": fact.id,
+        "subject": fact.subject,
+        "predicate": fact.predicate,
+        "object": fact.object,
+        "text": fact.text,
+        "valid_from": fact.valid_from,
+        "valid_to": fact.valid_to,
+        "recorded_at": fact.recorded_at,
+        "superseded_at": fact.superseded_at,
+        "supersedes_id": fact.supersedes_id,
+    }
+
+
+def cmd_memory_history(args: argparse.Namespace) -> int:
+    with closing(_memory_store(args)) as store:
+        facts = store.history(args.subject, args.predicate)
+    _print_json([_fact_json(f) for f in facts])
+    return 0
+
+
+def cmd_memory_current(args: argparse.Namespace) -> int:
+    with closing(_memory_store(args)) as store:
+        fact = store.current(args.subject, args.predicate)
+    _print_json(_fact_json(fact) if fact is not None else None)
+    return 0
+
+
 def cmd_memory_subjects(args: argparse.Namespace) -> int:
     with closing(_memory_store(args)) as store:
         _print_json(store.subjects())
@@ -1667,6 +1696,20 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--db", required=True, help="memory store SQLite file")
     m.add_argument("--subject", default=None)
     m.set_defaults(func=cmd_memory_export)
+    m = mem.add_parser(
+        "history", help="every version of one belief as JSON"
+    )
+    m.add_argument("--db", required=True, help="memory store SQLite file")
+    m.add_argument("subject")
+    m.add_argument("predicate")
+    m.set_defaults(func=cmd_memory_history)
+    m = mem.add_parser(
+        "current", help="the current belief for subject+predicate"
+    )
+    m.add_argument("--db", required=True, help="memory store SQLite file")
+    m.add_argument("subject")
+    m.add_argument("predicate")
+    m.set_defaults(func=cmd_memory_current)
     m = mem.add_parser(
         "subjects", help="subjects with fact/current counts as JSON"
     )

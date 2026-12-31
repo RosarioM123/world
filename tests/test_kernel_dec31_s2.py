@@ -139,3 +139,27 @@ def test_cli_memory_import_subjects_round_trip(tmp_path, capsys):
         "memory", "import", "--db", str(fresh), "--file", str(bad),
     ]) == 1
     assert not fresh.exists()
+
+
+def test_cli_memory_history_and_current(tmp_path, capsys):
+    from world.cli import main
+
+    db = tmp_path / "m.db"
+    store = MemoryStore(db)
+    store.remember("rosario", "city", "nyc", "Rosario lives in NYC")
+    store.remember("rosario", "city", "boston", "Rosario moved to Boston")
+    store.close()
+    assert main([
+        "memory", "history", "--db", str(db), "rosario", "city",
+    ]) == 0
+    history = json.loads(capsys.readouterr().out)
+    assert [h["object"] for h in history] == ["nyc", "boston"]
+    assert history[0]["superseded_at"] is not None
+    assert main([
+        "memory", "current", "--db", str(db), "rosario", "city",
+    ]) == 0
+    assert json.loads(capsys.readouterr().out)["object"] == "boston"
+    assert main([
+        "memory", "current", "--db", str(db), "nobody", "city",
+    ]) == 0
+    assert json.loads(capsys.readouterr().out) is None
