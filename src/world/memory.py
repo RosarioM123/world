@@ -167,9 +167,18 @@ def _dequantize(packed: bytes, scale: float) -> list[float]:
 
 
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b, strict=False))
-    na = math.sqrt(sum(x * x for x in a)) or 1.0
-    nb = math.sqrt(sum(y * y for y in b)) or 1.0
+    # Scale by each vector's peak first: finite-but-huge components
+    # (1e308) square to inf and inf/inf is NaN, which recall read
+    # as "not relevant"; tiny components underflow to a 0 norm.
+    peak_a = max((abs(x) for x in a), default=0.0)
+    peak_b = max((abs(y) for y in b), default=0.0)
+    if peak_a == 0.0 or peak_b == 0.0:
+        return 0.0
+    sa = [x / peak_a for x in a]
+    sb = [y / peak_b for y in b]
+    dot = sum(x * y for x, y in zip(sa, sb, strict=False))
+    na = math.sqrt(sum(x * x for x in sa)) or 1.0
+    nb = math.sqrt(sum(y * y for y in sb)) or 1.0
     return dot / (na * nb)
 
 
