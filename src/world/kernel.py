@@ -208,7 +208,9 @@ class OpenAICompatibleExecutor:
         temperature: float = 0.2,
     ) -> None:
         if not isinstance(base_url, str):
-            raise ValueError("base_url must be an http(s) URL string")
+            raise ValueError(  # noqa: TRY004
+                "base_url must be an http(s) URL string"
+            )
         base_url = base_url.strip()
         parsed = urllib.parse.urlparse(base_url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -369,7 +371,10 @@ def free_executors_from_env(
     env = os.environ if env is None else env
 
     def _clean(name: str) -> str | None:
-        value = (env.get(name) or "").strip()
+        raw = env.get(name)
+        if raw is not None and not isinstance(raw, str):
+            raise ValueError(f"{name} must be a string")
+        value = (raw or "").strip()
         return value or None
 
     small = _clean("WORLD_MODEL_SMALL")
@@ -398,7 +403,7 @@ def free_executors_from_env(
         in ("1", "true", "yes", "on")
     ):
         host = _clean("OLLAMA_HOST") or "http://localhost:11434"
-        if not host.startswith("http"):
+        if "://" not in host:
             host = f"http://{host}"
         host = host.rstrip("/")
         # OLLAMA_HOST copied from an OpenAI-compatible config may

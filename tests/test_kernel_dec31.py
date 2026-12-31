@@ -244,3 +244,18 @@ def test_executor_config_type_validation():
     )
     assert padded.base_url == "http://x/v1"
     assert padded.model == "m"
+
+
+def test_free_executors_env_validation():
+    from world.kernel import free_executors_from_env
+
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
+        free_executors_from_env({"GEMINI_API_KEY": 123})  # type: ignore[dict-item]
+    executors = free_executors_from_env(
+        {"OLLAMA_HOST": "myhost:11434"}
+    )
+    assert executors["free-small"].base_url == (  # type: ignore[attr-defined]
+        "http://myhost:11434/v1"
+    )
+    with pytest.raises(ValueError, match="base_url"):
+        free_executors_from_env({"OLLAMA_HOST": "ftp://host:11434"})
