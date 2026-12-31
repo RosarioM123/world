@@ -646,3 +646,18 @@ def test_transcript_items_rejected_while_locked_are_not_lost(isolated_db):
     assert second["committed"] == 1
     third = transcript_mod.import_transcript(text)
     assert third["skipped_duplicate"] == 1
+
+
+def test_cli_memory_import_malformed_record_leaves_no_db(tmp_path, capsys):
+    # "[42]" is a JSON array, so it passed the CLI shape check,
+    # created the .db, then failed record validation and left an
+    # empty store behind that looks like a successful restore.
+    from world.cli import main
+
+    bad = tmp_path / "bad.json"
+    bad.write_text("[42]")
+    db = tmp_path / "fresh.db"
+    assert main([
+        "memory", "import", "--db", str(db), "--file", str(bad),
+    ]) == 1
+    assert not db.exists()

@@ -513,9 +513,18 @@ def cmd_memory_import(args: argparse.Namespace) -> int:
     path = Path(args.db).expanduser()
     # Parse first, create second: a malformed dump must not leave a
     # fresh empty .db behind that looks like a successful restore.
-    with closing(MemoryStore(path)) as store:
-        count = store.import_facts(data)
-        ok = store.verify_ledger()
+    # Record-level validation happens inside import_facts, after
+    # the file exists, so clean up a store this call created.
+    existed = path.exists()
+    try:
+        with closing(MemoryStore(path)) as store:
+            count = store.import_facts(data)
+            ok = store.verify_ledger()
+    except Exception:
+        if not existed:
+            for suffix in ("", "-wal", "-shm"):
+                Path(f"{path}{suffix}").unlink(missing_ok=True)
+        raise
     if not ok:
         raise ValueError("imported store failed ledger verification")
     _print_json({"imported": count, "db": str(path)})
