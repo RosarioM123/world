@@ -511,3 +511,27 @@ def test_build_prompt_fences_untrusted_newlines():
     assert prompt.rstrip().endswith(
         "Reply with only the deliverable that satisfies the spec."
     )
+
+
+def test_executor_base_url_validation():
+    import pytest
+
+    from world.kernel import OpenAICompatibleExecutor
+
+    for bad in (
+        "http://host:99999/v1",
+        "http://host:80:80/v1",
+        "http://exa mple.com/v1",
+        "http://host\t/v1",
+        "http://host/v1\n.evil",
+        "http://@host/v1",
+        "http://user:pass@host/v1",
+        "http://host/v1/../admin",
+        "http://host/%2e%2e/admin",
+    ):
+        with pytest.raises(ValueError, match="base_url"):
+            OpenAICompatibleExecutor(base_url=bad, model="m")
+    ok = OpenAICompatibleExecutor(
+        base_url="http://localhost:11434/v1/", model="m"
+    )
+    assert ok.base_url == "http://localhost:11434/v1"

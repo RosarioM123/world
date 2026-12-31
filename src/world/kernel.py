@@ -243,10 +243,42 @@ class OpenAICompatibleExecutor:
                 "base_url must be an http(s) URL string"
             )
         base_url = base_url.strip()
+        if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F
+               for c in base_url):
+            # Interior whitespace/control ("exa mple.com", tab in
+            # host, newline in path) passed urlparse and crashed or
+            # smuggled at request time.
+            raise ValueError("base_url must not contain whitespace")
         parsed = urllib.parse.urlparse(base_url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise ValueError(
                 f"base_url must be an http(s) URL, got {base_url!r}"
+            )
+        try:
+            port = parsed.port
+        except ValueError:
+            raise ValueError(
+                f"base_url has an invalid port: {base_url!r}"
+            ) from None
+        if port is not None and not 1 <= port <= 65535:
+            raise ValueError(
+                f"base_url port out of range: {base_url!r}"
+            )
+        if "@" in parsed.netloc:
+            # Covers empty userinfo ("http://@host") too, which the
+            # username check below missed.
+            raise ValueError(
+                "base_url must not contain credentials, query, or fragment"
+            )
+        if any(
+            segment in (".", "..")
+            or urllib.parse.unquote(segment) in (".", "..")
+            for segment in parsed.path.split("/")
+        ):
+            # Dot segments escape the configured base path when the
+            # server normalizes /v1/../admin/chat/completions.
+            raise ValueError(
+                "base_url path must not contain dot segments"
             )
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
             # Credentials belong in api_key (header), never in a URL
