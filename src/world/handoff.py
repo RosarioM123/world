@@ -1056,8 +1056,8 @@ def validate_state(state: AgentState) -> None:
         ("verification", state.verifications),
         ("task", state.tasks),
     ):
-        for item in items:
-            item_id = getattr(item, "id", "")
+        for entity in items:
+            item_id = getattr(entity, "id", "")
             if item_id and item_id != item_id.strip():
                 raise ValueError(
                     f"{section} id {item_id!r} has surrounding "

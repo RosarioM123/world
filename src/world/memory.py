@@ -750,7 +750,7 @@ class MemoryStore:
                         "predicate": record["predicate"],
                         "object": record["object"],
                         "text_hash": hashlib.sha256(
-                            record["text"].encode("utf-8")  # type: ignore[union-attr]
+                            record["text"].encode("utf-8")  # type: ignore[attr-defined]
                         ).hexdigest(),
                         "embedding_hash": hashlib.sha256(
                             packed
