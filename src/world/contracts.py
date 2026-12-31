@@ -15,6 +15,15 @@ from dataclasses import dataclass
 from typing import Any
 
 
+def _materialize(value: object) -> tuple | None:
+    if isinstance(value, (str, bytes, dict, set, frozenset)):
+        return None
+    try:
+        return tuple(value)  # type: ignore[arg-type]
+    except TypeError:
+        return None
+
+
 @dataclass(frozen=True)
 class TestContract:
     __test__ = False  # not a pytest test class
@@ -52,17 +61,25 @@ class LockedSpec:
         # mutated after lock() would otherwise change the spec's
         # content under its sealed hash. A bare string is one
         # requirement typed wrong, not an iterable of requirements.
-        if isinstance(self.requirements, (str, bytes)) or not all(
-            isinstance(req, str) for req in self.requirements
+        # Only ordered sequences: a set's iteration order varies per
+        # process (hash seed), so a spec locked from a set has a
+        # content hash nobody can reproduce; a dict silently drops
+        # its values. Generators are materialized, not consumed by
+        # the type check and then reported empty.
+        requirements = _materialize(self.requirements)
+        if requirements is None or not all(
+            isinstance(req, str) for req in requirements
         ):
             raise ValueError("requirements must be a sequence of strings")
-        if isinstance(self.acceptance_tests, (str, bytes)) or not all(
-            isinstance(test, TestContract)
-            for test in self.acceptance_tests
+        tests = _materialize(self.acceptance_tests)
+        if tests is None or not all(
+            isinstance(test, TestContract) for test in tests
         ):
             raise ValueError(
                 "acceptance_tests must be a sequence of TestContract"
             )
+        object.__setattr__(self, "requirements", requirements)
+        object.__setattr__(self, "acceptance_tests", tests)
         object.__setattr__(self, "spec_id", self.spec_id.strip())
         object.__setattr__(self, "title", self.title.strip())
         object.__setattr__(
@@ -86,6 +103,10 @@ class LockedSpec:
         names = [t.name for t in self.acceptance_tests]
         if len(set(names)) != len(names):
             raise ValueError("acceptance test names must be unique")
+        if not isinstance(self.content_hash, str):
+            # Direct construction skipped the check from_dict
+            # enforces, producing a spec that cannot round-trip.
+            raise ValueError("content_hash must be a string")
 
     def canonical(self) -> str:
         return json.dumps(

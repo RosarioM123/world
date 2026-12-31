@@ -290,3 +290,24 @@ def test_routing_huge_ints_raise_value_error_not_overflow():
     ):
         with pytest.raises(ValueError):
             make()
+
+
+def test_locked_spec_sequence_inputs_are_ordered_and_materialized():
+    import pytest
+
+    from world.contracts import LockedSpec, TestContract
+
+    test = (TestContract("a", "x"),)
+    for bad in ({"alpha", "beta"}, {"r1": False}, None, "r1"):
+        with pytest.raises(ValueError, match="requirements"):
+            LockedSpec("s", "t", bad, test)  # type: ignore[arg-type]
+    for bad in ({TestContract("a", "x")}, {TestContract("a", "x"): 1}, None):
+        with pytest.raises(ValueError, match="acceptance_tests"):
+            LockedSpec("s", "t", ("r",), bad)  # type: ignore[arg-type]
+    spec = LockedSpec(
+        "s", "t", (r for r in ["r1"]), (t for t in test)
+    )
+    assert spec.requirements == ("r1",)
+    assert spec.acceptance_tests == test
+    with pytest.raises(ValueError, match="content_hash"):
+        LockedSpec("s", "t", ("r",), test, content_hash=123)  # type: ignore[arg-type]
