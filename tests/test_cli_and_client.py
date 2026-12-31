@@ -233,3 +233,19 @@ def test_cli_read_commands_do_not_create_missing_world(tmp_path, argv):
     store = tmp_path / "store"
     assert cli.main(["--dir", str(store), *argv]) == 1
     assert not (store / "typo.db").exists()
+
+
+def test_history_since_seq_and_tail(tmp_path):
+    import pytest as _pytest
+
+    from world.core import World
+
+    w = World("w", dir=tmp_path)
+    for i in range(5):
+        w.update({"i": i}, actor="t")
+    assert [r["seq"] for r in w.history(limit=2, tail=True)] == [4, 5]
+    assert [r["seq"] for r in w.history(since_seq=3)] == [4, 5]
+    assert [r["seq"] for r in w.history(limit=1, since_seq=3)] == [4]
+    assert [r["seq"] for r in w.history(limit=2)] == [1, 2]
+    with _pytest.raises(ValueError):
+        w.history(since_seq=-1)

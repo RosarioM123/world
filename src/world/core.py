@@ -2620,8 +2620,19 @@ class World:
             out["state"] = _loads_state(out["state"])
             return out
 
-    def history(self, limit: int | None = None) -> list[dict[str, Any]]:
-        """The verdict log, oldest first (REJECTED attempts included)."""
+    def history(
+        self,
+        limit: int | None = None,
+        *,
+        since_seq: int | None = None,
+        tail: bool = False,
+    ) -> list[dict[str, Any]]:
+        """The verdict log, oldest first (REJECTED attempts included).
+
+        ``since_seq`` pages forward (rows with ``seq > since_seq``);
+        ``tail=True`` with a limit returns the most recent rows
+        instead of the oldest, still oldest-first within the page.
+        """
         if limit is not None:
             limit = _require_int(limit, "limit")
             if limit < 0:
@@ -2634,13 +2645,28 @@ class World:
                 # A limit beyond SQLite's integer range can only mean
                 # "all rows"; binding it would leak an OverflowError.
                 limit = None
-        query = (
-            "SELECT seq, timestamp, actor, note, status FROM versions ORDER BY seq ASC"
-        )
-        params: tuple[Any, ...] = ()
+        if since_seq is not None:
+            since_seq = _require_int(since_seq, "since_seq")
+            if since_seq < 0:
+                raise ValueError(
+                    f"history since_seq must not be negative, got {since_seq}"
+                )
+            if since_seq > _SQLITE_INT_MAX:
+                return []
+        if not isinstance(tail, bool):
+            raise TypeError("history tail must be a bool")
+        query = "SELECT seq, timestamp, actor, note, status FROM versions"
+        params_list: list[Any] = []
+        if since_seq is not None:
+            query += " WHERE seq > ?"
+            params_list.append(since_seq)
+        # Tail without a limit is just the whole log; ordering by
+        # seq DESC only to fetch the newest page, reversed below.
+        query += " ORDER BY seq DESC" if tail and limit is not None else " ORDER BY seq ASC"
         if limit is not None:
             query += " LIMIT ?"
-            params = (limit,)
+            params_list.append(limit)
+        params: tuple[Any, ...] = tuple(params_list)
         with closing(self._connect()) as cx:
             rows = [dict(r) for r in cx.execute(query, params).fetchall()]
         for row in rows:
@@ -2648,6 +2674,8 @@ class World:
             _require_stored_text(row["actor"], "actor", nullable=True)
             _require_stored_text(row["note"], "note")
             _require_stored_text(row["status"], "status")
+        if tail and limit is not None:
+            rows.reverse()
         return rows
 
     def blame(self, path: str, *, version: int | None = None) -> dict[str, Any] | None:
