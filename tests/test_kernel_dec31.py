@@ -103,3 +103,18 @@ def test_recall_validates_query_and_accepts_generator_embedding():
         "hello", embedding=(x for x in [1.0] + [0.0] * 255)
     )
     assert hits and hits[0].fact.text == "hello world"
+
+
+def test_quantize_and_hash_embedder_input_types():
+    from world.memory import HashEmbedder, MemoryStore, quantize_embedding
+
+    packed, _scale = quantize_embedding(x for x in [1.0, 0.0])
+    assert len(packed) == 256
+    store = MemoryStore()
+    fact = store.remember(
+        "s", "p", "o", "generator embedding fact",
+        embedding=(x for x in [0.0, 1.0]),
+    )
+    assert fact.text == "generator embedding fact"
+    with pytest.raises(ValueError, match="text"):
+        HashEmbedder().embed(123)  # type: ignore[arg-type]

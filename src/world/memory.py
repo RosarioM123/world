@@ -109,6 +109,8 @@ class HashEmbedder:
         self.dim = dim
 
     def embed(self, text: str) -> list[float]:
+        if not isinstance(text, str):
+            raise ValueError("text must be a string")  # noqa: TRY004
         vec = [0.0] * self.dim
         for token in _tokens(text):
             digest = hashlib.sha256(token.encode()).digest()
@@ -128,7 +130,10 @@ def quantize_embedding(
     """
     if isinstance(dim, bool) or not isinstance(dim, int) or dim <= 0:
         raise ValueError("dim must be a positive int")
-    if isinstance(vec, (str, bytes)) or not vec:
+    if isinstance(vec, (str, bytes)):
+        raise ValueError("cannot quantize an empty embedding")
+    vec = list(vec)  # generators from embedders are valid vectors
+    if not vec:
         raise ValueError("cannot quantize an empty embedding")
     if any(
         isinstance(v, bool) or not isinstance(v, (int, float))
@@ -569,7 +574,7 @@ class MemoryStore:
     ) -> list[RecallHit]:
         """FTS5 + vector candidates, RRF fusion, then rerank."""
         if not isinstance(query, str):
-            raise ValueError("query must be a string")
+            raise ValueError("query must be a string")  # noqa: TRY004
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive int")
         if (
