@@ -259,3 +259,20 @@ def test_free_executors_env_validation():
     )
     with pytest.raises(ValueError, match="base_url"):
         free_executors_from_env({"OLLAMA_HOST": "ftp://host:11434"})
+
+
+def test_kernel_init_validates_callables():
+    from world.kernel import Kernel
+    from world.memory import MemoryStore
+
+    with pytest.raises(ValueError, match="executor"):
+        Kernel(
+            memory=MemoryStore(),
+            executors={"free-small": 123},  # type: ignore[dict-item]
+        )
+    with pytest.raises(ValueError, match="sleep_fn"):
+        Kernel(
+            memory=MemoryStore(),
+            executors={"free-small": lambda *a: "x"},
+            sleep_fn=123,  # type: ignore[arg-type]
+        )

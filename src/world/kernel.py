@@ -467,6 +467,13 @@ class Kernel:
         ):
             # NaN makes time.sleep raise mid-run; inf hangs forever.
             raise ValueError("retry_backoff_secs must be finite and >= 0")
+        if not callable(sleep_fn):
+            raise ValueError("sleep_fn must be callable")
+        for tier_name, executor in executors.items():
+            if not callable(executor):
+                raise ValueError(
+                    f"executor for {tier_name!r} must be callable"
+                )
         self.memory = memory
         self.executors = dict(executors)
         self.world = world
