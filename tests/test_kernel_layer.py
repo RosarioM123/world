@@ -661,3 +661,20 @@ def test_recall_relevance_floor(tmp_path):
     )]
     hits = store.recall("unrelatedterm", embedding=opposite)
     assert all(h.fact.id != 1 for h in hits)
+
+
+def test_reranker_sees_full_candidate_pool(tmp_path):
+    store = MemoryStore(tmp_path / "m.db", now_fn=Clock())
+    for i in range(60):
+        store.remember(f"s{i}", "is", f"o{i}", f"common term fact {i}")
+    seen = {}
+
+    def reranker(query, hits):
+        seen["n"] = len(hits)
+        return [h.fact.id for h in reversed(hits)]
+
+    hits = store.recall(
+        "common term", limit=5, candidate_pool=50, reranker=reranker
+    )
+    assert seen["n"] == 50
+    assert len(hits) == 5

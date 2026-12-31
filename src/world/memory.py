@@ -688,7 +688,10 @@ class MemoryStore:
                 )
             )
         hits.sort(key=lambda h: -h.score)
-        pool = hits[: max(limit, candidate_pool // 2)]
+        # The reranker sees the whole candidate pool: truncating
+        # to half meant a cross-encoder could never rescue a hit
+        # fused at rank 26-50 into the top limit.
+        pool = hits[:candidate_pool]
         raw_order = (reranker or _lexical_rerank)(query, pool)
         # A model reranker returning a string/None/garbage must not
         # crash recall or iterate characters as ids; fall back to
