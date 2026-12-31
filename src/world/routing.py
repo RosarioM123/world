@@ -151,11 +151,16 @@ class Router:
         # Freeze caller sequences: mutating the list after Router()
         # must not silently change routing, and non-tier elements
         # fail here instead of mid-route with AttributeError.
-        if isinstance(tiers, (str, bytes)) or not all(
-            isinstance(tier, ModelTier) for tier in tiers
-        ):
+        if isinstance(tiers, (str, bytes, dict, set, frozenset)):
             raise ValueError("Router tiers must be ModelTier values")
-        tiers = tuple(tiers)
+        try:
+            tiers = tuple(tiers)
+        except TypeError:
+            raise ValueError(
+                "Router tiers must be ModelTier values"
+            ) from None
+        if not all(isinstance(tier, ModelTier) for tier in tiers):
+            raise ValueError("Router tiers must be ModelTier values")
         if not tiers:
             raise ValueError("Router needs at least one tier")
         names = [tier.name for tier in tiers]
@@ -168,6 +173,10 @@ class Router:
     def _eligible(
         self, task: TaskProfile
     ) -> tuple[list[tuple[ModelTier, float]], dict[str, str]]:
+        if not isinstance(task, TaskProfile):
+            raise ValueError(  # noqa: TRY004 - layer validation
+                "task must be a TaskProfile"
+            )
         ok: list[tuple[ModelTier, float]] = []
         rejected: dict[str, str] = {}
         for tier in self.tiers:

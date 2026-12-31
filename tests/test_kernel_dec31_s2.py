@@ -311,3 +311,21 @@ def test_locked_spec_sequence_inputs_are_ordered_and_materialized():
     assert spec.acceptance_tests == test
     with pytest.raises(ValueError, match="content_hash"):
         LockedSpec("s", "t", ("r",), test, content_hash=123)  # type: ignore[arg-type]
+
+
+def test_router_materializes_generators_and_rejects_wrong_types():
+    import pytest
+
+    from world.routing import ModelTier, Router, TaskProfile
+
+    router = Router(t for t in [ModelTier("a", 0, 0, 0, 1)])
+    assert [t.name for t in router.tiers] == ["a"]
+    for bad in (None, {"a": 1}, {ModelTier("a", 0, 0, 0, 1)}, "a"):
+        with pytest.raises(ValueError, match="ModelTier"):
+            Router(bad)  # type: ignore[arg-type]
+    for bad_task in (None, {"min_capability": 10}, "task"):
+        with pytest.raises(ValueError, match="TaskProfile"):
+            router.route(bad_task)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="TaskProfile"):
+            router.explain(bad_task)  # type: ignore[arg-type]
+    assert router.route(TaskProfile()).tier.name == "a"
