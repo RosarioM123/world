@@ -164,7 +164,7 @@ def _nfc(value: str) -> str:
     return unicodedata.normalize("NFC", value)
 
 
-def _plain_number(value: int | float) -> int | float:
+def _plain_number(value: float) -> int | float:
     """Underlying numeric value, bypassing subclass overrides.
 
     A float subclass whose __float__ lies passed the [0, 1] score
@@ -547,6 +547,8 @@ def wilson_interval(successes: int, n: int, *, z: float = 1.96) -> tuple[float, 
     for name, value in (("successes", successes), ("n", n)):
         if isinstance(value, bool) or not isinstance(value, int):
             raise TypeError(f"{name} must be an int")
+    successes = _plain_int(successes)
+    n = _plain_int(n)
     if n <= 0:
         raise ValueError("n must be positive")
     if not 0 <= successes <= n:
@@ -554,7 +556,7 @@ def wilson_interval(successes: int, n: int, *, z: float = 1.96) -> tuple[float, 
     if isinstance(z, bool) or not isinstance(z, (int, float)):
         raise TypeError("z must be a positive finite number")
     try:
-        z = float(z)
+        z = float(_plain_number(z))
     except OverflowError:
         raise ValueError("z must be a positive finite number") from None
     if not math.isfinite(z) or z <= 0:
@@ -610,14 +612,18 @@ def bootstrap_mean_ci(
         clean.append(float(plain))
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise TypeError("seed must be an int")
-    if (
-        isinstance(resamples, bool)
-        or not isinstance(resamples, int)
-        or not 100 <= resamples <= 100_000
-    ):
+    seed = _plain_int(seed)
+    plain_resamples = (
+        _plain_int(resamples)
+        if isinstance(resamples, int) and not isinstance(resamples, bool)
+        else -1
+    )
+    if not 100 <= plain_resamples <= 100_000:
         raise ValueError("resamples must be an int between 100 and 100000")
+    resamples = plain_resamples
     if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
         raise TypeError("confidence must be a number")
+    confidence = float(_plain_number(confidence))
     if not 0.0 < confidence < 1.0:
         raise ValueError("confidence must lie between 0 and 1")
     if all(value == clean[0] for value in clean):
@@ -705,14 +711,18 @@ def paired_bootstrap_diff(
     diffs = _clean_paired_scores(a, b)
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise TypeError("seed must be an int")
-    if (
-        isinstance(resamples, bool)
-        or not isinstance(resamples, int)
-        or not 100 <= resamples <= 100_000
-    ):
+    seed = _plain_int(seed)
+    plain_resamples = (
+        _plain_int(resamples)
+        if isinstance(resamples, int) and not isinstance(resamples, bool)
+        else -1
+    )
+    if not 100 <= plain_resamples <= 100_000:
         raise ValueError("resamples must be an int between 100 and 100000")
+    resamples = plain_resamples
     if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
         raise TypeError("confidence must be a number")
+    confidence = float(_plain_number(confidence))
     if not 0.0 < confidence < 1.0:
         raise ValueError("confidence must lie between 0 and 1")
     if all(d == diffs[0] for d in diffs):
@@ -751,12 +761,16 @@ def sign_flip_permutation_p(
     diffs = [d for d in _clean_paired_scores(a, b) if d != 0.0]
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise TypeError("seed must be an int")
-    if (
-        isinstance(monte_carlo_resamples, bool)
-        or not isinstance(monte_carlo_resamples, int)
-        or not 100 <= monte_carlo_resamples <= 1_000_000
-    ):
+    seed = _plain_int(seed)
+    plain_mc = (
+        _plain_int(monte_carlo_resamples)
+        if isinstance(monte_carlo_resamples, int)
+        and not isinstance(monte_carlo_resamples, bool)
+        else -1
+    )
+    if not 100 <= plain_mc <= 1_000_000:
         raise ValueError("monte_carlo_resamples must be an int between 100 and 1000000")
+    monte_carlo_resamples = plain_mc
     if not diffs:
         return 1.0
     observed = abs(sum(diffs))
@@ -870,17 +884,22 @@ def minimum_detectable_effect(
 
     if isinstance(n, bool) or not isinstance(n, int):
         raise TypeError("n must be an int")
+    n = _plain_int(n)
     if n <= 0:
         raise ValueError("n must be positive")
+    plain_params: dict[str, float] = {}
     for name, value in (("sd", sd), ("alpha", alpha), ("power", power)):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise TypeError(f"{name} must be a number")
+        plain = _plain_number(value)
         try:
-            finite = math.isfinite(value)
+            finite = math.isfinite(plain)
         except OverflowError:
             finite = False
         if not finite:
             raise ValueError(f"{name} must be finite")
+        plain_params[name] = float(plain)
+    sd, alpha, power = plain_params["sd"], plain_params["alpha"], plain_params["power"]
     if sd <= 0:
         raise ValueError("sd must be positive")
     if not 0.0 < alpha < 1.0:
