@@ -118,8 +118,13 @@ class HashEmbedder:
     """Deterministic signed token-hashing embedder (test/offline stand-in)."""
 
     def __init__(self, dim: int = EMBEDDING_DIM) -> None:
-        if isinstance(dim, bool) or not isinstance(dim, int) or dim <= 0:
-            raise ValueError("dim must be a positive int")
+        if (
+            isinstance(dim, bool)
+            or not isinstance(dim, int)
+            or not 0 < dim <= 65_536
+        ):
+            # An uncapped dim allocates that many floats per embed.
+            raise ValueError("dim must be a positive int <= 65536")
         self.dim = dim
 
     def embed(self, text: str) -> list[float]:
@@ -142,8 +147,12 @@ def quantize_embedding(
     ``value * scale``. Truncation is how Matryoshka-style embeddings
     (e.g. EmbeddingGemma) are shortened, hence truncate, not project.
     """
-    if isinstance(dim, bool) or not isinstance(dim, int) or dim <= 0:
-        raise ValueError("dim must be a positive int")
+    if (
+        isinstance(dim, bool)
+        or not isinstance(dim, int)
+        or not 0 < dim <= 65_536
+    ):
+        raise ValueError("dim must be a positive int <= 65536")
     if isinstance(vec, (str, bytes)):
         raise ValueError(  # noqa: TRY004 - layer validation
             "cannot quantize an empty embedding"

@@ -128,3 +128,16 @@ def test_import_rejects_two_current_beliefs():
                            recorded_at=1.0),
         ])
     assert store.stats()["facts"] == 0
+
+
+def test_embedding_dim_is_capped():
+    # HashEmbedder(dim=10**9) allocated a billion-float list per
+    # embed; quantize_embedding(dim=10**7) packed 10MB per fact.
+    # Stored vectors truncate to EMBEDDING_DIM anyway.
+    from world.memory import HashEmbedder, quantize_embedding
+
+    with pytest.raises(ValueError):
+        HashEmbedder(dim=10**9)
+    with pytest.raises(ValueError):
+        quantize_embedding([1.0], dim=10**7)
+    assert HashEmbedder(dim=4096).dim == 4096
