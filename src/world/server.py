@@ -241,6 +241,43 @@ def _is_int_or_null(value: Any) -> bool:
     return value is None or (isinstance(value, int) and not isinstance(value, bool))
 
 
+def _normalize_host(raw: str) -> str:
+    """Canonical host for allowlist comparison, or "" if malformed.
+
+    One normalizer for config and request: entries were only
+    strip/lowered while the request side stripped brackets/port,
+    so natural forms (example.com., example.com:8000, [::1],
+    münchen.de) silently never matched and locked everyone out.
+    """
+    host = raw.strip().lower()
+    if not host or any(c in host for c in " /@*\\"):
+        return ""
+    if host.startswith("["):
+        end = host.find("]")
+        if end < 0:
+            return ""
+        rest = host[end + 1:]
+        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+            return ""
+        host = host[1:end]
+    elif host.count(":") == 1:
+        name, _, port = host.partition(":")
+        if not port.isdigit():
+            return ""
+        host = name
+    # Bare IPv6 (multiple colons) stays whole; DNS names lose the
+    # trailing root dot and IDNA-encode unicode labels.
+    if ":" not in host:
+        host = host.rstrip(".")
+        if not host:
+            return ""
+        try:
+            host = host.encode("idna").decode("ascii")
+        except UnicodeError:
+            return ""
+    return host
+
+
 def create_app(
     name: str,
     *,
@@ -331,7 +368,13 @@ def create_app(
         for host in allowed_hosts:
             if not isinstance(host, str) or not str.__str__(host).strip():
                 raise ValueError("allowed_hosts entries must be nonempty strings")
-            cleaned.append(str.__str__(host).strip().lower())
+            normalized = _normalize_host(str.__str__(host))
+            if not normalized:
+                raise ValueError(
+                    f"allowed_hosts entry {host!r} is not a hostname "
+                    "(no scheme, path, port-only, or wildcard)"
+                )
+            cleaned.append(normalized)
         host_allowlist = frozenset(cleaned)
     work = World(name, dir=dir, invariants=invariants)
     # No docs/openapi routes: they were unauthenticated and
@@ -349,12 +392,7 @@ def create_app(
     )
 
     def _request_host(request: Request) -> str:
-        host = request.headers.get("host", "").strip().lower()
-        if host.startswith("["):
-            return host[1:].split("]", 1)[0]
-        if ":" in host:
-            return host.rsplit(":", 1)[0]
-        return host
+        return _normalize_host(request.headers.get("host", ""))
 
     if host_allowlist is not None:
 

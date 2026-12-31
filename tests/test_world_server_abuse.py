@@ -360,3 +360,24 @@ def test_valid_query_params_unchanged(store):
     assert c.get("/v1/state?version=1").status_code == 200
     assert c.get("/v1/history?limit=1").status_code == 200
     assert c.get("/v1/proposals/1").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "allowed,host",
+    [
+        (["example.com."], "example.com"),
+        (["example.com"], "example.com."),
+        (["example.com:8000"], "example.com:8000"),
+        (["[::1]"], "[::1]:8000"),
+        (["münchen.de"], "xn--mnchen-3ya.de"),
+    ],
+)
+def test_allowed_hosts_natural_forms_match(store, allowed, host):
+    c = _client(store, allowed_hosts=allowed)
+    assert c.get("/v1/state", headers={"host": host}).status_code == 200
+    assert c.get("/v1/state", headers={"host": "evil.com"}).status_code == 403
+
+
+def test_allowed_hosts_scheme_entry_rejected_at_startup(store):
+    with pytest.raises(ValueError, match="allowed_hosts"):
+        create_app("srv", dir=store, allowed_hosts=["https://example.com"])
