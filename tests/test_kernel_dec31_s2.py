@@ -71,3 +71,30 @@ def test_import_facts_refuses_non_empty_store():
     restored.remember("a", "b", "c", "already here")
     with pytest.raises(ValueError, match="empty store"):
         restored.import_facts(_seeded_store().export_facts())
+
+
+def test_import_facts_validation_is_all_or_nothing():
+    import copy
+
+    import pytest
+
+    good = _seeded_store().export_facts()
+    bad_variants = []
+    v = copy.deepcopy(good); v[1]["surprise"] = 1; bad_variants.append(v)
+    v = copy.deepcopy(good); v[0]["text"] = "  "; bad_variants.append(v)
+    v = copy.deepcopy(good); v[0]["valid_from"] = float("nan"); bad_variants.append(v)
+    v = copy.deepcopy(good); v[0]["recorded_at"] = True; bad_variants.append(v)
+    v = copy.deepcopy(good); v[1]["supersedes_id"] = 999; bad_variants.append(v)
+    v = copy.deepcopy(good); v[1]["id"] = v[0]["id"]; bad_variants.append(v)
+    v = copy.deepcopy(good); v[0]["superseded_at"] = 1.0; bad_variants.append(v)
+    v = copy.deepcopy(good); v[2]["valid_to"] = v[2]["valid_from"]; bad_variants.append(v)
+    bad_variants.append("not-a-list")
+    bad_variants.append([{"subject": "x"}])
+    for bad in bad_variants:
+        store = MemoryStore()
+        with pytest.raises(ValueError):
+            store.import_facts(bad)  # type: ignore[arg-type]
+        assert store.stats()["facts"] == 0
+        # Store stays usable after a rejected import.
+        assert store.import_facts(good) == 3
+        assert store.verify_ledger() is True
