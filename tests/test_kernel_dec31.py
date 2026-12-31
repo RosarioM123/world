@@ -191,3 +191,19 @@ def test_memory_stats_counts_current_superseded_and_ledger():
     assert stats["superseded"] == 2
     assert stats["subjects"] == 2
     assert stats["ledger_entries"] == 4
+
+
+def test_memory_export_facts_json_ready_history():
+    import json
+
+    from world.memory import MemoryStore
+
+    store = MemoryStore()
+    store.remember("a", "p", "o1", "first belief")
+    store.remember("a", "p", "o2", "second belief")
+    exported = store.export_facts()
+    assert json.loads(json.dumps(exported)) == exported
+    assert [f["object"] for f in exported] == ["o1", "o2"]
+    assert exported[0]["superseded_at"] is not None
+    assert exported[1]["supersedes_id"] == exported[0]["id"]
+    assert store.export_facts(subject="missing") == []

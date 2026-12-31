@@ -532,6 +532,42 @@ class MemoryStore:
             "ledger_entries": int(ledger),
         }
 
+    def export_facts(
+        self, *, subject: str | None = None
+    ) -> list[dict[str, object]]:
+        """Every fact (superseded included) as JSON-ready dicts.
+
+        The audit/backup view: history() is per-belief, this is the
+        whole store in recorded order, optionally one subject.
+        Embeddings are omitted; they are derived from text.
+        """
+        if subject is not None:
+            _require_text("subject", subject)
+            rows = self._conn.execute(
+                "SELECT * FROM facts WHERE subject=?"
+                " ORDER BY recorded_at, id",
+                (subject,),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM facts ORDER BY recorded_at, id"
+            ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "subject": r["subject"],
+                "predicate": r["predicate"],
+                "object": r["object"],
+                "text": r["text"],
+                "valid_from": r["valid_from"],
+                "valid_to": r["valid_to"],
+                "recorded_at": r["recorded_at"],
+                "superseded_at": r["superseded_at"],
+                "supersedes_id": r["supersedes_id"],
+            }
+            for r in rows
+        ]
+
     def _get(self, fact_id: int) -> Fact:
         row = self._conn.execute(
             "SELECT * FROM facts WHERE id=?", (fact_id,)
