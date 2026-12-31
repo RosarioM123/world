@@ -211,3 +211,25 @@ def test_cli_update_tilde_input_path_reads_under_home(tmp_path, monkeypatch):
         ["--dir", str(store), "update", "w", "--file", "~/in.json"]
     )
     assert rc == 0
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["state", "typo"],
+        ["read", "typo"],
+        ["history", "typo"],
+        ["proposal", "typo", "1"],
+        ["checkpoints", "typo"],
+        ["verify", "typo"],
+        ["blame", "typo", "a"],
+        ["diff", "typo", "--from", "1"],
+        ["export", "typo"],
+    ],
+)
+def test_cli_read_commands_do_not_create_missing_world(tmp_path, argv):
+    from world import cli
+
+    store = tmp_path / "store"
+    assert cli.main(["--dir", str(store), *argv]) == 1
+    assert not (store / "typo.db").exists()

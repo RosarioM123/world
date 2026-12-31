@@ -135,8 +135,26 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 
 def _world(
-    args: argparse.Namespace, invariants: list[Invariant] | None = None
+    args: argparse.Namespace,
+    invariants: list[Invariant] | None = None,
+    *,
+    must_exist: bool = False,
 ) -> World:
+    if must_exist:
+        # Read commands must not create the world they were asked
+        # to read: `verify typo-world` created an empty DB and
+        # reported ok, and polluted `world list`.
+        if not _NAME_RE.fullmatch(args.name or ""):
+            raise ValueError(
+                f"invalid world name {args.name!r}: "
+                "use letters, digits, '-' and '_'"
+            )
+        db = _storage_dir(args) / f"{args.name}.db"
+        if not _is_world_db(db):
+            raise ValueError(
+                f"no such world {args.name!r} in {_storage_dir(args)}; "
+                "run `world init` first"
+            )
     return World(args.name, dir=args.dir, invariants=invariants)
 
 
@@ -265,7 +283,7 @@ def cmd_update_many(args: argparse.Namespace) -> int:
 
 
 def cmd_state(args: argparse.Namespace) -> int:
-    w = _world(args)
+    w = _world(args, must_exist=True)
     try:
         state = w.state(version=args.version, checkpoint=args.checkpoint)
     except (KeyError, ValueError, InvariantViolation) as e:
@@ -277,7 +295,7 @@ def cmd_state(args: argparse.Namespace) -> int:
 
 def cmd_read(args: argparse.Namespace) -> int:
     """Print {"version": v, "state": doc}: the OCC read half in one call."""
-    w = _world(args)
+    w = _world(args, must_exist=True)
     state, version = w.read()
     _print_json({"version": version, "state": state}, sort_keys=True)
     return 0
@@ -318,13 +336,13 @@ def cmd_resume(args: argparse.Namespace) -> int:
 
 
 def cmd_history(args: argparse.Namespace) -> int:
-    w = _world(args)
+    w = _world(args, must_exist=True)
     _print_json(w.history(limit=args.limit))
     return 0
 
 
 def cmd_proposal(args: argparse.Namespace) -> int:
-    w = _world(args)
+    w = _world(args, must_exist=True)
     try:
         proposal = w.proposal(args.seq)
     except KeyError as e:
@@ -335,13 +353,13 @@ def cmd_proposal(args: argparse.Namespace) -> int:
 
 
 def cmd_checkpoints(args: argparse.Namespace) -> int:
-    w = _world(args)
+    w = _world(args, must_exist=True)
     _print_json(w.checkpoints())
     return 0
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    w = _world(args)
+    w = _world(args, must_exist=True)
     report = w.verify_report()
     if report["ok"]:
         print("ok")
@@ -468,7 +486,7 @@ def _canon_equal(a: Any, b: Any) -> bool:
 
 
 def cmd_blame(args: argparse.Namespace) -> int:
-    w = _world(args)
+    w = _world(args, must_exist=True)
     try:
         result = w.blame(args.path, version=args.version)
     except (KeyError, ValueError) as e:
@@ -479,7 +497,7 @@ def cmd_blame(args: argparse.Namespace) -> int:
 
 
 def cmd_diff(args: argparse.Namespace) -> int:
-    w = _world(args)
+    w = _world(args, must_exist=True)
     try:
         old = w.state(version=args.from_version)
         new = (
@@ -581,7 +599,7 @@ def cmd_export(args: argparse.Namespace) -> int:
             raise ValueError(
                 f"refusing to export over the world's own database {target}"
             )
-    w = _world(args)
+    w = _world(args, must_exist=True)
     if args.file and args.file != "-":
         target = Path(args.file).expanduser().resolve()
         own = {w.path.resolve()}
