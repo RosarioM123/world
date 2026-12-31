@@ -384,3 +384,36 @@ def test_kernel_run_summary_and_total_latency():
     )
     assert "rejected" in rejected.summary()
     assert "cost budget" in rejected.summary()
+
+
+def test_kernel_recall_limit_is_configurable():
+    # Recall depth was hardcoded at 5 hits; a task whose spec
+    # needs more context (or a tight prompt budget needing less)
+    # had no knob. plan() also hid the wall-clock cap.
+    from world.kernel import Kernel, KernelTask
+
+    store = MemoryStore()
+    for i in range(8):
+        store.remember(f"s{i}", "note", str(i),
+                       f"alpha note number {i} about alpha")
+    seen = {}
+
+    def executor(task, tier, recalled, prior):
+        seen["n"] = len(recalled)
+        return "done"
+
+    kernel = Kernel(memory=store,
+                    executors={"free-small": executor},
+                    recall_limit=2, max_wall_secs=30.0)
+    task = KernelTask(spec=_spec(),
+                      check=lambda o: {"t1": o is not None},
+                      recall_query="alpha note")
+    plan = kernel.plan(task)
+    assert plan["recall_limit"] == 2
+    assert plan["max_wall_secs"] == 30.0
+    run = kernel.run(task)
+    assert run.accepted and seen["n"] == 2
+    with pytest.raises(ValueError):
+        Kernel(memory=store, executors={}, recall_limit=0)
+    with pytest.raises(ValueError):
+        Kernel(memory=store, executors={}, recall_limit=True)

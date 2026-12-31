@@ -583,6 +583,7 @@ class Kernel:
         sleep_fn: Callable[[float], None] = time.sleep,
         max_est_cost: float | None = None,
         max_wall_secs: float | None = None,
+        recall_limit: int = 5,
         clock_fn: Callable[[], float] = time.monotonic,
     ) -> None:
         if not isinstance(memory, MemoryStore):
@@ -621,6 +622,12 @@ class Kernel:
             raise ValueError("max_wall_secs must be finite and > 0")
         if not callable(clock_fn):
             raise ValueError("clock_fn must be callable")  # noqa: TRY004
+        if (
+            isinstance(recall_limit, bool)
+            or not isinstance(recall_limit, int)
+            or not 0 < recall_limit <= 100
+        ):
+            raise ValueError("recall_limit must be an int in [1, 100]")
         if max_est_cost is not None and (
             isinstance(max_est_cost, bool)
             or not isinstance(max_est_cost, (int, float))
@@ -654,6 +661,7 @@ class Kernel:
         self._sleep = sleep_fn
         self.max_est_cost = max_est_cost
         self.max_wall_secs = max_wall_secs
+        self.recall_limit = recall_limit
         self._clock = clock_fn
 
     def _call_executor(
@@ -752,6 +760,8 @@ class Kernel:
             "tiers": tiers,
             "est_cost_if_all_tiers_run": cumulative,
             "max_est_cost": self.max_est_cost,
+            "max_wall_secs": self.max_wall_secs,
+            "recall_limit": self.recall_limit,
             "warnings": warnings,
             "executor_retries": self.executor_retries,
         }
@@ -777,7 +787,7 @@ class Kernel:
 
         query = task.recall_query or task.spec.title
         recalled = self.memory.recall(
-            query, limit=5, reranker=self.reranker
+            query, limit=self.recall_limit, reranker=self.reranker
         )
 
         try:
