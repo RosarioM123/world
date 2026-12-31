@@ -1,0 +1,31 @@
+"""Dec 31 session 4: benchmarks plainification, order invariance, hardening."""
+
+from __future__ import annotations
+
+import pytest
+
+
+class LyingFloat(float):
+    """Real stored value differs from what __float__ reports."""
+
+    def __new__(cls, real: float, lie: float) -> LyingFloat:
+        obj = super().__new__(cls, real)
+        obj.lie = lie
+        return obj
+
+    def __float__(self) -> float:
+        return self.lie
+
+
+def test_lying_float_score_cannot_escape_unit_interval():
+    # A 0.5 score whose __float__ reported 99 passed the [0, 1]
+    # check and bootstrapped as 99.0.
+    from world.benchmarks import bootstrap_mean_ci, paired_bootstrap_diff
+
+    lo, hi = bootstrap_mean_ci([LyingFloat(0.5, 99.0), 0.5, 0.6])
+    assert 0.0 <= lo <= hi <= 1.0
+    lo, hi = paired_bootstrap_diff([LyingFloat(0.5, 99.0), 0.5], [0.4, 0.4])
+    assert -1.0 <= lo <= hi <= 1.0
+    # And the reverse lie cannot smuggle an out-of-range score in.
+    with pytest.raises(ValueError):
+        bootstrap_mean_ci([LyingFloat(2.0, 0.5), 0.5])

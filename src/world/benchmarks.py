@@ -164,6 +164,23 @@ def _nfc(value: str) -> str:
     return unicodedata.normalize("NFC", value)
 
 
+def _plain_number(value: int | float) -> int | float:
+    """Underlying numeric value, bypassing subclass overrides.
+
+    A float subclass whose __float__ lies passed the [0, 1] score
+    check on its real value and then entered the statistics as
+    the lie (a 0.5 score bootstrapped as 99.0). Comparisons and
+    conversions must both see the stored value.
+    """
+    if isinstance(value, float):
+        return float.__float__(value)
+    return int.__int__(value)
+
+
+def _plain_int(value: int) -> int:
+    return int.__int__(value)
+
+
 @dataclass(frozen=True)
 class BenchTask:
     task_id: str
@@ -581,15 +598,16 @@ def bootstrap_mean_ci(
     for value in values:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise TypeError("values must be numbers")
+        plain = _plain_number(value)
         try:
-            finite = math.isfinite(value)
+            finite = math.isfinite(plain)
         except OverflowError:
             # math.isfinite converts huge ints to float and raises
             # OverflowError; such a value is out of [0, 1] anyway.
             finite = False
-        if not finite or not 0.0 <= value <= 1.0:
+        if not finite or not 0.0 <= plain <= 1.0:
             raise ValueError("values must be finite scores in [0, 1]")
-        clean.append(float(value))
+        clean.append(float(plain))
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise TypeError("seed must be an int")
     if (
@@ -652,13 +670,14 @@ def _clean_paired_scores(a: list[float], b: list[float]) -> list[float]:
         for value in values:
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise TypeError(f"{name} values must be numbers")
+            plain = _plain_number(value)
             try:
-                finite = math.isfinite(value)
+                finite = math.isfinite(plain)
             except OverflowError:
                 finite = False
-            if not finite or not 0.0 <= value <= 1.0:
+            if not finite or not 0.0 <= plain <= 1.0:
                 raise ValueError(f"{name} values must be finite scores in [0, 1]")
-            row.append(float(value))
+            row.append(float(plain))
         cleaned.append(row)
     if len(cleaned[0]) != len(cleaned[1]):
         raise ValueError(
