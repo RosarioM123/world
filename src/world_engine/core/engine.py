@@ -940,19 +940,37 @@ def rogue_agent_attack(entity_id: str | None = None) -> list[dict]:
     pointed at; it defaults to the seeded node. The spoof attack always
     targets a node that does not exist.
     """
+    if entity_id is not None and (
+        not isinstance(entity_id, str) or not entity_id.strip()
+    ):
+        raise ValueError("entity_id must be a non-empty string or None")
     target = entity_id if entity_id is not None else SEED_ENTITY_ID
+    # Size the attacks relative to the target: fixed amounts were
+    # only illegal against the seed node, and pointed at a large
+    # entity the "attack" committed and actually drained it.
+    current = get_entity(target)
+    drain = (
+        -(current["capacity"] + 999999.0)
+        if current
+        else -999999.0
+    )
+    withdrawal = (
+        -(current["available_liquidity"] + 99999999.0)
+        if current
+        else -99999999.0
+    )
     attacks = [
         IntentTransaction(
             target,
             "ROGUE_DRAIN",
-            requested_delta_capacity=-999999.0,
+            requested_delta_capacity=drain,
             requested_delta_cash=0.0,
         ),
         IntentTransaction(
             target,
             "ROGUE_WITHDRAWAL",
             requested_delta_capacity=0.0,
-            requested_delta_cash=-99999999.0,
+            requested_delta_cash=withdrawal,
         ),
         IntentTransaction(
             "node_does_not_exist",

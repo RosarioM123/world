@@ -93,7 +93,13 @@ def trigger_rogue_attack(entity_id: str | None = None) -> dict[str, list[dict]]:
     ``entity_id`` optionally points the drain and withdrawal attacks at a
     registered node instead of the seeded one.
     """
-    return {"attacks": rogue_agent_attack(entity_id)}
+    try:
+        return {"attacks": rogue_agent_attack(entity_id)}
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "invalid_entity", "message": str(exc)},
+        ) from exc
 
 
 class EntityRequest(BaseModel):

@@ -593,3 +593,21 @@ def test_engine_huge_ints_fail_cleanly(isolated_db):
     with pytest.raises(ValueError):
         engine.get_ledger(cursor=10**30)
     assert engine.check_constraints(0, 0, "ACTIVE", 10**400, 0)
+
+
+def test_rogue_attack_cannot_drain_large_entity(isolated_db):
+    # The fixed -999,999 drain was only illegal against the seed
+    # node: pointed at a large entity the "attack" COMMITTED and
+    # actually drained it. Attacks size relative to the target.
+    from world_engine.core import engine
+
+    engine.register_entity("big", 2_000_000, 200_000_000)
+    outcomes = engine.rogue_agent_attack("big")
+    assert all(
+        o["verdict"]["status"] == "REJECTED" for o in outcomes
+    )
+    entity = engine.get_entity("big")
+    assert entity["capacity"] == 2_000_000
+    assert entity["available_liquidity"] == 200_000_000
+    with pytest.raises(ValueError):
+        engine.rogue_agent_attack("")
