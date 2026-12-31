@@ -507,3 +507,37 @@ def test_reconcile_absent_clears_review_reason(world):
     assert "review_reason" not in record
     tx.begin_execution(world, "t1", actor="agent-a")
     assert "review_reason" not in tx.get_transaction(world, "t1")
+
+
+def _tamper(world, mutate, key="transactions"):
+    doc, version = world.read()
+    mutate(doc)
+    world.update(
+        doc, actor="mallory", expected_version=version,
+        _allow_reserved={key},
+    )
+
+
+def test_stored_attempts_over_max_attempts_is_malformed(world):
+    tx.propose(world, "t", "pay", {"max_attempts": 1}, actor="a")
+    tx.authorize(world, "t", actor="a")
+    key = tx.begin_execution(world, "t", actor="a")
+
+    def mutate(doc):
+        r = doc["transactions"]["t"]
+        at = r["history"][-1]["at"]
+        r["history"] += [
+            {"from": "executing", "to": "authorized",
+             "actor": "a", "at": at + 1},
+            {"from": "authorized", "to": "executing",
+             "actor": "a", "at": at + 2},
+        ]
+        r["transitions"] = len(r["history"]) - 1
+        r["attempts"] = 2
+        r["reconciliations"] = 1
+
+    _tamper(world, mutate)
+    with pytest.raises(tx.TransactionError, match="max_attempts"):
+        tx.record_observation(
+            world, "t", {"idempotency_key": key, "ok": True}, actor="a"
+        )

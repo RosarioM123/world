@@ -592,6 +592,16 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
         executions = sum(1 for entry in history if entry.get("to") == EXECUTING)
         if record["attempts"] != executions:
             problems.append("attempts does not match executions in history")
+        cap = record["payload"].get("max_attempts")
+        if (
+            isinstance(cap, int)
+            and not isinstance(cap, bool)
+            and record["attempts"] > cap
+        ):
+            # begin_execution could never produce this record;
+            # observing/verifying/committing it launders a planted
+            # over-cap execution into a committed outcome.
+            problems.append("attempts exceeds payload max_attempts")
         if record["reconciliations"] > record["transitions"]:
             # Each reconciliation lands exactly one transition;
             # a larger counter was planted, not lived.
