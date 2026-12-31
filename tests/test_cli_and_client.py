@@ -249,3 +249,20 @@ def test_history_since_seq_and_tail(tmp_path):
     assert [r["seq"] for r in w.history(limit=2)] == [1, 2]
     with _pytest.raises(ValueError):
         w.history(since_seq=-1)
+
+
+def test_cli_history_tail_and_since_seq(tmp_path, capsys):
+    import json
+
+    from world import cli
+    from world.core import World
+
+    w = World("w", dir=tmp_path)
+    for i in range(5):
+        w.update({"i": i}, actor="t")
+    assert cli.main(["--dir", str(tmp_path), "history", "w",
+                     "--limit", "2", "--tail"]) == 0
+    assert [r["seq"] for r in json.loads(capsys.readouterr().out)] == [4, 5]
+    assert cli.main(["--dir", str(tmp_path), "history", "w",
+                     "--since-seq", "3"]) == 0
+    assert [r["seq"] for r in json.loads(capsys.readouterr().out)] == [4, 5]

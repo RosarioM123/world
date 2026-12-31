@@ -337,7 +337,9 @@ def cmd_resume(args: argparse.Namespace) -> int:
 
 def cmd_history(args: argparse.Namespace) -> int:
     w = _world(args, must_exist=True)
-    _print_json(w.history(limit=args.limit))
+    _print_json(
+        w.history(limit=args.limit, since_seq=args.since_seq, tail=args.tail)
+    )
     return 0
 
 
@@ -1510,6 +1512,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("history", help="print the verdict log as JSON")
     s.add_argument("name")
     s.add_argument("--limit", type=_strict_int, default=None)
+    s.add_argument("--since-seq", type=_strict_int, default=None,
+                   help="only rows with seq greater than this")
+    s.add_argument("--tail", action="store_true",
+                   help="with --limit, the most recent rows")
     s.set_defaults(func=cmd_history)
 
     s = sub.add_parser("proposal", help="print one proposal row as JSON (any status)")
