@@ -93,6 +93,9 @@ class KernelRun:
     checkpoint: str | None
     checkpoint_seq: int | None
     red_reasons: tuple[str, ...] = ()
+    # Why escalation stopped early (cost budget, wall clock), if it
+    # did; empty when the ladder ran to acceptance or exhaustion.
+    stopped_reason: str = ""
 
     @property
     def total_est_cost(self) -> float:
@@ -127,6 +130,7 @@ class KernelRun:
             "checkpoint": self.checkpoint,
             "checkpoint_seq": self.checkpoint_seq,
             "red_reasons": list(self.red_reasons),
+            "stopped_reason": self.stopped_reason,
             "total_est_cost": self.total_est_cost,
             "final_output": self.final_output,
         }
@@ -471,6 +475,7 @@ class Kernel:
         executor_retries: int = 1,
         retry_backoff_secs: float = 0.5,
         sleep_fn: Callable[[float], None] = time.sleep,
+        max_est_cost: float | None = None,
     ) -> None:
         if (
             isinstance(executor_retries, bool)
@@ -488,6 +493,13 @@ class Kernel:
             raise ValueError("retry_backoff_secs must be finite and >= 0")
         if not callable(sleep_fn):
             raise ValueError("sleep_fn must be callable")  # noqa: TRY004
+        if max_est_cost is not None and (
+            isinstance(max_est_cost, bool)
+            or not isinstance(max_est_cost, (int, float))
+            or not math.isfinite(max_est_cost)
+            or max_est_cost < 0
+        ):
+            raise ValueError("max_est_cost must be finite and >= 0")
         for tier_name, executor in executors.items():
             if not callable(executor):
                 raise ValueError(  # noqa: TRY004
@@ -512,6 +524,7 @@ class Kernel:
         self.executor_retries = executor_retries
         self.retry_backoff_secs = retry_backoff_secs
         self._sleep = sleep_fn
+        self.max_est_cost = max_est_cost
 
     def _call_executor(
         self,
@@ -670,7 +683,29 @@ class Kernel:
 
         attempts: list[Attempt] = []
         final_output: str | None = None
+        stopped_reason = ""
+        spent_est = 0.0
         for tier in ladder:
+            tier_est = tier.estimate_cost(
+                task.profile.est_input_tokens,
+                task.profile.est_output_tokens,
+            )
+            if (
+                self.max_est_cost is not None
+                and spent_est + tier_est > self.max_est_cost
+            ):
+                # Escalation is where cost explodes: a cheap tier
+                # failing must not silently authorize a frontier
+                # bill. Stop before the tier that breaks the cap
+                # and say so on the run record.
+                stopped_reason = (
+                    f"cost budget: tier {tier.name} est "
+                    f"{tier_est:.4f} would exceed max_est_cost "
+                    f"{self.max_est_cost} (already spent est "
+                    f"{spent_est:.4f})"
+                )
+                break
+            spent_est += tier_est
             output, error, retries, latency_ms = self._call_executor(
                 task, tier, recalled, attempts
             )
@@ -764,6 +799,7 @@ class Kernel:
             recalled=tuple(hit.fact.text for hit in recalled),
             checkpoint=None,
             checkpoint_seq=None,
+            stopped_reason=stopped_reason,
         )
         return self._record(run)
 
@@ -810,4 +846,5 @@ class Kernel:
             checkpoint=checkpoint,
             checkpoint_seq=checkpoint_seq,
             red_reasons=run.red_reasons,
+            stopped_reason=run.stopped_reason,
         )

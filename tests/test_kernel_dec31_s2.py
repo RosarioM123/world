@@ -163,3 +163,75 @@ def test_cli_memory_history_and_current(tmp_path, capsys):
         "memory", "current", "--db", str(db), "nobody", "city",
     ]) == 0
     assert json.loads(capsys.readouterr().out) is None
+
+
+def _kernel_task():
+    from world.contracts import LockedSpec, TestContract
+    from world.kernel import KernelTask
+    from world.routing import TaskProfile
+
+    spec = LockedSpec(
+        spec_id="slugify",
+        title="Write slugify",
+        requirements=("lowercase",),
+        acceptance_tests=(TestContract("basic", "slugify works"),),
+    ).lock()
+    return KernelTask(
+        spec=spec,
+        check=lambda out: {"basic": out is not None and "ok" in out},
+        profile=TaskProfile(
+            min_capability=50,
+            est_input_tokens=1000,
+            est_output_tokens=1000,
+        ),
+    )
+
+
+def _paid_kernel(max_est_cost):
+    from world.kernel import Kernel
+    from world.routing import ModelTier, Router
+
+    tiers = (
+        ModelTier("cheap", 1.0, 1.0, 100, 60),   # est 2.0
+        ModelTier("pricey", 50.0, 50.0, 100, 95),  # est 100.0
+    )
+    calls = []
+
+    def executor(task, tier, recalled, prior):
+        calls.append(tier.name)
+        return "ok" if tier.name == "pricey" else "nope"
+
+    kernel = Kernel(
+        memory=MemoryStore(),
+        executors={"cheap": executor, "pricey": executor},
+        router=Router(tiers),
+        max_est_cost=max_est_cost,
+    )
+    return kernel, calls
+
+
+def test_kernel_cost_budget_stops_escalation():
+    kernel, calls = _paid_kernel(max_est_cost=10.0)
+    run = kernel.run(_kernel_task())
+    assert calls == ["cheap"]  # pricey never authorized
+    assert run.accepted is False
+    assert "cost budget" in run.stopped_reason
+    assert run.total_est_cost == 2.0
+    assert run.to_state()["stopped_reason"] == run.stopped_reason
+    # A budget that covers the ladder lets escalation finish.
+    kernel, calls = _paid_kernel(max_est_cost=200.0)
+    run = kernel.run(_kernel_task())
+    assert run.accepted is True and run.stopped_reason == ""
+
+
+def test_kernel_rejects_bad_budget():
+    import pytest
+
+    from world.kernel import Kernel
+
+    for bad in (-1, float("nan"), float("inf"), True, "10"):
+        with pytest.raises(ValueError, match="max_est_cost"):
+            Kernel(
+                memory=MemoryStore(), executors={},
+                max_est_cost=bad,  # type: ignore[arg-type]
+            )
