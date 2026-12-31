@@ -799,3 +799,26 @@ def test_role_permissions_is_immutable():
 
     with pytest.raises(TypeError):
         actors.ROLE_PERMISSIONS[Role.VIEWER] = frozenset(Permission)  # type: ignore[index]
+
+
+def test_transaction_clock_moving_backwards_does_not_brick(tmp_path, monkeypatch):
+    # Transitions stamped history with time.time() unchecked, but
+    # the validator requires nondecreasing timestamps: an NTP
+    # correction wrote a record every later transition rejected
+    # as malformed, bricking the transaction permanently.
+    from world import World
+    from world import transactions as tx
+
+    clock = iter([2000.0, 2000.0, 1000.0, 1000.0, 1000.0, 1000.0])
+    monkeypatch.setattr(
+        tx.time, "time", lambda: next(clock, 1000.0)
+    )
+    world = World("tx-clock", dir=tmp_path)
+    tx.propose(world, "t1", "send_report", {"to": "a@b.c"},
+               actor="alice")
+    tx.authorize(world, "t1", actor="alice")
+    record = tx.flag_for_review(
+        world, "t1", actor="alice", reason="check"
+    )
+    ats = [h["at"] for h in record["history"]]
+    assert ats == sorted(ats)

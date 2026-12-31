@@ -822,7 +822,14 @@ def _mutate(
                     f"transaction {other_id!r}; refusing to transition"
                 )
         updated = change(_deepcopy_state(current))
-        updated["updated_at"] = time.time()
+        # Clamp to the last history timestamp: a wall clock moving
+        # backwards (NTP correction) otherwise writes a record the
+        # validator rejects as malformed on every later transition.
+        last_at = max(
+            (h.get("at", 0) for h in current.get("history") or []),
+            default=0,
+        )
+        updated["updated_at"] = max(time.time(), last_at)
         # Same-status moves (needs_review to needs_review on a
         # repeated flag or failed re-verification) are real
         # transitions: transitions increments, so history must
