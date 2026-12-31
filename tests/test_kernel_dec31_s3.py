@@ -201,3 +201,33 @@ def test_cli_memory_remember_creates_and_supersedes(tmp_path, capsys):
         "memory", "current", "--db", str(db), "rosario", "city",
     ]) == 0
     assert json.loads(capsys.readouterr().out)["object"] == "boston"
+
+
+def test_cli_memory_retract(tmp_path, capsys):
+    from world.cli import main
+
+    db = tmp_path / "m.db"
+    assert main([
+        "memory", "remember", "--db", str(db),
+        "world", "status", "alpha", "World is alpha",
+    ]) == 0
+    capsys.readouterr()
+    assert main([
+        "memory", "retract", "--db", str(db), "world", "status",
+    ]) == 0
+    assert json.loads(capsys.readouterr().out)["object"] == "alpha"
+    assert main([
+        "memory", "current", "--db", str(db), "world", "status",
+    ]) == 0
+    assert json.loads(capsys.readouterr().out) is None
+    # Retracting nothing is a clean null, not an error.
+    assert main([
+        "memory", "retract", "--db", str(db), "world", "status",
+    ]) == 0
+    assert json.loads(capsys.readouterr().out) is None
+    # But a missing store is still refused, not created.
+    missing = tmp_path / "nope.db"
+    assert main([
+        "memory", "retract", "--db", str(missing), "world", "status",
+    ]) == 1
+    assert not missing.exists()

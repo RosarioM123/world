@@ -467,6 +467,14 @@ def cmd_memory_remember(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_memory_retract(args: argparse.Namespace) -> int:
+    """Withdraw the current belief; the store must already exist."""
+    with closing(_memory_store(args)) as store:
+        fact = store.retract(args.subject, args.predicate)
+    _print_json(_fact_json(fact) if fact is not None else None)
+    return 0
+
+
 def cmd_memory_import(args: argparse.Namespace) -> int:
     """Restore an export dump into a new/empty memory store."""
     from .memory import MemoryStore
@@ -1752,6 +1760,13 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--valid-to", type=float, default=None,
                    help="valid-time end (epoch seconds)")
     m.set_defaults(func=cmd_memory_remember)
+    m = mem.add_parser(
+        "retract", help="withdraw the current belief for subject+predicate"
+    )
+    m.add_argument("--db", required=True, help="memory store SQLite file")
+    m.add_argument("subject")
+    m.add_argument("predicate")
+    m.set_defaults(func=cmd_memory_retract)
     m = mem.add_parser(
         "import", help="restore an export dump into a new/empty store"
     )
