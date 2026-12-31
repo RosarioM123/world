@@ -488,6 +488,14 @@ def cmd_memory_belief_at(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_memory_beliefs(args: argparse.Namespace) -> int:
+    """Everything the store currently believes, as JSON."""
+    with closing(_memory_store(args)) as store:
+        facts = store.current_beliefs(args.subject)
+    _print_json([_fact_json(f) for f in facts])
+    return 0
+
+
 def cmd_memory_import(args: argparse.Namespace) -> int:
     """Restore an export dump into a new/empty memory store."""
     from .memory import MemoryStore
@@ -1792,6 +1800,13 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--as-of-recorded", type=float, default=None,
                    help="recorded-time point (epoch seconds, default now)")
     m.set_defaults(func=cmd_memory_belief_at)
+    m = mem.add_parser(
+        "beliefs", help="every current belief as JSON"
+    )
+    m.add_argument("--db", required=True, help="memory store SQLite file")
+    m.add_argument("--subject", default=None,
+                   help="only this subject's beliefs")
+    m.set_defaults(func=cmd_memory_beliefs)
     m = mem.add_parser(
         "import", help="restore an export dump into a new/empty store"
     )

@@ -258,3 +258,28 @@ def test_cli_memory_belief_at(tmp_path, capsys):
     # Defaults are now/now on the real clock: both facts are in
     # the past, so the latest belief wins.
     assert json.loads(capsys.readouterr().out)["object"] == "boston"
+
+
+def test_cli_memory_beliefs(tmp_path, capsys):
+    from world.cli import main
+
+    db = tmp_path / "m.db"
+    for subject, predicate, obj, text in (
+        ("rosario", "city", "nyc", "Rosario lives in NYC"),
+        ("world", "status", "alpha", "World is alpha"),
+    ):
+        assert main([
+            "memory", "remember", "--db", str(db),
+            subject, predicate, obj, text,
+        ]) == 0
+        capsys.readouterr()
+    assert main(["memory", "beliefs", "--db", str(db)]) == 0
+    beliefs = json.loads(capsys.readouterr().out)
+    assert [(b["subject"], b["object"]) for b in beliefs] == [
+        ("rosario", "nyc"), ("world", "alpha"),
+    ]
+    assert main([
+        "memory", "beliefs", "--db", str(db), "--subject", "world",
+    ]) == 0
+    beliefs = json.loads(capsys.readouterr().out)
+    assert [b["subject"] for b in beliefs] == ["world"]
