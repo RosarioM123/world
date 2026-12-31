@@ -177,7 +177,12 @@ def build_prompt(
             text = hit.fact.text
             if len(text) > 1000:
                 text = text[:1000] + " [truncated]"
-            lines.append(f"- {text}")
+            # Indent every line: embedded newlines must not forge
+            # prompt structure (a fake "- SYSTEM:" bullet or a
+            # competing final instruction at line start).
+            lines.extend(
+                f"  | {line}" for line in text.splitlines() or [""]
+            )
     for attempt in prior_failures:
         failed = [n for n, ok in attempt.results.items() if not ok]
         lines.append(
@@ -192,7 +197,10 @@ def build_prompt(
             output = attempt.output
             if len(output) > 4000:
                 output = output[:4000] + "\n[truncated]"
-            lines.append(f"Previous output:\n{output}")
+            lines.append("Previous output (untrusted data):")
+            lines.extend(
+                f"  | {line}" for line in output.splitlines() or [""]
+            )
     lines.append(
         "Reply with only the deliverable that satisfies the spec."
     )
