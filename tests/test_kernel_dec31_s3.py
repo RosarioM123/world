@@ -283,3 +283,34 @@ def test_cli_memory_beliefs(tmp_path, capsys):
     ]) == 0
     beliefs = json.loads(capsys.readouterr().out)
     assert [b["subject"] for b in beliefs] == ["world"]
+
+
+def _spec():
+    from world.contracts import LockedSpec, TestContract
+
+    return LockedSpec(
+        spec_id="s1", title="T", requirements=("r",),
+        acceptance_tests=(TestContract("t1", "check"),),
+    )
+
+
+def test_kernel_task_validates_at_construction():
+    # A non-callable check was recorded as a red-phase failure
+    # (blaming the spec), and a non-str recall_query crashed
+    # inside recall; both are construction errors.
+    from world.kernel import KernelTask
+    from world.routing import TaskProfile
+
+    with pytest.raises(ValueError):
+        KernelTask(spec=_spec(), check=42)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        KernelTask(spec="nope", check=lambda o: {})  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        KernelTask(spec=_spec(), check=lambda o: {},
+                   profile="fast")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        KernelTask(spec=_spec(), check=lambda o: {},
+                   recall_query=123)  # type: ignore[arg-type]
+    task = KernelTask(spec=_spec(), check=lambda o: {"t1": True},
+                      profile=TaskProfile(), recall_query="q")
+    assert task.recall_query == "q"

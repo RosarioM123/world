@@ -65,6 +65,18 @@ class KernelTask:
     profile: TaskProfile = field(default_factory=TaskProfile)
     recall_query: str = ""
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.spec, LockedSpec):
+            raise ValueError("spec must be a LockedSpec")  # noqa: TRY004
+        if not callable(self.check):
+            # Otherwise run() records it as a red-phase check
+            # failure, blaming the spec for a wiring error.
+            raise ValueError("check must be callable")  # noqa: TRY004
+        if not isinstance(self.profile, TaskProfile):
+            raise ValueError("profile must be a TaskProfile")  # noqa: TRY004
+        if not isinstance(self.recall_query, str):
+            raise ValueError("recall_query must be a string")  # noqa: TRY004
+
 
 @dataclass(frozen=True)
 class Attempt:
