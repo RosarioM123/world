@@ -115,12 +115,18 @@ the floor the local stack has to beat.
   encoding (`embed_query`) used automatically by `world.memory`.
   `Kernel.plan()` dry-runs a task (ladder + estimated cost, no side
   effects); attempts record routed cost estimates (exactly 0 on free
-  tiers); recalled memory reaches the builder labeled untrusted.
+  tiers); recalled memory reaches the builder labeled untrusted and
+  line-fenced. `Kernel(max_est_cost=..., max_wall_secs=...)` caps
+  escalation by cumulative estimated cost and wall clock, recording
+  `stopped_reason` on the run; `plan()` shows per-tier budget fit.
   `Router.explain()` scores or rejects every tier for debugging a
-  route. `MemoryStore.stats()` / `export_facts()` give the store
-  shape and a JSON audit dump, also from the CLI:
-  `world memory stats|verify|recall|export --db <file>` (read
-  commands never create a store).
+  route. `MemoryStore.stats()` / `subjects()` / `export_facts()`
+  give the store shape and a JSON audit dump, and
+  `import_facts()` restores a dump into an empty store with both
+  time axes and the supersedes chain intact. CLI:
+  `world memory stats|verify|recall|export|subjects|history|current
+  --db <file>` (read commands never create a store) and
+  `world memory import --db <new-file> --file dump.json`.
 
 ## Honest limits
 
@@ -130,7 +136,7 @@ the floor the local stack has to beat.
 - The demo's builder tiers are deterministic stand-ins so it runs
   anywhere; real generation needs Ollama running locally or a
   free-tier API key in the environment.
-- Recall numbers above are a 10-query smoke benchmark on this
+- Recall numbers above are a 30-query smoke benchmark on this
   machine, not a claim against Bao's stack, whose code and evals
   are not public to us.
 
@@ -138,7 +144,7 @@ the floor the local stack has to beat.
 
 `tests/test_kernel_layer.py`, `tests/test_kernel_loop.py`,
 `tests/test_local_models.py`, `tests/test_kernel_bench.py`,
-`tests/test_kernel_dec31.py`: routing
+`tests/test_kernel_dec31.py`, `tests/test_kernel_dec31_s2.py`: routing
 selection/caps/ladder and input validation, spec-hash tamper
 detection and serialization, red/green gate, supersession,
 retraction, and bitemporal recall/history, ledger tamper detection
