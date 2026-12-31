@@ -546,6 +546,10 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
     # commit an outcome no lifecycle ever produced.
     try:
         _validate_payload_semantics(record["payload"])
+        # Stored payloads get the same strict-JSON check receipts
+        # do: a huge int planted in the payload stranded the tx in
+        # observed with a raw ValueError at verify canonicalization.
+        _strict_json_copy(record["payload"])
     except (TypeError, ValueError) as exc:
         problems.append(f"payload semantics are malformed: {exc}")
     if not history:

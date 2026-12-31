@@ -541,3 +541,17 @@ def test_stored_attempts_over_max_attempts_is_malformed(world):
         tx.record_observation(
             world, "t", {"idempotency_key": key, "ok": True}, actor="a"
         )
+
+
+def test_stored_payload_huge_int_is_malformed(world):
+    tx.propose(world, "t", "pay", {"amt": 5}, actor="a")
+    tx.authorize(world, "t", actor="a")
+    key = tx.begin_execution(world, "t", actor="a")
+    _tamper(
+        world,
+        lambda doc: doc["transactions"]["t"]["payload"].update(x=2**5000),
+    )
+    with pytest.raises(tx.TransactionError, match="malformed"):
+        tx.record_observation(
+            world, "t", {"idempotency_key": key, "ok": True}, actor="a"
+        )
