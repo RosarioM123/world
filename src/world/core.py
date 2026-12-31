@@ -2691,7 +2691,7 @@ class World:
         state, so they are ignored; like :meth:`state`, ``version`` must
         be a committed seq (``KeyError`` otherwise).
         """
-        _require_str(path, "path")
+        path = _require_str(path, "path")
         if version is not None:
             version = _require_int(version, "version")
             if version < _SQLITE_INT_MIN or version > _SQLITE_INT_MAX:
@@ -3884,7 +3884,7 @@ class World:
         return out
 
     def _envelope_at(self, seq: int, field: str) -> tuple[dict, str]:
-        _require_str(field, "field")
+        field = _require_str(field, "field")
         # Resolve through proposal(), not state(version=): REJECTED rows
         # are never part of committed time travel, but their envelopes
         # are real ciphertext with escrowed keys, and redaction must
@@ -3925,7 +3925,7 @@ class World:
         there: encrypt before the first write.
         """
         _require_int(seq, "seq")
-        _require_str(field, "field")
+        field = _require_str(field, "field")
         master = _require_master_key(master_key)
         # A dotted key and a nested path can both carry an envelope
         # for the same field name ({"a.b": env1, "a": {"b": env2}}).
@@ -4106,7 +4106,7 @@ class World:
         key). Receipts keep their previous shape, so existing
         callers filtering on ``key_id`` see no change.
         """
-        _require_str(field, "field")
+        field = _require_str(field, "field")
         master = _require_master_key(master_key)
         # One streaming pass over the states in a single connection
         # (Prompt 8 perf): the previous loop called proposal() per
@@ -4205,7 +4205,7 @@ class World:
         # as a redaction answer about a real version. An unknown
         # integer seq still reports not-encrypted.
         _require_int(seq, "seq")
-        _require_str(field, "field")
+        field = _require_str(field, "field")
         try:
             state = self.proposal(seq)["state"]
         except (KeyError, ValueError):

@@ -335,7 +335,7 @@ def impact_of_evidence(state: AgentState, evidence_id: str) -> dict[str, list[An
     "nothing affected".
     """
     _require_state(state)
-    _require_str(evidence_id, "evidence_id")
+    evidence_id = _require_str(evidence_id, "evidence_id")
     if not evidence_id or not any(e.id == evidence_id for e in state.evidence):
         raise KeyError(f"no evidence with id {evidence_id!r} in this state")
     return _impact_from(state, ("evidence", evidence_id))
@@ -350,7 +350,7 @@ def impact_of_claim(state: AgentState, claim_id: str) -> dict[str, list[Any]]:
     :func:`impact_of_evidence` does.
     """
     _require_state(state)
-    _require_str(claim_id, "claim_id")
+    claim_id = _require_str(claim_id, "claim_id")
     if not claim_id or not any(c.id == claim_id for c in state.claims):
         raise KeyError(f"no claim with id {claim_id!r} in this state")
     return _impact_from(state, ("claim", claim_id))
@@ -365,7 +365,7 @@ def impact_of_source(state: AgentState, source_id: str) -> dict[str, list[Any]]:
     silently read as "nothing affected".
     """
     _require_state(state)
-    _require_str(source_id, "source_id")
+    source_id = _require_str(source_id, "source_id")
     if not source_id or not any(s.id == source_id for s in state.sources):
         raise KeyError(f"no source with id {source_id!r} in this state")
     return _impact_from(state, ("source", source_id))
@@ -410,7 +410,7 @@ def challenge_evidence(
     invalid graph.
     """
     _require_state(state)
-    _require_str(evidence_id, "evidence_id")
+    evidence_id = _require_str(evidence_id, "evidence_id")
     if not isinstance(challenge, Evidence):
         raise TypeError(
             f"challenge must be an Evidence, got {type(challenge).__name__}"

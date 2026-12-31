@@ -764,3 +764,28 @@ def test_api_request_models_are_strict(tmp_path, monkeypatch):
             "entity_id": "e1", "capacity": True, "liquidity": 10,
         })
         assert r.status_code == 422
+
+
+def test_lying_str_subclass_cannot_shred_other_fields(tmp_path):
+    # _require_str returns a plain str, but redact/blame/impact
+    # discarded it: a str subclass with lying __eq__ redacting
+    # nonexistent field "zzz" shredded EVERY encrypted field.
+    from world.core import World
+
+    class EvilEq(str):
+        def __eq__(self, other):
+            return True
+
+        def __hash__(self):
+            return hash(str.__str__(self))
+
+    world = World("t", dir=tmp_path)
+    world.update_encrypted(
+        b"K" * 32, {"secret": "s", "other": "k"},
+        ["secret", "other"],
+    )
+    assert world.redact_field(EvilEq("zzz"), b"K" * 32) == []
+    assert world.redaction_status(1, EvilEq("zzz")) == "not-encrypted"
+    receipts = world.redact_field(EvilEq("secret"), b"K" * 32)
+    assert len(receipts) == 1
+    assert world.blame(EvilEq("zzz")) is None
