@@ -309,6 +309,7 @@ Each module docstring states its limits; the short forms:
 
 - `world.routing`: cost/latency model routing (`ModelTier`,
   `TaskProfile`, `Router.route`, `Router.escalation_ladder`,
+  `Router.explain`,
   `NoRouteError`). `DEFAULT_TIERS` prices are relative
   placeholders, not provider quotes.
 - `world.contracts`: locked specs with failing-test contracts
@@ -317,10 +318,10 @@ Each module docstring states its limits; the short forms:
   breaks its content hash and the gate.
 - `world.memory`: bitemporal fact store (`MemoryStore.remember` /
   `recall` / `history` / `belief_at` / `retract` /
-  `verify_ledger`) with FTS5 + int8-vector hybrid retrieval fused
+  `verify_ledger` / `stats` / `export_facts`) with FTS5 + int8-vector hybrid retrieval fused
   by reciprocal rank fusion. `HashEmbedder` is a deterministic
   offline stand-in, not a semantic model.
-- `world.kernel`: the end-to-end loop (`Kernel.run`,
+- `world.kernel`: the end-to-end loop (`Kernel.run` / `Kernel.plan`,
   `KernelTask`, `FREE_TIERS`, `OpenAICompatibleExecutor`,
   `free_executors_from_env`, `build_prompt`): recall, red gate,
   cheapest-tier-first escalation with bounded executor retries,

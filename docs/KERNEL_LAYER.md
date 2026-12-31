@@ -105,6 +105,14 @@ benchmark, not a leaderboard number.
 - `world.kernel` — the loop, free tiers, prompt builder, and the
   OpenAI-compatible executor. Asymmetric embedders get their query
   encoding (`embed_query`) used automatically by `world.memory`.
+  `Kernel.plan()` dry-runs a task (ladder + estimated cost, no side
+  effects); attempts record routed cost estimates (exactly 0 on free
+  tiers); recalled memory reaches the builder labeled untrusted.
+  `Router.explain()` scores or rejects every tier for debugging a
+  route. `MemoryStore.stats()` / `export_facts()` give the store
+  shape and a JSON audit dump, also from the CLI:
+  `world memory stats|verify|recall|export --db <file>` (read
+  commands never create a store).
 
 ## Honest limits
 
@@ -121,7 +129,8 @@ benchmark, not a leaderboard number.
 ## Tests
 
 `tests/test_kernel_layer.py`, `tests/test_kernel_loop.py`,
-`tests/test_local_models.py`, `tests/test_kernel_bench.py`: routing
+`tests/test_local_models.py`, `tests/test_kernel_bench.py`,
+`tests/test_kernel_dec31.py`: routing
 selection/caps/ladder and input validation, spec-hash tamper
 detection and serialization, red/green gate, supersession,
 retraction, and bitemporal recall/history, ledger tamper detection
