@@ -659,7 +659,13 @@ class MemoryStore:
             if row["embedding"] is None:
                 continue
             vec = _dequantize(row["embedding"], row["embedding_scale"])
-            scored.append((_cosine(query_vec, vec), fact_id))
+            sim = _cosine(query_vec, vec)
+            # Relevance floor: a zero-token query ("!!!") has a
+            # zero hash vector and an opposite vector has cosine
+            # -1; both used to earn vector ranks and surface
+            # arbitrary facts as "relevant memory" in prompts.
+            if sim > 0:
+                scored.append((sim, fact_id))
         scored.sort(reverse=True)
         vector_rank = {
             fact_id: rank

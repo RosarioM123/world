@@ -643,3 +643,21 @@ def test_verify_ledger_detects_fts_tamper(tmp_path):
     )
     store._conn.commit()
     assert not store.verify_ledger()
+
+
+def test_recall_relevance_floor(tmp_path):
+    store = MemoryStore(tmp_path / "m.db", now_fn=Clock())
+    store.remember("a", "is", "b", "alpha beta gamma")
+    store.remember("c", "is", "d", "delta epsilon zeta")
+    assert store.recall("!!!") == []
+    # Exactly opposite query vector: no vector rank, no hit.
+    fact_vec = store._conn.execute(
+        "SELECT embedding, embedding_scale FROM facts WHERE id=1"
+    ).fetchone()
+    from world.memory import _dequantize
+
+    opposite = [-v for v in _dequantize(
+        fact_vec["embedding"], fact_vec["embedding_scale"]
+    )]
+    hits = store.recall("unrelatedterm", embedding=opposite)
+    assert all(h.fact.id != 1 for h in hits)
