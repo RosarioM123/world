@@ -118,3 +118,21 @@ def test_quantize_and_hash_embedder_input_types():
     assert fact.text == "generator embedding fact"
     with pytest.raises(ValueError, match="text"):
         HashEmbedder().embed(123)  # type: ignore[arg-type]
+
+
+def test_retract_withdraws_every_current_row():
+    from world.memory import MemoryStore
+
+    store = MemoryStore()
+    store.remember("s", "p", "one", "first belief")
+    store._conn.execute(
+        "INSERT INTO facts(subject,predicate,object,text,valid_from,"
+        "recorded_at) VALUES ('s','p','stale','stale belief',0,0)"
+    )
+    store._conn.commit()
+    retracted = store.retract("s", "p")
+    assert retracted is not None
+    assert store.current("s", "p") is None
+    assert all(
+        f.superseded_at is not None for f in store.history("s", "p")
+    )

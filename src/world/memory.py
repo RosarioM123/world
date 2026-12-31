@@ -131,7 +131,9 @@ def quantize_embedding(
     if isinstance(dim, bool) or not isinstance(dim, int) or dim <= 0:
         raise ValueError("dim must be a positive int")
     if isinstance(vec, (str, bytes)):
-        raise ValueError("cannot quantize an empty embedding")
+        raise ValueError(  # noqa: TRY004 - layer validation
+            "cannot quantize an empty embedding"
+        )
     vec = list(vec)  # generators from embedders are valid vectors
     if not vec:
         raise ValueError("cannot quantize an empty embedding")
@@ -471,9 +473,15 @@ class MemoryStore:
             if row is None:
                 return None
             fact_id = int(row["id"])
+            # Withdraw every current row, mirroring remember(): a
+            # second current row (concurrent writer, restored
+            # backup) otherwise resurrects as the belief the moment
+            # the latest row is retracted.
             self._conn.execute(
-                "UPDATE facts SET superseded_at=? WHERE id=?",
-                (now, fact_id),
+                "UPDATE facts SET superseded_at=?"
+                " WHERE subject=? AND predicate=?"
+                " AND superseded_at IS NULL",
+                (now, subject, predicate),
             )
             self._append_ledger(
                 "retract",
