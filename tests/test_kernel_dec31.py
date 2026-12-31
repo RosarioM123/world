@@ -218,3 +218,29 @@ def test_memory_rejects_nonfinite_clock():
     store2 = MemoryStore(now_fn=lambda: float("inf"))
     with pytest.raises(ValueError, match="now"):
         store2.retract("s", "p")
+
+
+def test_executor_config_type_validation():
+    from world.kernel import OpenAICompatibleExecutor
+
+    with pytest.raises(ValueError, match="api_key"):
+        OpenAICompatibleExecutor(
+            base_url="http://x/v1", model="m", api_key=123,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="timeout"):
+        OpenAICompatibleExecutor(
+            base_url="http://x/v1", model="m", timeout_secs=True,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="temperature"):
+        OpenAICompatibleExecutor(
+            base_url="http://x/v1", model="m", temperature=False,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="model"):
+        OpenAICompatibleExecutor(
+            base_url="http://x/v1", model="m\ninjected",
+        )
+    padded = OpenAICompatibleExecutor(
+        base_url=" http://x/v1/ ", model=" m ",
+    )
+    assert padded.base_url == "http://x/v1"
+    assert padded.model == "m"

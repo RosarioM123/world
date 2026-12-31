@@ -207,6 +207,9 @@ class OpenAICompatibleExecutor:
         timeout_secs: float = 120.0,
         temperature: float = 0.2,
     ) -> None:
+        if not isinstance(base_url, str):
+            raise ValueError("base_url must be an http(s) URL string")
+        base_url = base_url.strip()
         parsed = urllib.parse.urlparse(base_url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise ValueError(
@@ -219,14 +222,30 @@ class OpenAICompatibleExecutor:
             raise ValueError(
                 "base_url must not contain credentials, query, or fragment"
             )
-        if not model.strip():
-            raise ValueError("model must not be empty")
-        if not math.isfinite(timeout_secs) or timeout_secs <= 0:
+        if (
+            not isinstance(model, str)
+            or not model.strip()
+            or any(c.isspace() or ord(c) < 0x20 for c in model.strip())
+        ):
+            raise ValueError("model must be a non-empty name")
+        if (
+            isinstance(timeout_secs, bool)
+            or not isinstance(timeout_secs, (int, float))
+            or not math.isfinite(timeout_secs)
+            or timeout_secs <= 0
+        ):
             raise ValueError("timeout_secs must be finite and > 0")
-        if not math.isfinite(temperature) or not 0.0 <= temperature <= 2.0:
+        if (
+            isinstance(temperature, bool)
+            or not isinstance(temperature, (int, float))
+            or not math.isfinite(temperature)
+            or not 0.0 <= temperature <= 2.0
+        ):
             raise ValueError("temperature must be in [0, 2]")
         self.base_url = base_url.strip().rstrip("/")
         self.model = model.strip()
+        if api_key is not None and not isinstance(api_key, str):
+            raise ValueError("api_key must be a string or None")
         if api_key is not None:
             api_key = api_key.strip() or None
             if api_key is not None and any(
