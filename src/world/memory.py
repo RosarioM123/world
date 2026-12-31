@@ -87,6 +87,17 @@ def _require_text(label: str, value: str) -> None:
         raise ValueError(f"{label} must not be empty")
 
 
+def _canonical_id(label: str, value: str) -> str:
+    """Subject/predicate identity: padding is not a new belief key.
+
+    " alice " written and "alice" read were different subjects, so
+    the supersede chain split across spellings and current()
+    missed the fact. Canonicalize on every write and read.
+    """
+    _require_text(label, value)
+    return value.strip()
+
+
 def _require_finite_time(label: str, value: float) -> None:
     # math.isfinite on a huge int raises OverflowError instead of
     # returning False; bound ints before the float check.
@@ -429,12 +440,9 @@ class MemoryStore:
         embedding: Sequence[float] | None = None,
     ) -> Fact:
         """Write a fact, superseding the current belief at write time."""
-        for label, value in (
-            ("subject", subject),
-            ("predicate", predicate),
-            ("object", object_),
-            ("text", text),
-        ):
+        subject = _canonical_id("subject", subject)
+        predicate = _canonical_id("predicate", predicate)
+        for label, value in (("object", object_), ("text", text)):
             _require_text(label, value)
         now = self._now()
         _require_finite_time("now", now)
@@ -515,8 +523,8 @@ class MemoryStore:
         records the retraction. Returns the retracted fact, or None
         when there was no current belief to withdraw.
         """
-        _require_text("subject", subject)
-        _require_text("predicate", predicate)
+        subject = _canonical_id("subject", subject)
+        predicate = _canonical_id("predicate", predicate)
         now = self._now()
         _require_finite_time("now", now)
         with self._conn:
@@ -605,7 +613,7 @@ class MemoryStore:
         Embeddings are omitted; they are derived from text.
         """
         if subject is not None:
-            _require_text("subject", subject)
+            subject = _canonical_id("subject", subject)
             rows = self._conn.execute(
                 "SELECT * FROM facts WHERE subject=?"
                 " ORDER BY recorded_at, id",
@@ -727,6 +735,15 @@ class MemoryStore:
                     f"{where}.supersedes_id {supersedes!r} does not "
                     "reference an earlier record"
                 )
+            record = {
+                **record,
+                "subject": _canonical_id(
+                    f"{where}.subject", record["subject"]  # type: ignore[arg-type]
+                ),
+                "predicate": _canonical_id(
+                    f"{where}.predicate", record["predicate"]  # type: ignore[arg-type]
+                ),
+            }
             cleaned.append(record)
         id_map: dict[int, int] = {}
         with self._conn:  # one transaction: all facts or none
@@ -813,8 +830,8 @@ class MemoryStore:
         fact is history/scheduled, not the current belief, even
         though nothing superseded it.
         """
-        _require_text("subject", subject)
-        _require_text("predicate", predicate)
+        subject = _canonical_id("subject", subject)
+        predicate = _canonical_id("predicate", predicate)
         now = self._now()
         row = self._conn.execute(
             "SELECT * FROM facts WHERE subject=? AND predicate=?"
@@ -827,8 +844,8 @@ class MemoryStore:
 
     def history(self, subject: str, predicate: str) -> list[Fact]:
         """Every version of a belief, oldest first, superseded included."""
-        _require_text("subject", subject)
-        _require_text("predicate", predicate)
+        subject = _canonical_id("subject", subject)
+        predicate = _canonical_id("predicate", predicate)
         rows = self._conn.execute(
             "SELECT * FROM facts WHERE subject=? AND predicate=?"
             " ORDER BY recorded_at, id",
@@ -849,8 +866,8 @@ class MemoryStore:
         Answers "what did we believe last Tuesday about March?"
         directly, without going through ranked recall.
         """
-        _require_text("subject", subject)
-        _require_text("predicate", predicate)
+        subject = _canonical_id("subject", subject)
+        predicate = _canonical_id("predicate", predicate)
         now = self._now()
         valid = now if as_of_valid is None else as_of_valid
         recorded = now if as_of_recorded is None else as_of_recorded

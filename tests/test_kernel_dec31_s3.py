@@ -58,3 +58,20 @@ def test_memory_store_constructor_validates_inputs(tmp_path, monkeypatch):
         MemoryStore(now_fn=42)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         MemoryStore("")
+
+
+def test_padded_subject_predicate_identity_canonicalizes():
+    # " alice " and "alice" were two different subjects: a write
+    # under one was invisible to reads under the other, and the
+    # supersede chain split across spellings.
+    store = MemoryStore()
+    store.remember(" alice ", " role ", "x", "Alice is x")
+    assert store.current("alice", "role").object == "x"
+    store.remember("alice", "role", "y", "Alice is y")
+    history = store.history(" alice", "role ")
+    assert [f.object for f in history] == ["x", "y"]
+    assert history[1].supersedes_id == history[0].id
+    assert [s["subject"] for s in store.subjects()] == ["alice"]
+    assert store.export_facts(subject=" alice ")[0]["subject"] == "alice"
+    assert store.retract("alice ", " role").object == "y"
+    assert store.current("alice", "role") is None
