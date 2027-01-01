@@ -542,3 +542,27 @@ def test_kernel_surrogate_executor_output_is_attempt_error(tmp_path):
     assert run.accepted
     assert run.attempts[0].error is not None
     assert "surrogate" in run.attempts[0].error
+
+
+def test_engine_api_unknown_and_duplicate_query_params_400(
+    tmp_path, monkeypatch
+):
+    # ?limit=1&limit=500 silently took the last value and
+    # ?bogus=1 was ignored; the kernel server 400s both, since a
+    # typo'd guard param otherwise drops the guard silently.
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from world_engine.api.main import app
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "q.db"))
+    monkeypatch.delenv("WORLD_API_KEY", raising=False)
+    with TestClient(app, raise_server_exceptions=False) as c:
+        assert c.get("/api/v1/ledger?limit=1&limit=500").status_code == 400
+        assert c.get("/api/v1/state?bogus=1").status_code == 400
+        assert c.get("/api/v1/ledger?limit=1").status_code == 200
+        assert c.post(
+            "/api/v1/rogue-attack?entity_id=node_rotterdam_hub"
+        ).status_code == 200
+        assert c.post("/api/v1/rogue-attack?bogus=1").status_code == 400

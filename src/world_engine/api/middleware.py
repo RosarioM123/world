@@ -211,6 +211,50 @@ def _check_rate_limit(request: Request) -> JSONResponse | None:
     return None
 
 
+# Query params each canonical route accepts. Unknown or
+# duplicated params are 400, like the kernel server: a typo'd
+# ?limt=1 or ?limit=1&limit=500 otherwise silently drops or
+# overrides the guard the client thought it had set.
+_ALLOWED_QUERY: dict[str, frozenset[str]] = {
+    "/api/v1/state": frozenset(),
+    "/api/v1/intent": frozenset(),
+    "/api/v1/rogue-attack": frozenset({"entity_id"}),
+    "/api/v1/entities": frozenset(),
+    "/api/v1/ledger": frozenset({"entity_id", "limit", "cursor"}),
+    "/api/v1/replay": frozenset(),
+}
+
+
+def _bad_query(request: Request) -> JSONResponse | None:
+    path = request.url.path
+    if path.startswith("/api/") and not path.startswith("/api/v1"):
+        path = "/api/v1" + path[len("/api") :]
+    allowed = _ALLOWED_QUERY.get(path)
+    if allowed is None:
+        parts = path.split("/")
+        if (
+            len(parts) == 6
+            and parts[:4] == ["", "api", "v1", "entities"]
+            and parts[4]
+            and parts[5] in ("lock", "unlock")
+        ):
+            allowed = frozenset()
+        else:
+            return None  # unknown route: let it 404 normally
+    seen: set[str] = set()
+    for key, _value in request.query_params.multi_items():
+        if key in seen:
+            return error_envelope(
+                "bad_request", f"duplicate query parameter {key!r}", 400
+            )
+        seen.add(key)
+        if key not in allowed:
+            return error_envelope(
+                "bad_request", f"unknown query parameter {key!r}", 400
+            )
+    return None
+
+
 def install(app: FastAPI) -> None:
     """Attach middleware and exception handlers to the application."""
 
@@ -218,6 +262,9 @@ def install(app: FastAPI) -> None:
     async def json_content_type(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        bad_query = _bad_query(request)
+        if bad_query is not None:
+            return bad_query
         # JSON-body write routes require application/json, like
         # the kernel server: a cross-origin simple request can
         # only send text/plain/form/multipart without preflight,
