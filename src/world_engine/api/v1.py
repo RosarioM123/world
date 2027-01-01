@@ -152,7 +152,10 @@ def read_ledger(
     ``next_cursor`` to keep walking toward older rows.
     """
     try:
-        rows = get_ledger(entity_id=entity_id, limit=limit, cursor=cursor)
+        # Fetch one extra row: a full page alone cannot tell
+        # whether more rows exist, and exact-multiple totals
+        # emitted a phantom cursor to an empty page.
+        rows = get_ledger(entity_id=entity_id, limit=limit + 1, cursor=cursor)
     except ValueError as exc:
         # Empty entity_id / cursor past SQLite int64: client
         # error, not a 500.
@@ -160,8 +163,8 @@ def read_ledger(
             status_code=400,
             detail={"code": "invalid_ledger_query", "message": str(exc)},
         ) from exc
-    next_cursor = rows[-1]["transaction_id"] if len(rows) == limit else None
-    return {"ledger": rows, "next_cursor": next_cursor}
+    next_cursor = rows[limit - 1]["transaction_id"] if len(rows) > limit else None
+    return {"ledger": rows[:limit], "next_cursor": next_cursor}
 
 
 @router.get("/replay")

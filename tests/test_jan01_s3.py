@@ -206,3 +206,33 @@ def test_lock_whitespace_entity_id_is_400_not_409(tmp_path, monkeypatch):
         assert r.status_code == 400
         r = c.post("/api/v1/entities/nope/lock")
         assert r.status_code == 404
+
+
+def test_ledger_exact_page_has_no_phantom_cursor(tmp_path, monkeypatch):
+    # next_cursor was set whenever the page was full, so an exact
+    # multiple of the limit emitted a cursor to an empty page.
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from world_engine.api.main import app
+    from world_engine.core import engine
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "page.db"))
+    monkeypatch.delenv("WORLD_API_KEY", raising=False)
+    engine.init_db()
+    engine.register_entity("node_a", capacity=1.0, liquidity=1.0)
+    engine.register_entity("node_b", capacity=1.0, liquidity=1.0)
+    total = len(engine.get_ledger(limit=1000))
+    assert total >= 2
+    with TestClient(app, raise_server_exceptions=False) as c:
+        r = c.get(f"/api/v1/ledger?limit={total}")
+        assert r.status_code == 200
+        assert len(r.json()["ledger"]) == total
+        assert r.json()["next_cursor"] is None
+        # A genuinely partial page still yields a working cursor.
+        r = c.get("/api/v1/ledger?limit=1")
+        cursor = r.json()["next_cursor"]
+        assert cursor is not None
+        r2 = c.get(f"/api/v1/ledger?limit=1&cursor={cursor}")
+        assert r2.json()["ledger"]
