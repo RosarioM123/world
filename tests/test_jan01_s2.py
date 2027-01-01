@@ -449,3 +449,40 @@ def test_sdk_db_paths_must_be_real_paths(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="path"):
         WorldClient(tmp_path / "l.db", "")
     assert not (tmp_path / "123").exists()
+
+
+def test_corrupt_stored_capacity_rejects_not_crashes(isolated_db, tmp_path):
+    # A text/inf capacity in the entities table crashed intent
+    # (target computed after the finite check) and rogue sizing
+    # instead of returning REJECTED.
+    import sqlite3
+
+    from world_engine.core.engine import (
+        IntentTransaction,
+        connect_db,
+        execute_deterministic_transition,
+        rogue_agent_attack,
+    )
+    from world_sdk.ledger import LocalLedger
+
+    with connect_db() as conn:
+        conn.execute(
+            "UPDATE entities SET capacity = 'lots'"
+            " WHERE entity_id = 'node_rotterdam_hub'"
+        )
+        conn.commit()
+    verdict = execute_deterministic_transition(IntentTransaction(
+        "node_rotterdam_hub", "ALLOCATE", -1.0, 0.0))
+    assert verdict["status"] == "REJECTED"
+    outcomes = rogue_agent_attack()
+    assert all(o["verdict"]["status"] == "REJECTED" for o in outcomes)
+
+    ledger = LocalLedger(tmp_path / "l.db")
+    with sqlite3.connect(tmp_path / "l.db") as conn:
+        conn.execute(
+            "UPDATE entities SET available_liquidity = 9e999"
+            " WHERE entity_id = 'node_rotterdam_hub'"
+        )
+    result = ledger.intent("node_rotterdam_hub", "ALLOCATE",
+                           {"capacity": -1.0})
+    assert result["status"] == "REJECTED"

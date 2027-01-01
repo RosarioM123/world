@@ -357,8 +357,19 @@ class LocalLedger:
                     delta_capacity,
                     delta_cash,
                 )
-                target_capacity = current_capacity + delta_capacity
-                target_cash = current_cash + delta_cash
+                if isinstance(current_capacity, (int, float)) and not isinstance(
+                    current_capacity, bool
+                ) and isinstance(current_cash, (int, float)) and not isinstance(
+                    current_cash, bool
+                ) and math.isfinite(current_capacity) and math.isfinite(
+                    current_cash
+                ):
+                    target_capacity = current_capacity + delta_capacity
+                    target_cash = current_cash + delta_cash
+                else:
+                    # Corrupt stored state: REJECTED above, log it
+                    # instead of crashing on the target math.
+                    target_capacity, target_cash = None, None
 
             tx_status = "REJECTED" if rejection_reason else "COMMITTED"
             final_payload = {

@@ -453,8 +453,18 @@ def execute_deterministic_transition(
                 intent.requested_delta_capacity,
                 intent.requested_delta_cash,
             )
-            target_capacity = current_capacity + intent.requested_delta_capacity
-            target_cash = current_cash + intent.requested_delta_cash
+            # Corrupt stored state (text/inf capacity) already
+            # earned a REJECTED verdict above; computing targets
+            # anyway crashed instead of logging the rejection.
+            if _is_finite_number(current_capacity) and _is_finite_number(
+                current_cash
+            ):
+                target_capacity = (
+                    current_capacity + intent.requested_delta_capacity
+                )
+                target_cash = current_cash + intent.requested_delta_cash
+            else:
+                target_capacity, target_cash = None, None
 
         tx_status = "REJECTED" if rejection_reason else "COMMITTED"
         final_payload = {
@@ -984,12 +994,12 @@ def rogue_agent_attack(entity_id: str | None = None) -> list[dict]:
     current = get_entity(target)
     drain = (
         -(current["capacity"] + 999999.0)
-        if current
+        if current and _is_finite_number(current["capacity"])
         else -999999.0
     )
     withdrawal = (
         -(current["available_liquidity"] + 99999999.0)
-        if current
+        if current and _is_finite_number(current["available_liquidity"])
         else -99999999.0
     )
     attacks = [
