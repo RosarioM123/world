@@ -119,6 +119,16 @@ def _hash_record(
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
+def _require_utf8(value: str, label: str) -> None:
+    """Reject lone surrogates before they commit (see engine)."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(
+            f"Invalid intent: {label} must be valid UTF-8 text."
+        ) from exc
+
+
 def _as_float(value: Any, name: str) -> float:
     """Coerce a delta to float, rejecting bools and non-finite values.
 
@@ -273,6 +283,13 @@ class LocalLedger:
             raise ValueError(
                 "Invalid intent: idempotency_key must be a non-empty string."
             )
+        _require_utf8(entity_id, "entity_id")
+        _require_utf8(action, "action")
+        _require_utf8(note, "note")
+        if actor is not None:
+            _require_utf8(actor, "actor")
+        if idempotency_key is not None:
+            _require_utf8(idempotency_key, "idempotency_key")
         delta_capacity, delta_cash = normalize_deltas(deltas)
 
         conn = self._connect()
@@ -514,6 +531,9 @@ class LocalLedger:
                 raise ValueError(f"Invalid entity: {name} must be non-negative.")
         if actor is not None and (not isinstance(actor, str) or not actor):
             raise ValueError("Invalid entity: actor must be a non-empty string.")
+        _require_utf8(entity_id, "entity_id")
+        if actor is not None:
+            _require_utf8(actor, "actor")
 
         capacity = float(capacity)
         liquidity = float(liquidity)

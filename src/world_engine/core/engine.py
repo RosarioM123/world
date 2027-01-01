@@ -258,6 +258,21 @@ class IntentTransaction:
     idempotency_key: str | None = None
 
 
+def _require_utf8(value: str, label: str) -> None:
+    """Reject lone surrogates: they commit, then break rendering.
+
+    A surrogate note/actor was stored happily (SQLite TEXT and
+    json.dumps both accept it), then every HTTP render of the
+    row 500'd encoding UTF-8 and a retry duplicated the row.
+    """
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(
+            f"Invalid intent: {label} must be valid UTF-8 text."
+        ) from exc
+
+
 def _validate_intent(intent: IntentTransaction) -> None:
     """Reject malformed intents before they reach the constraint engine.
 
@@ -292,6 +307,13 @@ def _validate_intent(intent: IntentTransaction) -> None:
         not isinstance(intent.idempotency_key, str) or not intent.idempotency_key
     ):
         raise ValueError("Invalid intent: idempotency_key must be a non-empty string.")
+    _require_utf8(intent.entity_id, "entity_id")
+    _require_utf8(intent.action, "action")
+    _require_utf8(intent.note, "note")
+    if intent.actor is not None:
+        _require_utf8(intent.actor, "actor")
+    if intent.idempotency_key is not None:
+        _require_utf8(intent.idempotency_key, "idempotency_key")
     for name in ("requested_delta_capacity", "requested_delta_cash"):
         value = getattr(intent, name, None)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -534,6 +556,9 @@ def register_entity(
             raise ValueError(f"Invalid entity: {name} must be non-negative.")
     if actor is not None and (not isinstance(actor, str) or not actor):
         raise ValueError("Invalid entity: actor must be a non-empty string.")
+    _require_utf8(entity_id, "entity_id")
+    if actor is not None:
+        _require_utf8(actor, "actor")
 
     capacity = float(capacity)
     liquidity = float(liquidity)
@@ -600,6 +625,9 @@ def _set_entity_lock(entity_id: str, locked: bool, actor: str | None = None) -> 
         raise ValueError("Invalid entity: entity_id must be a non-empty string.")
     if actor is not None and (not isinstance(actor, str) or not actor):
         raise ValueError("Invalid entity: actor must be a non-empty string.")
+    _require_utf8(entity_id, "entity_id")
+    if actor is not None:
+        _require_utf8(actor, "actor")
 
     action = "LOCK_ENTITY" if locked else "UNLOCK_ENTITY"
     want_status = "LOCKED" if locked else "ACTIVE"

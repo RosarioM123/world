@@ -191,3 +191,35 @@ def test_client_import_timestamps_only_for_landed_rows(tmp_path):
     with pytest.raises(ValueError):
         client.import_ledger_rows([bad])
     assert client.latest_height() == 1
+
+
+def test_surrogate_text_rejected_before_commit(isolated_db, tmp_path):
+    # A lone-surrogate note/actor committed via the engine, then
+    # every render of that row 500'd on UTF-8 encoding and a
+    # retry duplicated it. Reject non-UTF-8 text up front.
+    from world_engine.core.engine import (
+        IntentTransaction,
+        execute_deterministic_transition,
+        get_ledger,
+        register_entity,
+    )
+    from world_sdk.ledger import LocalLedger
+
+    bad = "bad\ud800note"
+    for kwargs in ({"note": bad}, {"actor": bad},
+                   {"idempotency_key": bad}):
+        with pytest.raises(ValueError, match="UTF-8"):
+            execute_deterministic_transition(IntentTransaction(
+                "node_rotterdam_hub", "ALLOCATE", 0.0, 0.0, **kwargs))
+    with pytest.raises(ValueError, match="UTF-8"):
+        execute_deterministic_transition(IntentTransaction(
+            bad, "ALLOCATE", 0.0, 0.0))
+    with pytest.raises(ValueError, match="UTF-8"):
+        register_entity("x", 1.0, 1.0, actor=bad)
+    assert get_ledger() == []
+    ledger = LocalLedger(tmp_path / "l.db")
+    with pytest.raises(ValueError, match="UTF-8"):
+        ledger.intent("node_rotterdam_hub", "ALLOCATE", note=bad)
+    with pytest.raises(ValueError, match="UTF-8"):
+        ledger.register_entity("y", 1.0, 1.0, actor=bad)
+    assert ledger.latest_height == 0
