@@ -607,3 +607,29 @@ def test_bodyless_post_routes_reject_json_bodies(tmp_path, monkeypatch):
         assert r.status_code == 400
         # No body still works.
         assert c.post("/api/v1/rogue-attack").status_code == 200
+
+
+def test_state_entities_capped_with_truncation_flag(tmp_path, monkeypatch):
+    # GET /state returned every entity unbounded (TECHNICAL_DEBT
+    # L-7); a large registry made the dashboard poll huge.
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from world_engine.api.main import app
+    from world_engine.core import engine
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "state.db"))
+    monkeypatch.delenv("WORLD_API_KEY", raising=False)
+    engine.init_db()
+    for name in ("node_a", "node_b", "node_c"):
+        engine.register_entity(name, capacity=1.0, liquidity=1.0)
+    with TestClient(app, raise_server_exceptions=False) as c:
+        r = c.get("/api/v1/state?limit=2")
+        assert r.status_code == 200
+        assert len(r.json()["entities"]) == 2
+        assert r.json()["entities_truncated"] is True
+        r = c.get("/api/v1/state")
+        assert len(r.json()["entities"]) == 4  # seed + 3
+        assert r.json()["entities_truncated"] is False
+        assert c.get("/api/v1/state?limit=0").status_code == 422

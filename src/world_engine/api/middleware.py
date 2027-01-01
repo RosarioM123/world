@@ -216,7 +216,7 @@ def _check_rate_limit(request: Request) -> JSONResponse | None:
 # ?limt=1 or ?limit=1&limit=500 otherwise silently drops or
 # overrides the guard the client thought it had set.
 _ALLOWED_QUERY: dict[str, frozenset[str]] = {
-    "/api/v1/state": frozenset(),
+    "/api/v1/state": frozenset({"limit"}),
     "/api/v1/intent": frozenset(),
     "/api/v1/rogue-attack": frozenset({"entity_id"}),
     "/api/v1/entities": frozenset(),

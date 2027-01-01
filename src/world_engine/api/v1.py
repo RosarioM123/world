@@ -50,12 +50,27 @@ class IntentRequest(BaseModel):
 
 
 @router.get("/state")
-def get_world_state() -> dict[str, list[dict]]:
-    """Current materialized state + recent tamper-evident ledger entries."""
+def get_world_state(
+    limit: int = Query(default=1000, ge=1, le=10_000),
+) -> dict:
+    """Current materialized state + recent tamper-evident ledger entries.
+
+    Entities are capped at ``limit`` (default 1000) with an
+    ``entities_truncated`` flag: the unbounded list made every
+    dashboard poll O(registry size) with no way to bound it.
+    """
     conn = connect_db()
     try:
         conn.row_factory = sqlite3.Row
-        entities = [dict(r) for r in conn.execute("SELECT * FROM entities")]
+        entities = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM entities ORDER BY entity_id LIMIT ?",
+                (limit + 1,),
+            )
+        ]
+        truncated = len(entities) > limit
+        entities = entities[:limit]
         ledger = [
             dict(r)
             for r in conn.execute(
@@ -66,7 +81,11 @@ def get_world_state() -> dict[str, list[dict]]:
         ]
     finally:
         conn.close()
-    return {"entities": entities, "recent_ledger": ledger}
+    return {
+        "entities": entities,
+        "entities_truncated": truncated,
+        "recent_ledger": ledger,
+    }
 
 
 @router.post("/intent", dependencies=[Depends(require_api_key)])
