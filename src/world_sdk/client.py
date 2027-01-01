@@ -200,6 +200,30 @@ class WorldClient:
                 )
         return inserted
 
+    def rebuild_timestamp_index(self) -> int:
+        """Rebuild the timestamp index from the ledger. Returns rows recorded.
+
+        The sidecar is derived and disposable, but until now
+        there was no way to re-derive it: a fresh sidecar against
+        an existing ledger made state_at_time raise for real
+        history. Walks the ledger newest-first in pages and
+        re-records every block timestamp; safe to run repeatedly.
+        """
+        recorded = 0
+        cursor: int | None = None
+        while True:
+            page = self.ledger.get_ledger(limit=500, cursor=cursor)
+            if not page:
+                return recorded
+            for row in page:
+                self.index.record_timestamp(
+                    int(row["transaction_id"]), str(row["timestamp"])
+                )
+                recorded += 1
+            cursor = int(page[-1]["transaction_id"])
+            if cursor <= 1:
+                return recorded
+
     def latest_height(self) -> int:
         """Highest block height in the local ledger."""
         return self.ledger.latest_height

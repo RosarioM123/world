@@ -372,3 +372,25 @@ def test_client_intent_verdict_survives_sidecar_failure(tmp_path):
     # register_entity has the same shape.
     result = client.register_entity("node_new", capacity=1.0, liquidity=1.0)
     assert result["entity_id"] == "node_new"
+
+
+def test_rebuild_timestamp_index_from_ledger(tmp_path):
+    # Docs call the sidecar disposable/rebuildable, but a fresh
+    # sidecar against an existing ledger made state_at_time
+    # raise for real history with no repair path.
+    from world_sdk.client import WorldClient
+
+    client = WorldClient(tmp_path / "ledger.db", tmp_path / "index.db")
+    client.intent("node_rotterdam_hub", "ALLOCATE",
+                  deltas={"capacity": -1.0})
+    client.register_entity("node_new", capacity=1.0, liquidity=1.0)
+    # Lose the sidecar entirely.
+    (tmp_path / "index.db").unlink()
+    fresh = WorldClient(tmp_path / "ledger.db", tmp_path / "index.db")
+    with pytest.raises(ValueError, match="No block recorded"):
+        fresh.state_at_time("2999-01-01T00:00:00+00:00")
+    assert fresh.rebuild_timestamp_index() == 2
+    state = fresh.state_at_time("2999-01-01T00:00:00+00:00")
+    assert "node_new" in state
+    # Idempotent: rebuilding again records the same rows.
+    assert fresh.rebuild_timestamp_index() == 2
