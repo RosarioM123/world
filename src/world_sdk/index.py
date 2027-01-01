@@ -206,7 +206,13 @@ class EmbeddingSidecar:
                 "SELECT block_height, dim, vector FROM embeddings"
             ).fetchall()
         for block_height, dim, blob in rows:
-            vec = _unpack(blob, dim)
+            try:
+                vec = _unpack(blob, dim)
+            except (struct.error, TypeError) as exc:
+                raise ValueError(
+                    f"corrupt embedding at block height {block_height}: "
+                    f"dim {dim} does not match stored vector"
+                ) from exc
             scored.append((int(block_height), _cosine(query, vec)))
         scored.sort(key=lambda item: (-item[1], item[0]))
         return scored[:k]

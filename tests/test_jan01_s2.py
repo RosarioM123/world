@@ -556,3 +556,21 @@ def test_normalize_time_rejects_utcoffset_none_tzinfo(tmp_path):
     sidecar = EmbeddingSidecar(tmp_path / "i.db")
     with pytest.raises(ValueError, match="timezone-aware"):
         sidecar.record_timestamp(1, datetime(2027, 1, 1, tzinfo=FakeTZ()))
+
+
+def test_corrupt_embedding_blob_is_value_error(tmp_path):
+    # A truncated/corrupt vector blob crashed search with a raw
+    # struct.error naming no height.
+    import sqlite3
+
+    from world_sdk.index import EmbeddingSidecar
+
+    path = tmp_path / "i.db"
+    sidecar = EmbeddingSidecar(path)
+    sidecar.add(1, [1.0, 0.0])
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "UPDATE embeddings SET vector = X'0011' WHERE block_height = 1"
+        )
+    with pytest.raises(ValueError, match="corrupt"):
+        sidecar.search([1.0, 0.0])
