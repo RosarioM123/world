@@ -35,8 +35,14 @@ class WorldClient:
         ledger_path: str | Path | None = None,
         index_path: str | Path | None = None,
     ) -> None:
-        self.ledger = LocalLedger(ledger_path or default_db_path())
-        self.index = EmbeddingSidecar(index_path or default_index_path())
+        # `or` redirected an explicit "" to ~/.world silently;
+        # only None means "use the default".
+        self.ledger = LocalLedger(
+            default_db_path() if ledger_path is None else ledger_path
+        )
+        self.index = EmbeddingSidecar(
+            default_index_path() if index_path is None else index_path
+        )
 
     def intent(
         self,

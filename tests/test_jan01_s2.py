@@ -428,3 +428,24 @@ def test_sidecar_numeric_bounds_and_bytes_vector(tmp_path):
         sidecar.add(1, [10**400, 0.0])
     sidecar.add(1, [1.0, 0.0])
     assert sidecar.search([1.0, 0.0], k=1) == [(1, 1.0)]
+
+
+def test_sdk_db_paths_must_be_real_paths(tmp_path, monkeypatch):
+    # LocalLedger(123) created a file named "123"; WorldClient("")
+    # silently redirected to ~/.world; ":memory:" bricked the
+    # ledger (each connect a fresh empty DB).
+    monkeypatch.chdir(tmp_path)
+    from world_sdk import WorldClient
+    from world_sdk.index import EmbeddingSidecar
+    from world_sdk.ledger import LocalLedger
+
+    for bad in (123, "", "  ", None, ":memory:"):
+        with pytest.raises(ValueError, match="path"):
+            LocalLedger(bad)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="path"):
+            EmbeddingSidecar(bad)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="path"):
+        WorldClient("", tmp_path / "i.db")
+    with pytest.raises(ValueError, match="path"):
+        WorldClient(tmp_path / "l.db", "")
+    assert not (tmp_path / "123").exists()

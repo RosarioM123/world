@@ -182,6 +182,20 @@ def normalize_deltas(
     )
 
 
+def _validate_db_path(db_path: str | Path) -> str:
+    """A real file path, or ValueError.
+
+    LocalLedger(123) created a file named "123", "" crashed in
+    sqlite, and ":memory:" bricked the store (every connect a
+    fresh empty DB, so init tables vanished immediately).
+    """
+    if not isinstance(db_path, (str, Path)) or not str(db_path).strip():
+        raise ValueError("db_path must be a non-empty path")
+    if str(db_path).strip() == ":memory:":
+        raise ValueError("db_path must be a file path, not :memory:")
+    return str(db_path)
+
+
 class LocalLedger:
     """A client-owned, hash-chained intent ledger.
 
@@ -191,7 +205,7 @@ class LocalLedger:
     """
 
     def __init__(self, db_path: str | Path) -> None:
-        self.db_path = str(db_path)
+        self.db_path = _validate_db_path(db_path)
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
