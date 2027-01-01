@@ -74,7 +74,7 @@
 
     <script>
         // Every value rendered below comes from the database, and the
-        // `action` field is free-text attacker input via POST /api/intent.
+        // `action` field is free-text attacker input via POST /api/v1/intent.
         // Escape it before injecting into innerHTML (stored XSS otherwise).
         function escapeHtml(s) {
             return String(s).replace(/[&<>"']/g, function (c) {
@@ -93,7 +93,7 @@
         }
 
         async function fetchState() {
-            const res = await fetch('/api/state');
+            const res = await fetch('/api/v1/state');
             const data = await res.json();
 
             document.getElementById('entity-container').innerHTML = data.entities.map(e => `
@@ -127,7 +127,7 @@
         }
 
         async function testIntent(deltaCap, deltaCash) {
-            const res = await fetch('/api/intent', {
+            const res = await fetch('/api/v1/intent', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({
@@ -146,7 +146,7 @@
         }
 
         async function rogueAttack() {
-            const res = await fetch('/api/rogue-attack', { method: 'POST' });
+            const res = await fetch('/api/v1/rogue-attack', { method: 'POST' });
             const data = await res.json();
             const blocked = data.attacks.filter(a => a.verdict.status === 'REJECTED').length;
             showBanner(

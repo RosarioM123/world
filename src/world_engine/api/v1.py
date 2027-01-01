@@ -1,8 +1,8 @@
 """WORLD API v1: versioned routes.
 
 The router is mounted twice in main.py: under /api/v1 (canonical) and
-under /api (deprecated aliases kept for the dashboard and existing
-clients). Route handlers live here exactly once.
+under /api (deprecated aliases kept for existing clients; the
+dashboard uses /api/v1). Route handlers live here exactly once.
 """
 
 import logging

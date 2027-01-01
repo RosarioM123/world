@@ -12,8 +12,8 @@ Run:
 
 API versions:
     /api/v1/*  - canonical routes (see world_engine/api/v1.py)
-    /api/*     - deprecated aliases kept for the dashboard and existing
-                 clients; they log a warning and will be removed in v0.3.0
+    /api/*     - deprecated aliases kept for existing clients (the
+                 dashboard uses /api/v1/*); removed in v0.3.0
 
 Every response carries X-Request-ID, and every failure returns the uniform
 error envelope defined in world_engine/api/middleware.py.
