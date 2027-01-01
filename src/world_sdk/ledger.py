@@ -747,8 +747,10 @@ class LocalLedger:
             # landed (rollback only ran on a False verdict), and
             # a bogus status imported cleanly.
             tx_id = row["transaction_id"]
-            if type(tx_id) is not int or not 0 <= tx_id <= 2**63 - 1:
-                raise ValueError("transaction_id must be a non-negative int")
+            if type(tx_id) is not int or not 1 <= tx_id <= 2**63 - 1:
+                # tx 0 breaks genesis: replay_to(0) must be the
+                # seed state, and heights start at 1 everywhere.
+                raise ValueError("transaction_id must be a positive int")
             for key in (
                 "timestamp", "entity_id", "action", "payload",
                 "record_hash",

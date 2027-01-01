@@ -503,3 +503,18 @@ def test_ingestion_main_and_source_validation(isolated_db, tmp_path):
             import_transcript(text, source=bad_source)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="text"):
         import_transcript(None)  # type: ignore[arg-type]
+
+
+def test_sdk_import_rejects_transaction_id_zero(tmp_path):
+    # tx 0 imported, then replay_to(0) (genesis) included it and
+    # the timestamp index refused height 0 after the row landed.
+    import json
+
+    from world_sdk.ledger import LocalLedger
+
+    ledger = LocalLedger(tmp_path / "l.db")
+    row = _ledger_row(0, json.dumps({"intent": {"entity_id": "x"}}))
+    with pytest.raises(ValueError, match="transaction_id"):
+        ledger.import_ledger_rows([row])
+    assert ledger.latest_height == 0
+    assert ledger.replay_to(0)["node_rotterdam_hub"]["capacity"] == 1000.0
