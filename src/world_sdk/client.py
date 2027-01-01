@@ -82,7 +82,9 @@ class WorldClient:
 
         ``deltas`` may be None, a mapping with ``"capacity"``/``"cash"``
         keys, or a ``(delta_capacity, delta_cash)`` pair. Returns the
-        server-shaped verdict ``{"status": ..., "details": ...}``. The
+        server-shaped verdict ``{"status": ..., "details": ...}`` plus
+        ``transaction_id`` and ``timestamp`` so callers can correlate
+        the verdict with its block without re-querying. The
         block's timestamp is recorded in the client timestamp index
         automatically, so ``state_at_time`` works without extra bookkeeping.
 
@@ -102,7 +104,12 @@ class WorldClient:
         self._record_timestamp_best_effort(
             int(result["transaction_id"]), str(result["timestamp"])
         )
-        return {"status": result["status"], "details": result["details"]}
+        return {
+            "status": result["status"],
+            "details": result["details"],
+            "transaction_id": result["transaction_id"],
+            "timestamp": result["timestamp"],
+        }
 
     def register_entity(
         self,

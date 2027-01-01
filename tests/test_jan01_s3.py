@@ -460,3 +460,18 @@ def test_cli_memory_write_refuses_foreign_db(tmp_path):
         "subj", "pred", "obj", "some text",
     ]) == 0
     assert fresh.is_file()
+
+
+def test_client_intent_returns_transaction_id_and_timestamp(tmp_path):
+    # LocalLedger.intent returns both; the client stripped them,
+    # forcing callers to re-query to correlate a verdict with
+    # its block.
+    from world_sdk.client import WorldClient
+
+    client = WorldClient(tmp_path / "ledger.db", tmp_path / "index.db")
+    verdict = client.intent(
+        "node_rotterdam_hub", "ALLOCATE", deltas={"capacity": -1.0}
+    )
+    assert verdict["transaction_id"] == 1
+    assert isinstance(verdict["timestamp"], str) and verdict["timestamp"]
+    assert client.state_at_block(verdict["transaction_id"])
