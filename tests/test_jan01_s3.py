@@ -109,3 +109,27 @@ def test_engine_api_trailing_slash_is_404_not_host_redirect(
         r = c.get("/api/v1/state/", headers={"Host": "attacker.example"},
                   follow_redirects=False)
         assert r.status_code == 404
+
+
+def test_engine_api_body_size_cap_413(tmp_path, monkeypatch):
+    # No cap anywhere in the engine API: a multi-MB note was fully
+    # buffered and duplicate-key-parsed before pydantic rejected
+    # it. The kernel server caps at 1 MiB with 413.
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from world_engine.api.main import app
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "body.db"))
+    monkeypatch.delenv("WORLD_API_KEY", raising=False)
+    monkeypatch.setenv("WORLD_MAX_BODY_BYTES", "1024")
+    big = {"entity_id": "x", "action": "A", "delta_capacity": 0,
+           "delta_cash": 0, "note": "n" * 4096}
+    with TestClient(app, raise_server_exceptions=False) as c:
+        r = c.post("/api/v1/intent", json=big)
+        assert r.status_code == 413
+        assert r.json()["error"]["code"] == "payload_too_large"
+        # Under the cap still reaches validation/handler.
+        small = dict(big, note="ok")
+        assert c.post("/api/v1/intent", json=small).status_code != 413

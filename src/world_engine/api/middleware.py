@@ -34,6 +34,7 @@ _STATUS_CODES = {
     403: "forbidden",
     404: "not_found",
     405: "method_not_allowed",
+    413: "payload_too_large",
     422: "validation_error",
     429: "rate_limited",
     500: "internal_error",
@@ -226,10 +227,43 @@ def install(app: FastAPI) -> None:
                     "write routes require Content-Type application/json",
                     415,
                 )
+            # Body cap, like the kernel server's 1 MiB: without it
+            # an unbounded body was fully buffered (and parsed
+            # below) before pydantic could reject it. Declared
+            # length is refused up front; the streaming read aborts
+            # as soon as the cap is crossed.
+            try:
+                max_body = int(os.environ.get("WORLD_MAX_BODY_BYTES", ""))
+            except ValueError:
+                max_body = 1_048_576
+            if max_body <= 0:
+                max_body = 1_048_576
+            declared = request.headers.get("content-length")
+            try:
+                declared_len = int(declared) if declared is not None else -1
+            except ValueError:
+                declared_len = -1
+            if declared_len > max_body:
+                return error_envelope(
+                    "payload_too_large",
+                    f"body is {declared_len} bytes, limit is {max_body}",
+                    413,
+                )
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > max_body:
+                    return error_envelope(
+                        "payload_too_large",
+                        f"body exceeds {max_body} bytes",
+                        413,
+                    )
+                chunks.append(chunk)
+            raw = b"".join(chunks)
             # Duplicate keys resolved last-wins in pydantic: the
             # judged intent could differ from what a client or
             # proxy logging the first value believed was sent.
-            raw = await request.body()
 
             def reject_duplicates(pairs):
                 out = {}
@@ -263,6 +297,9 @@ def install(app: FastAPI) -> None:
                 }
 
             request._receive = receive
+            # BaseHTTPMiddleware replays the cached body downstream;
+            # stream() does not populate it the way body() did.
+            request._body = raw
         return await call_next(request)
 
     # Registered first so it runs *inside* request_context below: the
