@@ -112,7 +112,12 @@ def _client_ip(request: Request) -> str:
     # the standard tradeoff.
     xff = request.headers.get("x-forwarded-for")
     if xff:
-        return xff.split(",")[0].strip()[:64]
+        # First non-empty entry: ", 203.0.113.9" bucketed every
+        # such caller under the empty string.
+        for entry in xff.split(","):
+            entry = entry.strip()
+            if entry:
+                return entry[:64]
     return request.client.host if request.client else "unknown"
 
 

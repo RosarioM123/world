@@ -373,3 +373,22 @@ def test_rate_limit_enabled_env_spellings(monkeypatch):
     assert _check_rate_limit(req()) is None
     assert _check_rate_limit(req()) is not None
     reset_rate_limiter()
+
+
+def test_client_ip_skips_empty_xff_entries():
+    # "X-Forwarded-For: , 203.0.113.9" bucketed every such
+    # caller under the empty string.
+    from types import SimpleNamespace
+
+    from world_engine.api.middleware import _client_ip
+
+    def req(xff):
+        return SimpleNamespace(
+            headers={"x-forwarded-for": xff},
+            client=SimpleNamespace(host="198.51.100.1"),
+        )
+
+    assert _client_ip(req(", 203.0.113.9")) == "203.0.113.9"
+    assert _client_ip(req(" , ,203.0.113.9, 10.0.0.1")) == "203.0.113.9"
+    assert _client_ip(req(", ,")) == "198.51.100.1"
+    assert _client_ip(req("203.0.113.9")) == "203.0.113.9"
