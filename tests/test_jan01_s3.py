@@ -430,3 +430,33 @@ def test_embedding_vector_rejects_mapping(tmp_path):
     sidecar.add(1, [1.0, 2.0])
     with pytest.raises(ValueError, match="Invalid vector"):
         sidecar.search({1: "a", 2: "b"})  # type: ignore[arg-type]
+
+
+def test_cli_memory_write_refuses_foreign_db(tmp_path):
+    # Read commands refuse foreign DBs untouched, but remember
+    # created facts/memory_ledger tables inside a world DB and
+    # import left them behind on failure.
+    import sqlite3
+
+    from world.cli import main
+    from world.core import World
+
+    w = World("w", dir=str(tmp_path))
+    world_db = tmp_path / "w.db"
+    w.update({"a": 1}, actor="test")
+    assert main([
+        "memory", "remember", "--db", str(world_db),
+        "subj", "pred", "obj", "some text",
+    ]) == 1
+    conn = sqlite3.connect(world_db)
+    tables = {r[0] for r in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'")}
+    conn.close()
+    assert "facts" not in tables and "memory_ledger" not in tables
+    # A fresh path still creates a store.
+    fresh = tmp_path / "mem.db"
+    assert main([
+        "memory", "remember", "--db", str(fresh),
+        "subj", "pred", "obj", "some text",
+    ]) == 0
+    assert fresh.is_file()

@@ -373,6 +373,13 @@ def _memory_store(args: argparse.Namespace):
     path = Path(args.db).expanduser()
     if not path.is_file():
         raise ValueError(f"memory store not found: {path}")
+    if not _is_memory_store(path):
+        raise ValueError(f"not a memory store: {path}")
+    return MemoryStore(path)
+
+
+def _is_memory_store(path: Path) -> bool:
+    """True when ``path`` is a SQLite file with the memory schema."""
     try:
         with closing(
             sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True)
@@ -383,11 +390,28 @@ def _memory_store(args: argparse.Namespace):
                     "SELECT name FROM sqlite_master WHERE type = 'table'"
                 )
             }
-    except sqlite3.Error as exc:
-        raise ValueError(f"not a memory store: {path}") from exc
-    if not {"facts", "memory_ledger"} <= tables:
-        raise ValueError(f"not a memory store: {path}")
-    return MemoryStore(path)
+    except sqlite3.Error:
+        return False
+    return {"facts", "memory_ledger"} <= tables
+
+
+def _refuse_foreign_db(path: Path) -> None:
+    """Refuse to write memory tables into someone else's database.
+
+    The read side already refuses foreign DBs untouched, but the
+    write side (remember/import) created facts/memory_ledger
+    inside a world DB, after which stats treated the world as a
+    memory store. A missing or empty file is a fresh store; an
+    existing file must already carry the memory schema.
+    """
+    if (
+        path.is_file()
+        and path.stat().st_size > 0
+        and not _is_memory_store(path)
+    ):
+        raise ValueError(
+            f"refusing to write memory tables into foreign database: {path}"
+        )
 
 
 def cmd_memory_stats(args: argparse.Namespace) -> int:
@@ -477,6 +501,7 @@ def cmd_memory_remember(args: argparse.Namespace) -> int:
     from .memory import MemoryStore
 
     path = Path(args.db).expanduser()
+    _refuse_foreign_db(path)
     with closing(MemoryStore(path)) as store:
         fact = store.remember(
             args.subject,
@@ -531,6 +556,7 @@ def cmd_memory_import(args: argparse.Namespace) -> int:
             "memory import file must be a JSON array"
         )
     path = Path(args.db).expanduser()
+    _refuse_foreign_db(path)
     # Parse first, create second: a malformed dump must not leave a
     # fresh empty .db behind that looks like a successful restore.
     # Record-level validation happens inside import_facts, after
