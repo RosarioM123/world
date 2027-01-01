@@ -243,3 +243,15 @@ def test_get_ledger_bad_params_are_400_not_500(tmp_path, monkeypatch):
             "/api/v1/ledger", params={"cursor": 2**70}
         ).status_code == 400
         assert client.get("/api/v1/ledger").status_code == 200
+
+
+def test_replay_apply_must_be_bool(isolated_db):
+    # replay_ledger(apply="false") performed the repair: any
+    # truthy string flipped a verify-only call into a write.
+    from world_engine.core.engine import replay_ledger
+
+    for bad in ("false", "true", 1, 0, None, []):
+        with pytest.raises(ValueError, match="apply"):
+            replay_ledger(apply=bad)  # type: ignore[arg-type]
+    assert replay_ledger()["applied"] is False
+    assert replay_ledger(apply=True)["applied"] is True

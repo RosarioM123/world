@@ -817,6 +817,9 @@ def replay_ledger(apply: bool = False) -> dict:
     "entities_rebuilt", "divergences", "applied", "skipped_actions"}.
     ``divergences`` is [] when replay arrives at the same state.
     """
+    if type(apply) is not bool:
+        # apply="false" is truthy and performed the repair.
+        raise ValueError("apply must be a bool")
     chain_ok, bad_tx = verify_chain()
     report: dict = {
         "chain_ok": chain_ok,
