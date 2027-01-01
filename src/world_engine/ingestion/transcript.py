@@ -345,6 +345,16 @@ def import_transcript(
     if type(dry_run) is not bool:
         # dry_run="false" is truthy and silently previewed.
         raise ValueError("dry_run must be a bool")
+    if not isinstance(text, str):
+        raise ValueError("text must be a string")  # noqa: TRY004
+    if not isinstance(source, str) or not source.strip():
+        # source=None died mid-import with an IntegrityError.
+        raise ValueError("source must be a non-empty string")
+    try:
+        source.encode("utf-8")
+        text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("source and text must be valid UTF-8") from exc
     items = parse_transcript(text)
     result: dict[str, Any] = {
         "source": source,
@@ -420,10 +430,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if args.path:
-        text = Path(args.path).read_text(encoding="utf-8")
-    else:
-        text = sys.stdin.read()
+    try:
+        if args.path:
+            text = Path(args.path).read_text(encoding="utf-8")
+        else:
+            text = sys.stdin.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        # Missing/binary transcript: one clean error line and a
+        # nonzero exit, not a traceback.
+        logger.error("cannot read transcript: %s", exc)
+        return 1
 
     if args.dry_run:
         items = parse_transcript(text)

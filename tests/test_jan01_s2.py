@@ -486,3 +486,20 @@ def test_corrupt_stored_capacity_rejects_not_crashes(isolated_db, tmp_path):
     result = ledger.intent("node_rotterdam_hub", "ALLOCATE",
                            {"capacity": -1.0})
     assert result["status"] == "REJECTED"
+
+
+def test_ingestion_main_and_source_validation(isolated_db, tmp_path):
+    # main() tracebacked on a missing/invalid file;
+    # source=None died later with an IntegrityError.
+    from world_engine.ingestion.transcript import import_transcript, main
+
+    assert main([str(tmp_path / "missing.md")]) == 1
+    binary = tmp_path / "bad.md"
+    binary.write_bytes(b"\xff\xfe\x00binary")
+    assert main([str(binary)]) == 1
+    text = "Decision: we will ship the ledger on Friday.\n"
+    for bad_source in (None, "", "  ", 123, "bad\ud800"):
+        with pytest.raises(ValueError, match="source"):
+            import_transcript(text, source=bad_source)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="text"):
+        import_transcript(None)  # type: ignore[arg-type]
