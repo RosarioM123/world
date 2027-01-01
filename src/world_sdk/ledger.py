@@ -726,6 +726,28 @@ class LocalLedger:
                 raise ValueError(  # noqa: TRY004 - payload shape
                     "payload must be a JSON object"
                 )
+            # Numeric state fields must be finite numbers or null:
+            # a string target_capacity imported and crashed the
+            # next intent; NaN/Infinity (which json.loads accepts)
+            # poison materialized state the same way.
+            for field in (
+                "target_capacity", "target_cash",
+                "previous_capacity", "previous_cash",
+                "initial_capacity", "initial_liquidity",
+            ):
+                value = parsed_payload.get(field)
+                if value is None:
+                    continue
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or (isinstance(value, int) and abs(value) > 10**15)
+                    or not math.isfinite(value)
+                ):
+                    raise ValueError(
+                        f"payload field {field} must be a finite "
+                        "number or null"
+                    )
 
         inserted_ids: list[int] = []
         with closing(self._connect()) as conn:

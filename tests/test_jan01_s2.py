@@ -97,3 +97,45 @@ def test_sdk_import_rejects_non_json_payload_before_insert(tmp_path):
     )
     assert ledger.import_ledger_rows([good]) == 1
     assert ledger.get_entity("extra")["capacity"] == 9.0
+
+
+def test_sdk_import_rejects_string_numeric_payload_fields(tmp_path):
+    # A string target_capacity imported and crashed the next
+    # intent (str + float); bool/NaN/inf targets poison state
+    # the same way. Numeric payload fields must be finite
+    # numbers or null before insert.
+    import json
+
+    from world_sdk.ledger import LocalLedger
+
+    ledger = LocalLedger(tmp_path / "l.db")
+    ledger.intent("node_rotterdam_hub", "ALLOCATE", {"capacity": -1.0})
+    prev = ledger.get_ledger(limit=1)[0]["record_hash"]
+    bad_payloads = [
+        {"intent": {"entity_id": "node_rotterdam_hub"},
+         "target_capacity": "999", "target_cash": 1.0},
+        {"intent": {"entity_id": "node_rotterdam_hub"},
+         "target_capacity": 1.0, "target_cash": True},
+        {"action": "REGISTER_ENTITY", "entity_id": "x",
+         "initial_capacity": "10", "initial_liquidity": 1.0},
+        {"action": "LOCK_ENTITY", "entity_id": "x",
+         "previous_capacity": None, "previous_cash": "5"},
+    ]
+    for payload in bad_payloads:
+        row = _ledger_row(99, json.dumps(payload), prev=prev)
+        with pytest.raises(ValueError, match="payload"):
+            ledger.import_ledger_rows([row])
+    # NaN/Infinity are not strict JSON numbers either.
+    for raw in ('{"target_capacity": NaN}', '{"target_cash": Infinity}'):
+        row = _ledger_row(99, raw, prev=prev)
+        with pytest.raises(ValueError, match="payload"):
+            ledger.import_ledger_rows([row])
+    assert ledger.latest_height == 1
+    # Null targets (unknown-entity REJECTED rows) still import.
+    ok = _ledger_row(
+        2,
+        json.dumps({"intent": {"entity_id": "ghost"},
+                    "target_capacity": None, "target_cash": None}),
+        entity="ghost", status="REJECTED", prev=prev,
+    )
+    assert ledger.import_ledger_rows([ok]) == 1
