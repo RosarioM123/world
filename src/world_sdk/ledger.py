@@ -463,12 +463,16 @@ class LocalLedger:
         ``cursor`` is an exclusive upper bound on transaction_id: only
         rows older than the cursor are returned.
         """
-        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 0 <= limit <= 2**63 - 1
+        ):
             raise ValueError("limit must be an int >= 0")
         if cursor is not None and (
             isinstance(cursor, bool)
             or not isinstance(cursor, int)
-            or cursor < 0
+            or not 0 <= cursor <= 2**63 - 1
         ):
             raise ValueError("cursor must be an int >= 0 or None")
         if entity_id is not None and (
@@ -525,7 +529,9 @@ class LocalLedger:
                 raise ValueError(  # noqa: TRY004
                     f"Invalid entity: {name} must be a number."
                 )
-            if not math.isfinite(value):
+            if (isinstance(value, int) and abs(value) > 10**15) or not (
+                math.isfinite(value)
+            ):
                 raise ValueError(f"Invalid entity: {name} must be finite.")
             if value < 0:
                 raise ValueError(f"Invalid entity: {name} must be non-negative.")
@@ -716,7 +722,7 @@ class LocalLedger:
             # landed (rollback only ran on a False verdict), and
             # a bogus status imported cleanly.
             tx_id = row["transaction_id"]
-            if type(tx_id) is not int or tx_id < 0:
+            if type(tx_id) is not int or not 0 <= tx_id <= 2**63 - 1:
                 raise ValueError("transaction_id must be a non-negative int")
             for key in (
                 "timestamp", "entity_id", "action", "payload",

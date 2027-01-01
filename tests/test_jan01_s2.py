@@ -392,3 +392,21 @@ def test_client_ip_skips_empty_xff_entries():
     assert _client_ip(req(" , ,203.0.113.9, 10.0.0.1")) == "203.0.113.9"
     assert _client_ip(req(", ,")) == "198.51.100.1"
     assert _client_ip(req("203.0.113.9")) == "203.0.113.9"
+
+
+def test_sdk_ledger_numeric_bounds_raise_value_error(tmp_path):
+    # Huge ints escaped as OverflowError from math.isfinite /
+    # sqlite binding instead of the documented ValueError.
+    from world_sdk.ledger import LocalLedger
+
+    ledger = LocalLedger(tmp_path / "l.db")
+    with pytest.raises(ValueError, match="finite"):
+        ledger.register_entity("x", 10**400, 1.0)
+    with pytest.raises(ValueError, match="limit"):
+        ledger.get_ledger(limit=10**30)
+    with pytest.raises(ValueError, match="cursor"):
+        ledger.get_ledger(cursor=10**30)
+    row = _ledger_row(10**30, "{}")
+    with pytest.raises(ValueError, match="transaction_id"):
+        ledger.import_ledger_rows([row])
+    assert ledger.latest_height == 0
