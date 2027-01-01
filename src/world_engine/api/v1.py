@@ -184,6 +184,13 @@ def _lock_error(exc: ValueError) -> HTTPException:
             status_code=404,
             detail={"code": "entity_not_found", "message": message},
         )
+    if message.startswith("Invalid entity"):
+        # Malformed id (e.g. whitespace) is a client error, not a
+        # lock conflict.
+        return HTTPException(
+            status_code=400,
+            detail={"code": "invalid_entity", "message": message},
+        )
     return HTTPException(
         status_code=409,
         detail={"code": "lock_conflict", "message": message},

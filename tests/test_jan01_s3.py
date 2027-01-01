@@ -188,3 +188,21 @@ def test_entity_id_with_slash_or_control_rejected(bad_id, tmp_path, monkeypatch)
     ledger = LocalLedger(tmp_path / "sdk.db")
     with pytest.raises(ValueError, match="Invalid entity"):
         ledger.register_entity(bad_id, capacity=1.0, liquidity=1.0)
+
+
+def test_lock_whitespace_entity_id_is_400_not_409(tmp_path, monkeypatch):
+    # _lock_error mapped every non-"Unknown entity" ValueError to
+    # 409, so a malformed (whitespace) id read as a lock conflict.
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from world_engine.api.main import app
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "lock.db"))
+    monkeypatch.delenv("WORLD_API_KEY", raising=False)
+    with TestClient(app, raise_server_exceptions=False) as c:
+        r = c.post("/api/v1/entities/%20%20/lock")
+        assert r.status_code == 400
+        r = c.post("/api/v1/entities/nope/lock")
+        assert r.status_code == 404
