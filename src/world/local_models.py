@@ -44,6 +44,15 @@ BGE_QUERY_INSTRUCTION = (
 )
 
 
+def _plain_str(value: str) -> str:
+    """Stored text, bypassing subclass overrides.
+
+    A name subclass with lying replace/__contains__/startswith
+    accepted "../evil" as the cache directory name.
+    """
+    return str.__str__(value)
+
+
 @dataclass(frozen=True)
 class ModelSpec:
     """A downloadable ONNX model + tokenizer pair."""
@@ -54,6 +63,13 @@ class ModelSpec:
     tokenizer_path: str = "tokenizer.json"
 
     def __post_init__(self) -> None:
+        # Plainify first: every check below must read stored text,
+        # not a subclass override, and the stored fields must stay
+        # plain for the URL/cache paths built from them later.
+        for label in ("name", "repo", "onnx_path", "tokenizer_path"):
+            value = getattr(self, label)
+            if isinstance(value, str):
+                object.__setattr__(self, label, _plain_str(value))
         # name becomes a cache subdirectory; repo/path become URL
         # segments. Reject traversal so a spec cannot write outside
         # the model cache or fetch outside its repo.
@@ -206,12 +222,33 @@ def _download(url: str, dest: Path) -> Path:
     return dest
 
 
+def _plain_spec(spec: ModelSpec) -> ModelSpec:
+    """Rebuild a plain ModelSpec from stored fields.
+
+    A spec mutated after construction (object.__setattr__ on the
+    frozen dataclass) or a subclass overriding field access must
+    not smuggle a traversal name into the cache path; rebuilding
+    re-runs every __post_init__ check on the stored values.
+    """
+    fields = vars(spec)
+    try:
+        return ModelSpec(
+            name=fields["name"],
+            repo=fields["repo"],
+            onnx_path=fields["onnx_path"],
+            tokenizer_path=fields["tokenizer_path"],
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"ModelSpec record is malformed: {exc}") from exc
+
+
 def ensure_model_files(
     spec: ModelSpec, cache_dir: Path | None = None
 ) -> tuple[Path, Path]:
     """Return (onnx_path, tokenizer_path), downloading if needed."""
     if not isinstance(spec, ModelSpec):
         raise ValueError("spec must be a ModelSpec")  # noqa: TRY004  # noqa: TRY004
+    spec = _plain_spec(spec)
     if cache_dir is not None and not isinstance(cache_dir, (str, Path)):
         raise ValueError("cache_dir must be a path or None")
     base = (
@@ -310,7 +347,7 @@ class _OnnxModel:
             raise ValueError(
                 "session and tokenizer must be injected together"
             )
-        self.spec = spec
+        self.spec = _plain_spec(spec)
         self._cache_dir = (
             Path(cache_dir).expanduser()
             if cache_dir is not None
