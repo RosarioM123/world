@@ -102,7 +102,14 @@ def _load_dashboard_page() -> str:
         )
 
 
-app = FastAPI(title="WORLD Deterministic State Kernel", lifespan=lifespan)
+# redirect_slashes=False like the kernel server: Starlette's slash
+# redirect builds Location from the Host header, so a trailing-slash
+# POST with a hostile Host 307s the body and X-API-Key to that origin.
+app = FastAPI(
+    title="WORLD Deterministic State Kernel",
+    lifespan=lifespan,
+    redirect_slashes=False,
+)
 
 install_middleware(app)
 

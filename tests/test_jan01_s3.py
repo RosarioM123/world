@@ -80,3 +80,32 @@ def test_rogue_spoof_target_is_verified_absent(tmp_path, monkeypatch):
     assert [o["verdict"]["status"] for o in outcomes] == ["REJECTED"] * 3
     after = engine.get_entity("node_does_not_exist")
     assert after["capacity"] == 5.0 and after["available_liquidity"] == 5.0
+
+
+def test_engine_api_trailing_slash_is_404_not_host_redirect(
+    tmp_path, monkeypatch
+):
+    # Starlette's slash redirect builds Location from the Host
+    # header: POST /api/v1/intent/ with a hostile Host returned
+    # 307 to that origin, resending body and X-API-Key there.
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from world_engine.api.main import app
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "slash.db"))
+    monkeypatch.delenv("WORLD_API_KEY", raising=False)
+    with TestClient(app, raise_server_exceptions=False) as c:
+        r = c.post(
+            "/api/v1/intent/",
+            json={"entity_id": "x", "action": "A",
+                  "delta_capacity": 0, "delta_cash": 0},
+            headers={"Host": "attacker.example"},
+            follow_redirects=False,
+        )
+        assert r.status_code == 404
+        assert "attacker.example" not in r.headers.get("location", "")
+        r = c.get("/api/v1/state/", headers={"Host": "attacker.example"},
+                  follow_redirects=False)
+        assert r.status_code == 404
