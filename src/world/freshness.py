@@ -57,10 +57,19 @@ def evidence_freshness(
             max_age_seconds, (int, float)
         ):
             raise TypeError("max_age_seconds must be a number or None")
+        # Stored value only: a float subclass with lying __lt__
+        # accepted a negative policy and reported month-old
+        # evidence fresh under it.
+        plain_age: int | float = (
+            float.__float__(max_age_seconds)
+            if isinstance(max_age_seconds, float)
+            else int.__int__(max_age_seconds)
+        )
         if (
-            isinstance(max_age_seconds, float) and not math.isfinite(max_age_seconds)
-        ) or max_age_seconds < 0:
+            isinstance(plain_age, float) and not math.isfinite(plain_age)
+        ) or plain_age < 0:
             raise ValueError("max_age_seconds must be finite and nonnegative")
+        max_age_seconds = plain_age
     seen_ids: set[str] = set()
     for item in state.evidence:
         if item.id:

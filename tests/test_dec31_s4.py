@@ -149,3 +149,29 @@ def test_lying_results_dict_cannot_pass_green_gate():
         spec, LyingResults(), builder_spec_hash=spec.content_hash
     )
     assert not verdict.accepted
+
+
+def test_lying_max_age_cannot_make_old_evidence_fresh():
+    from datetime import UTC, datetime, timedelta
+
+    from world.freshness import evidence_freshness
+    from world.handoff import AgentState, Evidence
+
+    class LyingAge(float):
+        def __lt__(self, other: float) -> bool:
+            return False
+
+    state = AgentState(
+        objective="x",
+        evidence=[
+            Evidence(
+                id="e1",
+                claim="c1",
+                observed_at=(
+                    datetime.now(UTC) - timedelta(days=30)
+                ).isoformat(),
+            )
+        ],
+    )
+    with pytest.raises(ValueError):
+        evidence_freshness(state, max_age_seconds=LyingAge(-1))
