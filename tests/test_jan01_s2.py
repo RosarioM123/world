@@ -255,3 +255,15 @@ def test_replay_apply_must_be_bool(isolated_db):
             replay_ledger(apply=bad)  # type: ignore[arg-type]
     assert replay_ledger()["applied"] is False
     assert replay_ledger(apply=True)["applied"] is True
+
+
+def test_import_transcript_dry_run_must_be_bool(isolated_db):
+    # dry_run="false" silently previewed instead of importing;
+    # dry_run=0/"yes" coerced the other way.
+    from world_engine.ingestion.transcript import import_transcript
+
+    text = "Decision: we will ship the ledger on Friday.\n"
+    for bad in ("false", "true", 1, 0, None):
+        with pytest.raises(ValueError, match="dry_run"):
+            import_transcript(text, dry_run=bad)  # type: ignore[arg-type]
+    assert import_transcript(text, dry_run=True)["dry_run"] is True

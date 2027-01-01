@@ -342,6 +342,9 @@ def import_transcript(
     importers serialize on the write lock — the loser sees the winner's
     item hashes and imports nothing new.
     """
+    if type(dry_run) is not bool:
+        # dry_run="false" is truthy and silently previewed.
+        raise ValueError("dry_run must be a bool")
     items = parse_transcript(text)
     result: dict[str, Any] = {
         "source": source,
