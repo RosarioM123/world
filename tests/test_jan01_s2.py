@@ -536,3 +536,23 @@ def test_api_key_config_rejects_unmatchable_keys(tmp_path, monkeypatch):
     assert expected_api_key() == ""  # fail closed, logged
     monkeypatch.setenv("WORLD_API_KEY", "good-key")
     assert expected_api_key() == "good-key"
+
+
+def test_normalize_time_rejects_utcoffset_none_tzinfo(tmp_path):
+    # A tzinfo whose utcoffset() returns None is naive by
+    # definition, but tzinfo-is-not-None let it through and
+    # astimezone assumed local time.
+    from datetime import datetime, timedelta, tzinfo
+
+    from world_sdk.index import EmbeddingSidecar
+
+    class FakeTZ(tzinfo):
+        def utcoffset(self, dt):
+            return None
+
+        def dst(self, dt):
+            return timedelta(0)
+
+    sidecar = EmbeddingSidecar(tmp_path / "i.db")
+    with pytest.raises(ValueError, match="timezone-aware"):
+        sidecar.record_timestamp(1, datetime(2027, 1, 1, tzinfo=FakeTZ()))

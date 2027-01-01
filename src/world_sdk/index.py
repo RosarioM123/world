@@ -97,7 +97,9 @@ def _normalize_time(value: str | datetime) -> str:
         raise ValueError(  # noqa: TRY004
             "block_time must be an ISO8601 string or datetime."
         )
-    if parsed.tzinfo is None:
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        # A tzinfo whose utcoffset() is None is naive by
+        # definition; astimezone would assume local time.
         raise ValueError("block_time must be timezone-aware, not naive.")
     return parsed.astimezone(UTC).isoformat()
 
