@@ -536,14 +536,18 @@ def cmd_memory_import(args: argparse.Namespace) -> int:
     # Record-level validation happens inside import_facts, after
     # the file exists, so clean up a store this call created.
     existed = path.exists()
+    # Resolve before creation: through a symlink, cleanup
+    # unlinked the link but left the created target DB behind.
+    resolved = path.resolve()
     try:
         with closing(MemoryStore(path)) as store:
             count = store.import_facts(data)
             ok = store.verify_ledger()
     except Exception:
         if not existed:
-            for suffix in ("", "-wal", "-shm"):
-                Path(f"{path}{suffix}").unlink(missing_ok=True)
+            for base in (path, resolved):
+                for suffix in ("", "-wal", "-shm"):
+                    Path(f"{base}{suffix}").unlink(missing_ok=True)
         raise
     if not ok:
         raise ValueError("imported store failed ledger verification")

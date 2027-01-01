@@ -604,3 +604,22 @@ def test_server_rejects_utf16_json_body(tmp_path):
         headers={"Content-Type": "application/json"},
     )
     assert r.status_code == 200
+
+
+def test_memory_import_symlink_cleanup_removes_target(tmp_path):
+    # A failed import through a symlink unlinked the symlink
+    # but left the created target DB behind, looking like a
+    # successful restore.
+    import json as _json
+
+    from world.cli import main
+
+    target = tmp_path / "target.db"
+    link = tmp_path / "link.db"
+    link.symlink_to(target)
+    dump = tmp_path / "dump.json"
+    dump.write_text(_json.dumps([{"subject": "x"}]))
+    assert main(["memory", "import", "--db", str(link),
+                 "--file", str(dump)]) == 1
+    assert not target.exists()
+    assert not link.exists() and not link.is_symlink()
