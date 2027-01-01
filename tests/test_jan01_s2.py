@@ -574,3 +574,33 @@ def test_corrupt_embedding_blob_is_value_error(tmp_path):
         )
     with pytest.raises(ValueError, match="corrupt"):
         sidecar.search([1.0, 0.0])
+
+
+def test_server_rejects_utf16_json_body(tmp_path):
+    # json.loads(bytes) auto-detects UTF-16/32, so a UTF-16
+    # body was accepted as application/json (RFC 8259: JSON
+    # exchanged between systems is UTF-8).
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    import json as _json
+
+    from fastapi.testclient import TestClient
+
+    from world.server import create_app
+
+    client = TestClient(create_app(
+        "w", dir=str(tmp_path), allow_unauthenticated_writes=True))
+    payload = _json.dumps({"state": {"a": 1}, "actor": "api"})
+    for encoding in ("utf-16", "utf-32", "utf-8-sig"):
+        r = client.post(
+            "/v1/update",
+            content=payload.encode(encoding),
+            headers={"Content-Type": "application/json"},
+        )
+        assert r.status_code == 400, encoding
+    r = client.post(
+        "/v1/update",
+        content=payload.encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    assert r.status_code == 200

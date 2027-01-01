@@ -171,12 +171,15 @@ async def _read_body(
         # Duplicate keys used to resolve last-wins silently, so the
         # judged state could differ from what a client (or a proxy
         # logging the first value) believed was sent.
+        # Decode UTF-8 explicitly: json.loads(bytes) auto-detects
+        # UTF-16/32 (and a BOM), accepting bodies no JSON client
+        # should send and proxies may log differently.
         body = json.loads(
-            raw,
+            raw.decode("utf-8"),
             object_pairs_hook=reject_duplicates,
             parse_constant=reject_constant,
         )
-    except ValueError:
+    except (ValueError, UnicodeDecodeError):
         return _bad_request("body must be valid JSON without duplicate keys")
     except RecursionError:
         return _bad_request("body is nested too deeply")
