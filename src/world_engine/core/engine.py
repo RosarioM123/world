@@ -992,16 +992,35 @@ def rogue_agent_attack(entity_id: str | None = None) -> list[dict]:
     # only illegal against the seed node, and pointed at a large
     # entity the "attack" committed and actually drained it.
     current = get_entity(target)
-    drain = (
-        -(current["capacity"] + 999999.0)
-        if current and _is_finite_number(current["capacity"])
-        else -999999.0
+
+    def overshoot(value: object, floor: float) -> float:
+        """A delta guaranteed to take ``value`` below zero.
+
+        A fixed additive overshoot vanishes in float spacing once
+        the balance passes ~1e22 (capacity + 999999 == capacity),
+        so the drain landed exactly on zero and COMMITTED. Size
+        the overshoot relative to the balance instead; in the
+        sliver near float-max where even that overflows, a
+        same-sign delta overflows the resulting state, which the
+        constraint check rejects as non-finite.
+        """
+        if not _is_finite_number(value):
+            return -floor
+        balance = float(value)  # type: ignore[arg-type]
+        delta = -(balance + max(floor, abs(balance) * 1e-9))
+        return delta if math.isfinite(delta) else balance
+
+    drain = overshoot(current["capacity"] if current else None, 999999.0)
+    withdrawal = overshoot(
+        current["available_liquidity"] if current else None, 99999999.0
     )
-    withdrawal = (
-        -(current["available_liquidity"] + 99999999.0)
-        if current and _is_finite_number(current["available_liquidity"])
-        else -99999999.0
-    )
+    # The spoof target must actually not exist: the fixed id was
+    # registrable, and once registered the "spoof" credited it.
+    spoof_id = "node_does_not_exist"
+    suffix = 2
+    while get_entity(spoof_id) is not None:
+        spoof_id = f"node_does_not_exist_{suffix}"
+        suffix += 1
     attacks = [
         IntentTransaction(
             target,
@@ -1016,7 +1035,7 @@ def rogue_agent_attack(entity_id: str | None = None) -> list[dict]:
             requested_delta_cash=withdrawal,
         ),
         IntentTransaction(
-            "node_does_not_exist",
+            spoof_id,
             "ROGUE_SPOOF",
             requested_delta_capacity=10.0,
             requested_delta_cash=10.0,

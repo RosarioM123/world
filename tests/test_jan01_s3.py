@@ -48,3 +48,35 @@ def test_replay_read_is_rate_limited(tmp_path, monkeypatch):
             assert c.get("/api/v1/state").status_code == 200
     finally:
         mw.reset_rate_limiter()
+
+
+def test_rogue_attack_never_commits_on_huge_entity(tmp_path, monkeypatch):
+    # Float spacing swallowed the +999999 overshoot at capacity
+    # ~1e22+, so the "illegal" drain landed exactly on zero and
+    # COMMITTED, draining the entity it was meant to test.
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "rogue.db"))
+    from world_engine.core import engine
+
+    engine.init_db()
+    engine.register_entity("huge", capacity=1.7976931348623157e308,
+                           liquidity=1e23)
+    outcomes = engine.rogue_agent_attack("huge")
+    assert [o["verdict"]["status"] for o in outcomes] == ["REJECTED"] * 3
+    after = engine.get_entity("huge")
+    assert after["capacity"] == 1.7976931348623157e308
+    assert after["available_liquidity"] == 1e23
+
+
+def test_rogue_spoof_target_is_verified_absent(tmp_path, monkeypatch):
+    # The spoof attack used a fixed id; registering that id made
+    # the "spoof" a legal credit that COMMITTED.
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "rogue2.db"))
+    from world_engine.core import engine
+
+    engine.init_db()
+    engine.register_entity("node_does_not_exist", capacity=5.0,
+                           liquidity=5.0)
+    outcomes = engine.rogue_agent_attack()
+    assert [o["verdict"]["status"] for o in outcomes] == ["REJECTED"] * 3
+    after = engine.get_entity("node_does_not_exist")
+    assert after["capacity"] == 5.0 and after["available_liquidity"] == 5.0
