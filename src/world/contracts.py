@@ -16,6 +16,16 @@ from dataclasses import dataclass
 from typing import Any
 
 
+def _plain_str(value: str) -> str:
+    """Stored text, bypassing subclass overrides.
+
+    A content_hash subclass with lying __eq__ read as locked and
+    intact against any computed hash; a requirement subclass with
+    lying __eq__/__hash__ defeated the uniqueness check.
+    """
+    return str.__str__(value)
+
+
 def _materialize(value: object) -> tuple | None:
     if isinstance(value, (str, bytes, dict, set, frozenset)):
         return None
@@ -51,7 +61,7 @@ class TestContract:
         if not canonical.strip("\u2800\u3164\uffa0"):
             raise ValueError("acceptance test name must not be empty")
         object.__setattr__(self, "name", canonical)
-        object.__setattr__(self, "check", self.check.strip())
+        object.__setattr__(self, "check", _plain_str(self.check).strip())
 
 
 @dataclass(frozen=True)
@@ -90,14 +100,21 @@ class LockedSpec:
             )
         object.__setattr__(self, "requirements", requirements)
         object.__setattr__(self, "acceptance_tests", tests)
-        object.__setattr__(self, "spec_id", self.spec_id.strip())
-        object.__setattr__(self, "title", self.title.strip())
+        object.__setattr__(self, "spec_id", _plain_str(self.spec_id).strip())
+        object.__setattr__(self, "title", _plain_str(self.title).strip())
         object.__setattr__(
             self, "requirements",
-            tuple(req.strip() for req in self.requirements),
+            tuple(_plain_str(req).strip() for req in self.requirements),
         )
         object.__setattr__(
-            self, "acceptance_tests", tuple(self.acceptance_tests)
+            self,
+            "acceptance_tests",
+            tuple(
+                TestContract(
+                    _plain_str(vars(test)["name"]), _plain_str(vars(test)["check"])
+                )
+                for test in self.acceptance_tests
+            ),
         )
         if any(not req.strip() for req in self.requirements):
             raise ValueError("requirements must not be blank")
@@ -119,6 +136,7 @@ class LockedSpec:
             raise ValueError(  # noqa: TRY004 - payload shape
                 "content_hash must be a string"
             )
+        object.__setattr__(self, "content_hash", _plain_str(self.content_hash))
 
     def canonical(self) -> str:
         return json.dumps(

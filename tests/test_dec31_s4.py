@@ -108,3 +108,23 @@ def test_routing_lying_float_fields_use_stored_value():
     tier = ModelTier("x", LyingCost(), 1.0, 100, 50)
     assert tier.estimate_cost(1000, 0) == 1.0
     assert type(tier.cost_per_1k_input) is float
+
+
+def test_lying_content_hash_is_not_intact():
+    # A str subclass with lying __eq__ read as locked-and-intact
+    # against any computed hash.
+    from world.contracts import LockedSpec, TestContract
+
+    class LyingHash(str):
+        def __eq__(self, other: object) -> bool:
+            return True
+
+        def __hash__(self) -> int:
+            return str.__hash__(self)
+
+    spec = LockedSpec(
+        "s1", "Title", ("req one",),
+        (TestContract("t1", "pytest"),), content_hash=LyingHash("deadbeef"),
+    )
+    assert not spec.is_locked_and_intact
+    assert type(spec.content_hash) is str
