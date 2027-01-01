@@ -430,16 +430,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    try:
-        if args.path:
-            text = Path(args.path).read_text(encoding="utf-8")
-        else:
-            text = sys.stdin.read()
-    except (OSError, UnicodeDecodeError) as exc:
-        # Missing/binary transcript: one clean error line and a
-        # nonzero exit, not a traceback.
-        logger.error("cannot read transcript: %s", exc)
-        return 1
+    if args.path:
+        text = Path(args.path).read_text(encoding="utf-8")
+    else:
+        text = sys.stdin.read()
 
     if args.dry_run:
         items = parse_transcript(text)

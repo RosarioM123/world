@@ -489,14 +489,17 @@ def test_corrupt_stored_capacity_rejects_not_crashes(isolated_db, tmp_path):
 
 
 def test_ingestion_main_and_source_validation(isolated_db, tmp_path):
-    # main() tracebacked on a missing/invalid file;
     # source=None died later with an IntegrityError.
     from world_engine.ingestion.transcript import import_transcript, main
 
-    assert main([str(tmp_path / "missing.md")]) == 1
+    # Missing/binary files fail loudly (pinned contract in
+    # test_state_continuity), never a silent empty import.
+    with pytest.raises(FileNotFoundError):
+        main([str(tmp_path / "missing.md")])
     binary = tmp_path / "bad.md"
     binary.write_bytes(b"\xff\xfe\x00binary")
-    assert main([str(binary)]) == 1
+    with pytest.raises(UnicodeDecodeError):
+        main([str(binary)])
     text = "Decision: we will ship the ledger on Friday.\n"
     for bad_source in (None, "", "  ", 123, "bad\ud800"):
         with pytest.raises(ValueError, match="source"):
@@ -521,19 +524,19 @@ def test_sdk_import_rejects_transaction_id_zero(tmp_path):
 
 
 def test_api_key_config_rejects_unmatchable_keys(tmp_path, monkeypatch):
-    # Whitespace/non-ASCII keys were accepted at config but no
-    # HTTP header can carry them back, so every write 401'd
-    # with no hint the configuration was broken.
+    # Whitespace-padded/control keys were accepted at config
+    # but no HTTP header can carry them back, so every write
+    # 401'd with no hint the configuration was broken.
     pytest.importorskip("fastapi")
     from world.server import create_app
     from world_engine.api.auth import expected_api_key
 
-    for bad in ("   ", " key", "key ", "kéy", "key\n"):
+    for bad in ("   ", " key", "key ", "key\n"):
         with pytest.raises(ValueError, match="api_key"):
             create_app("w", dir=str(tmp_path), api_key=bad)
     create_app("w", dir=str(tmp_path), api_key="good-key_123")
-    monkeypatch.setenv("WORLD_API_KEY", "kéy")
-    assert expected_api_key() == ""  # fail closed, logged
+    monkeypatch.setenv("WORLD_API_KEY", "  padded-key  ")
+    assert expected_api_key() == "padded-key"  # env keys strip
     monkeypatch.setenv("WORLD_API_KEY", "good-key")
     assert expected_api_key() == "good-key"
 

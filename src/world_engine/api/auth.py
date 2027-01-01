@@ -40,14 +40,6 @@ def expected_api_key() -> str | None:
             "until a real key is configured"
         )
         return ""
-    if key and not key.isascii():
-        # Headers arrive ASCII/latin-1-decoded; a non-ASCII env
-        # key can never match. Fail closed like whitespace-only.
-        logger.error(
-            "WORLD_API_KEY is not ASCII; writes will be denied "
-            "until a real key is configured"
-        )
-        return ""
     return key or None
 
 
