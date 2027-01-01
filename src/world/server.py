@@ -338,6 +338,17 @@ def create_app(
             # key could never match and every write would 401
             # with no hint the configuration itself is broken.
             raise ValueError("api_key must not contain lone surrogates") from None
+        if api_key != api_key.strip() or not api_key.isascii() or any(
+            ord(c) < 0x20 or ord(c) == 0x7F for c in api_key
+        ):
+            # Header values are whitespace-trimmed and ASCII on
+            # the wire: a padded/non-ASCII/control key can never
+            # match, so name it at configuration time instead of
+            # 401ing every write forever.
+            raise ValueError(
+                "api_key must be printable ASCII without leading "
+                "or trailing whitespace"
+            )
     for param, flag in (
         ("trust_forwarded_for", trust_forwarded_for),
         ("allow_unauthenticated_writes", allow_unauthenticated_writes),

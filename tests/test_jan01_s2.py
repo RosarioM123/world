@@ -518,3 +518,21 @@ def test_sdk_import_rejects_transaction_id_zero(tmp_path):
         ledger.import_ledger_rows([row])
     assert ledger.latest_height == 0
     assert ledger.replay_to(0)["node_rotterdam_hub"]["capacity"] == 1000.0
+
+
+def test_api_key_config_rejects_unmatchable_keys(tmp_path, monkeypatch):
+    # Whitespace/non-ASCII keys were accepted at config but no
+    # HTTP header can carry them back, so every write 401'd
+    # with no hint the configuration was broken.
+    pytest.importorskip("fastapi")
+    from world.server import create_app
+    from world_engine.api.auth import expected_api_key
+
+    for bad in ("   ", " key", "key ", "kéy", "key\n"):
+        with pytest.raises(ValueError, match="api_key"):
+            create_app("w", dir=str(tmp_path), api_key=bad)
+    create_app("w", dir=str(tmp_path), api_key="good-key_123")
+    monkeypatch.setenv("WORLD_API_KEY", "kéy")
+    assert expected_api_key() == ""  # fail closed, logged
+    monkeypatch.setenv("WORLD_API_KEY", "good-key")
+    assert expected_api_key() == "good-key"
