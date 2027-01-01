@@ -13,6 +13,8 @@ record. The sidecar is derived and disposable. Verification
 second store in the integrity path.
 """
 
+import logging
+import sqlite3
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -25,6 +27,8 @@ from world_sdk.index import (
     default_index_path,
 )
 from world_sdk.ledger import LocalLedger, default_db_path, normalize_deltas
+
+logger = logging.getLogger(__name__)
 
 
 class WorldClient:
@@ -43,6 +47,26 @@ class WorldClient:
         self.index = EmbeddingSidecar(
             default_index_path() if index_path is None else index_path
         )
+
+    def _record_timestamp_best_effort(
+        self, transaction_id: int, timestamp: str
+    ) -> None:
+        """Record a block timestamp without failing the write.
+
+        The ledger commit has already landed when this runs and
+        the sidecar is derived/disposable: raising here made the
+        caller see failure for a committed intent, and a retry
+        without an idempotency key committed it twice. Log and
+        move on; rebuild_timestamp_index() can repair the index.
+        """
+        try:
+            self.index.record_timestamp(transaction_id, timestamp)
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            logger.warning(
+                "timestamp index write failed for block %s: %s",
+                transaction_id,
+                exc,
+            )
 
     def intent(
         self,
@@ -75,7 +99,7 @@ class WorldClient:
             kind=kind,
             idempotency_key=idempotency_key,
         )
-        self.index.record_timestamp(
+        self._record_timestamp_best_effort(
             int(result["transaction_id"]), str(result["timestamp"])
         )
         return {"status": result["status"], "details": result["details"]}
@@ -98,7 +122,7 @@ class WorldClient:
         )
         # Registration is a block too: without its timestamp,
         # state_at_time raised after a register-only history.
-        self.index.record_timestamp(
+        self._record_timestamp_best_effort(
             int(result["transaction_id"]), str(result["timestamp"])
         )
         return result
@@ -171,7 +195,9 @@ class WorldClient:
                 and stored[0]["record_hash"] == row["record_hash"]
                 and stored[0]["timestamp"] == row["timestamp"]
             ):
-                self.index.record_timestamp(tx_id, str(row["timestamp"]))
+                self._record_timestamp_best_effort(
+                    tx_id, str(row["timestamp"])
+                )
         return inserted
 
     def latest_height(self) -> int:

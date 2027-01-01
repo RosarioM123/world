@@ -352,3 +352,23 @@ def test_sdk_import_rejects_row_payload_identity_mismatch(tmp_path):
         "action": "REGISTER_ENTITY", "entity_id": "row_ent",
         "initial_capacity": 1.0, "initial_liquidity": 1.0,
     })]) == 1
+
+
+def test_client_intent_verdict_survives_sidecar_failure(tmp_path):
+    # The ledger committed, then record_timestamp raised on a
+    # broken sidecar: caller saw failure and a retry committed
+    # again. The sidecar is documented disposable; it must not
+    # be able to fail a committed write.
+    from world_sdk.client import WorldClient
+
+    client = WorldClient(tmp_path / "ledger.db", tmp_path / "index.db")
+    (tmp_path / "index.db").unlink()
+    (tmp_path / "index.db").mkdir()
+    verdict = client.intent(
+        "node_rotterdam_hub", "ALLOCATE", deltas={"capacity": -1.0}
+    )
+    assert verdict["status"] == "COMMITTED"
+    assert client.ledger.latest_height == 1
+    # register_entity has the same shape.
+    result = client.register_entity("node_new", capacity=1.0, liquidity=1.0)
+    assert result["entity_id"] == "node_new"
