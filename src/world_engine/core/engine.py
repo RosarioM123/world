@@ -281,9 +281,9 @@ def _validate_intent(intent: IntentTransaction) -> None:
     constraint checks as if it were valid and then corrupt the stored state
     (SQLite stores NaN as NULL, violating the NOT NULL columns).
     """
-    if not isinstance(intent.entity_id, str) or not intent.entity_id:
+    if not isinstance(intent.entity_id, str) or not intent.entity_id.strip():
         raise ValueError("Invalid intent: entity_id must be a non-empty string.")
-    if not isinstance(intent.action, str) or not intent.action:
+    if not isinstance(intent.action, str) or not intent.action.strip():
         raise ValueError("Invalid intent: action must be a non-empty string.")
     if intent.action.strip() in RESERVED_ACTIONS:
         # Replay dispatches on the action name: a user intent
@@ -296,7 +296,7 @@ def _validate_intent(intent: IntentTransaction) -> None:
     if not isinstance(intent.note, str):
         raise ValueError("Invalid intent: note must be a string.")  # noqa: TRY004
     if intent.actor is not None and (
-        not isinstance(intent.actor, str) or not intent.actor
+        not isinstance(intent.actor, str) or not intent.actor.strip()
     ):
         raise ValueError("Invalid intent: actor must be a non-empty string.")
     if not isinstance(intent.kind, str) or intent.kind not in INTENT_KINDS:
@@ -541,7 +541,7 @@ def register_entity(
     Raises ValueError for malformed input. Raises ValueError when the
     entity_id is already registered (the API maps that to HTTP 409).
     """
-    if not isinstance(entity_id, str) or not entity_id:
+    if not isinstance(entity_id, str) or not entity_id.strip():
         raise ValueError("Invalid entity: entity_id must be a non-empty string.")
     if len(entity_id) > 64:
         raise ValueError("Invalid entity: entity_id must be at most 64 characters.")
@@ -554,7 +554,7 @@ def register_entity(
             raise ValueError(f"Invalid entity: {name} must be finite.")
         if value < 0:
             raise ValueError(f"Invalid entity: {name} must be non-negative.")
-    if actor is not None and (not isinstance(actor, str) or not actor):
+    if actor is not None and (not isinstance(actor, str) or not actor.strip()):
         raise ValueError("Invalid entity: actor must be a non-empty string.")
     _require_utf8(entity_id, "entity_id")
     if actor is not None:
@@ -621,9 +621,9 @@ def _set_entity_lock(entity_id: str, locked: bool, actor: str | None = None) -> 
     Raises ValueError for an unknown entity or when the node is already
     in the requested state (no-op flips would spam the ledger).
     """
-    if not isinstance(entity_id, str) or not entity_id:
+    if not isinstance(entity_id, str) or not entity_id.strip():
         raise ValueError("Invalid entity: entity_id must be a non-empty string.")
-    if actor is not None and (not isinstance(actor, str) or not actor):
+    if actor is not None and (not isinstance(actor, str) or not actor.strip()):
         raise ValueError("Invalid entity: actor must be a non-empty string.")
     _require_utf8(entity_id, "entity_id")
     if actor is not None:

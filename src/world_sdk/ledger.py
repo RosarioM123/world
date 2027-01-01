@@ -258,9 +258,9 @@ class LocalLedger:
         second submission with the same key returns the first submission's
         verdict without appending a new row.
         """
-        if not isinstance(entity_id, str) or not entity_id:
+        if not isinstance(entity_id, str) or not entity_id.strip():
             raise ValueError("Invalid intent: entity_id must be a non-empty string.")
-        if not isinstance(action, str) or not action:
+        if not isinstance(action, str) or not action.strip():
             raise ValueError("Invalid intent: action must be a non-empty string.")
         if action.strip() in RESERVED_ACTIONS:
             raise ValueError(
@@ -271,7 +271,7 @@ class LocalLedger:
             raise ValueError(  # noqa: TRY004
                 "Invalid intent: note must be a string."
             )
-        if actor is not None and (not isinstance(actor, str) or not actor):
+        if actor is not None and (not isinstance(actor, str) or not actor.strip()):
             raise ValueError("Invalid intent: actor must be a non-empty string.")
         if not isinstance(kind, str) or kind not in INTENT_KINDS:
             raise ValueError(
@@ -516,7 +516,7 @@ class LocalLedger:
         and the creation is appended as a COMMITTED REGISTER_ENTITY row so
         it is auditable like every other state change.
         """
-        if not isinstance(entity_id, str) or not entity_id:
+        if not isinstance(entity_id, str) or not entity_id.strip():
             raise ValueError("Invalid entity: entity_id must be a non-empty string.")
         if len(entity_id) > 64:
             raise ValueError("Invalid entity: entity_id must be at most 64 characters.")
@@ -529,7 +529,7 @@ class LocalLedger:
                 raise ValueError(f"Invalid entity: {name} must be finite.")
             if value < 0:
                 raise ValueError(f"Invalid entity: {name} must be non-negative.")
-        if actor is not None and (not isinstance(actor, str) or not actor):
+        if actor is not None and (not isinstance(actor, str) or not actor.strip()):
             raise ValueError("Invalid entity: actor must be a non-empty string.")
         _require_utf8(entity_id, "entity_id")
         if actor is not None:

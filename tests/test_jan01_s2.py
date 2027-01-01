@@ -289,3 +289,38 @@ def test_cli_memory_read_does_not_create_tables_in_foreign_db(tmp_path):
     assert main(["memory", "remember", "--db", str(real),
                  "rosario", "likes", "tea", "Rosario likes tea"]) == 0
     assert main(["memory", "stats", "--db", str(real)]) == 0
+
+
+def test_whitespace_only_names_rejected(isolated_db, tmp_path):
+    # Whitespace-only entity/action/actor committed as invisible
+    # identities nobody can address again.
+    from world_engine.core.engine import (
+        IntentTransaction,
+        execute_deterministic_transition,
+        lock_entity,
+        register_entity,
+    )
+    from world_sdk.ledger import LocalLedger
+
+    for kwargs in ({"entity_id": "  "}, {"action": " \t"}):
+        base = {"entity_id": "node_rotterdam_hub", "action": "ALLOCATE"}
+        base.update(kwargs)
+        with pytest.raises(ValueError, match="non-empty"):
+            execute_deterministic_transition(IntentTransaction(
+                base["entity_id"], base["action"], 0.0, 0.0))
+    with pytest.raises(ValueError, match="non-empty"):
+        execute_deterministic_transition(IntentTransaction(
+            "node_rotterdam_hub", "ALLOCATE", 0.0, 0.0, actor="  "))
+    with pytest.raises(ValueError, match="non-empty"):
+        register_entity("  ", 1.0, 1.0)
+    with pytest.raises(ValueError, match="non-empty"):
+        register_entity("x", 1.0, 1.0, actor=" ")
+    with pytest.raises(ValueError, match="non-empty"):
+        lock_entity("  ")
+    ledger = LocalLedger(tmp_path / "l.db")
+    with pytest.raises(ValueError, match="non-empty"):
+        ledger.intent("  ", "ALLOCATE")
+    with pytest.raises(ValueError, match="non-empty"):
+        ledger.intent("node_rotterdam_hub", "ALLOCATE", actor=" ")
+    with pytest.raises(ValueError, match="non-empty"):
+        ledger.register_entity(" ", 1.0, 1.0)
