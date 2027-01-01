@@ -705,6 +705,15 @@ class Kernel:
                         "executor returned "
                         f"{type(output).__name__}, expected non-empty str"
                     )
+                try:
+                    output.encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    # Lone surrogates passed the str check, then
+                    # crashed run() when the accepted output was
+                    # recorded; treat as an executor error instead.
+                    raise TypeError(
+                        "executor returned text with lone surrogates"
+                    ) from exc
             except Exception as exc:  # noqa: BLE001 - retry/escalate
                 error = f"{type(exc).__name__}: {exc}"
                 if retry < self.executor_retries:

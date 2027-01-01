@@ -516,3 +516,29 @@ def test_transcript_url_is_not_a_speaker_and_mustard_is_not_must():
         "Bob: Assuming the cache holds, latency stays flat"
     )
     assert items[0]["kind"] == "ASSUMPTION"
+
+
+def test_kernel_surrogate_executor_output_is_attempt_error(tmp_path):
+    # A lone-surrogate output passed the str check, "passed" the
+    # contract, then crashed run() at record time with a core
+    # ValueError instead of retrying/escalating.
+    from tests.test_kernel_loop import _task
+    from world.core import World
+    from world.kernel import Kernel
+    from world.memory import MemoryStore
+
+    def bad(task, tier, recalled, prior):
+        return "hello-world empty-ok \ud800"
+
+    def good(task, tier, recalled, prior):
+        return "hello-world empty-ok"
+
+    kernel = Kernel(
+        memory=MemoryStore(tmp_path / "m.db"),
+        world=World("k", dir=tmp_path),
+        executors={"free-small": bad, "free-mid": good},
+    )
+    run = kernel.run(_task())
+    assert run.accepted
+    assert run.attempts[0].error is not None
+    assert "surrogate" in run.attempts[0].error
