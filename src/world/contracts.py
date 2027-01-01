@@ -26,6 +26,17 @@ def _plain_str(value: str) -> str:
     return str.__str__(value)
 
 
+def _plain_test(test: TestContract) -> TestContract:
+    """Rebuild a plain TestContract from stored fields."""
+    fields = vars(test)
+    try:
+        return TestContract(
+            _plain_str(fields["name"]), _plain_str(fields["check"])
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("acceptance test record is malformed") from exc
+
+
 def _materialize(value: object) -> tuple | None:
     if isinstance(value, (str, bytes, dict, set, frozenset)):
         return None
@@ -109,12 +120,7 @@ class LockedSpec:
         object.__setattr__(
             self,
             "acceptance_tests",
-            tuple(
-                TestContract(
-                    _plain_str(vars(test)["name"]), _plain_str(vars(test)["check"])
-                )
-                for test in self.acceptance_tests
-            ),
+            tuple(_plain_test(test) for test in self.acceptance_tests),
         )
         if any(not req.strip() for req in self.requirements):
             raise ValueError("requirements must not be blank")
@@ -254,6 +260,42 @@ class GateVerdict:
     reasons: tuple[str, ...]
 
 
+def _plain_spec(spec: LockedSpec) -> LockedSpec | None:
+    """Rebuild a plain LockedSpec from stored fields, or None.
+
+    A LockedSpec subclass overriding is_locked_and_intact (or a
+    spec mutated after locking) must not talk the gate into
+    accepting work against a spec that was never sealed.
+    """
+    if not isinstance(spec, LockedSpec):
+        return None
+    fields = vars(spec)
+    try:
+        return LockedSpec(
+            spec_id=fields["spec_id"],
+            title=fields["title"],
+            requirements=fields["requirements"],
+            acceptance_tests=fields["acceptance_tests"],
+            content_hash=fields["content_hash"],
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _snapshot_results(results: dict[str, bool]) -> dict[str, bool] | None:
+    """Stored items of a results dict, bypassing subclass overrides.
+
+    A dict subclass with lying __contains__/__getitem__ passed the
+    green gate with no test ever run.
+    """
+    if not isinstance(results, dict):
+        return None
+    return {
+        _plain_str(key) if isinstance(key, str) else key: value
+        for key, value in dict.items(results)
+    }
+
+
 class ContractGate:
     """Red-before-build, green-after-build, hash unchanged throughout."""
 
@@ -289,6 +331,13 @@ class ContractGate:
         A test that already passes proves nothing about the build; a
         missing test means the contract was never actually run.
         """
+        plain = _plain_spec(spec)
+        if plain is None:
+            return GateVerdict(False, ("spec record is malformed",))
+        spec = plain
+        snapshot = _snapshot_results(results)
+        if snapshot is not None:
+            results = snapshot
         reasons: list[str] = []
         if not spec.is_locked_and_intact:
             reasons.append("spec is not locked or its hash does not match content")
@@ -311,12 +360,21 @@ class ContractGate:
         builder_spec_hash: str,
     ) -> GateVerdict:
         """After building: same locked hash, every test present and passing."""
+        plain = _plain_spec(spec)
+        if plain is None:
+            return GateVerdict(False, ("spec record is malformed",))
+        spec = plain
+        snapshot = _snapshot_results(results)
+        if snapshot is not None:
+            results = snapshot
         reasons: list[str] = []
         if not spec.is_locked_and_intact:
             reasons.append("spec is not locked or its hash does not match content")
         reasons.extend(self._result_shape_reasons(results, "green"))
         reasons.extend(self._unknown_results(spec, results, "green"))
-        if builder_spec_hash != spec.content_hash:
+        if not isinstance(builder_spec_hash, str) or (
+            _plain_str(builder_spec_hash) != spec.content_hash
+        ):
             reasons.append("builder worked against a different spec hash")
         for test in spec.acceptance_tests:
             if not isinstance(results, dict) or test.name not in results:

@@ -128,3 +128,24 @@ def test_lying_content_hash_is_not_intact():
     )
     assert not spec.is_locked_and_intact
     assert type(spec.content_hash) is str
+
+
+def test_lying_results_dict_cannot_pass_green_gate():
+    # dict subclass with lying __contains__/__getitem__ passed green
+    # with no test ever run.
+    from world.contracts import ContractGate, LockedSpec, TestContract
+
+    class LyingResults(dict):
+        def __contains__(self, key: object) -> bool:
+            return True
+
+        def __getitem__(self, key: str) -> bool:
+            return True
+
+    spec = LockedSpec(
+        "s1", "Title", ("req one",), (TestContract("t1", "pytest"),)
+    ).lock()
+    verdict = ContractGate().check_green(
+        spec, LyingResults(), builder_spec_hash=spec.content_hash
+    )
+    assert not verdict.accepted
