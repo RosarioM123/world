@@ -29,6 +29,12 @@ from typing import Any
 
 def _as_vector(values: Sequence[Any], name: str) -> tuple[float, ...]:
     """Validate a vector: non-empty, finite floats, no bools."""
+    if isinstance(values, (str, bytes, bytearray)):
+        # tuple(b"\x01\x02") is (1, 2): bytes silently became a
+        # vector of byte values.
+        raise ValueError(  # noqa: TRY004 - vector shape
+            f"Invalid vector: {name} must be numbers."
+        )
     items = tuple(values)
     if not items:
         raise ValueError(f"Invalid vector: {name} must be non-empty.")
@@ -38,7 +44,9 @@ def _as_vector(values: Sequence[Any], name: str) -> tuple[float, ...]:
             raise ValueError(  # noqa: TRY004
                 f"Invalid vector: {name} entries must be numbers."
             )
-        if not math.isfinite(value):
+        if (isinstance(value, int) and abs(value) > 10**15) or not (
+            math.isfinite(value)
+        ):
             raise ValueError(f"Invalid vector: {name} entries must be finite.")
         out.append(float(value))
     return tuple(out)
@@ -140,7 +148,7 @@ class EmbeddingSidecar:
             raise ValueError(  # noqa: TRY004
                 "block_height must be an integer."
             )
-        if block_height < 1:
+        if not 1 <= block_height <= 2**63 - 1:
             raise ValueError("block_height must be >= 1.")
         vec = _as_vector(vector, "vector")
         existing_dim = self._dim()
@@ -197,7 +205,7 @@ class EmbeddingSidecar:
             raise ValueError(  # noqa: TRY004
                 "block_height must be an integer."
             )
-        if block_height < 1:
+        if not 1 <= block_height <= 2**63 - 1:
             raise ValueError("block_height must be >= 1.")
         canonical = _normalize_time(block_time)
         with closing(self._connect()) as conn:

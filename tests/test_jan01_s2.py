@@ -410,3 +410,21 @@ def test_sdk_ledger_numeric_bounds_raise_value_error(tmp_path):
     with pytest.raises(ValueError, match="transaction_id"):
         ledger.import_ledger_rows([row])
     assert ledger.latest_height == 0
+
+
+def test_sidecar_numeric_bounds_and_bytes_vector(tmp_path):
+    # Huge heights overflowed sqlite; a bytes "vector" was
+    # silently read as its byte values.
+    from world_sdk.index import EmbeddingSidecar
+
+    sidecar = EmbeddingSidecar(tmp_path / "i.db")
+    with pytest.raises(ValueError, match="block_height"):
+        sidecar.add(10**30, [1.0, 0.0])
+    with pytest.raises(ValueError, match="block_height"):
+        sidecar.record_timestamp(10**30, "2027-01-01T00:00:00+00:00")
+    with pytest.raises(ValueError, match="vector"):
+        sidecar.add(1, b"\x01\x02")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="finite"):
+        sidecar.add(1, [10**400, 0.0])
+    sidecar.add(1, [1.0, 0.0])
+    assert sidecar.search([1.0, 0.0], k=1) == [(1, 1.0)]
