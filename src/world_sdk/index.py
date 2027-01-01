@@ -206,6 +206,14 @@ class EmbeddingSidecar:
                 "SELECT block_height, dim, vector FROM embeddings"
             ).fetchall()
         for block_height, dim, blob in rows:
+            if dim != existing_dim:
+                # _dim() reads one row; a row corrupted to a
+                # different dim scored silently wrong because
+                # _cosine's zip truncates the dot product.
+                raise ValueError(
+                    f"corrupt embedding at block height {block_height}: "
+                    f"dim {dim} does not match sidecar dim {existing_dim}"
+                )
             try:
                 vec = _unpack(blob, dim)
             except (struct.error, TypeError) as exc:

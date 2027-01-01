@@ -394,3 +394,39 @@ def test_rebuild_timestamp_index_from_ledger(tmp_path):
     assert "node_new" in state
     # Idempotent: rebuilding again records the same rows.
     assert fresh.rebuild_timestamp_index() == 2
+
+
+def test_embedding_search_rejects_mixed_dimension_rows(tmp_path):
+    # A row corrupted to dim=3 in a dim-2 sidecar scored ~0
+    # silently: _cosine's zip truncated the dot product while
+    # the norm kept the extra component.
+    import sqlite3
+    import struct
+
+    from world_sdk.index import EmbeddingSidecar
+
+    sidecar = EmbeddingSidecar(tmp_path / "idx.db")
+    sidecar.add(1, [1.0, 0.0])
+    sidecar.add(2, [0.0, 1.0])
+    conn = sqlite3.connect(tmp_path / "idx.db")
+    conn.execute(
+        "UPDATE embeddings SET dim=3, vector=? WHERE block_height=2",
+        (struct.pack("<3d", 0.0, 1.0, 999.0),),
+    )
+    conn.commit()
+    conn.close()
+    with pytest.raises(ValueError, match="corrupt embedding"):
+        sidecar.search([0.0, 1.0])
+
+
+def test_embedding_vector_rejects_mapping(tmp_path):
+    # add(3, {1: "a", 2: "b"}) stored the dict keys as the
+    # vector (1.0, 2.0).
+    from world_sdk.index import EmbeddingSidecar
+
+    sidecar = EmbeddingSidecar(tmp_path / "idx.db")
+    with pytest.raises(ValueError, match="Invalid vector"):
+        sidecar.add(3, {1: "a", 2: "b"})  # type: ignore[arg-type]
+    sidecar.add(1, [1.0, 2.0])
+    with pytest.raises(ValueError, match="Invalid vector"):
+        sidecar.search({1: "a", 2: "b"})  # type: ignore[arg-type]
