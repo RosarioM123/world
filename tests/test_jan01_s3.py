@@ -133,3 +133,28 @@ def test_engine_api_body_size_cap_413(tmp_path, monkeypatch):
         # Under the cap still reaches validation/handler.
         small = dict(big, note="ok")
         assert c.post("/api/v1/intent", json=small).status_code != 413
+
+
+def test_rate_limit_buckets_bounded_under_rotating_xff(monkeypatch):
+    # Cleanup only deleted expired buckets, so rotating
+    # X-Forwarded-For within one window grew the table without
+    # bound. New IPs past the cap share one overflow bucket.
+    from types import SimpleNamespace
+
+    from world_engine.api import middleware as mw
+
+    monkeypatch.setenv("WORLD_RATE_LIMIT_ENABLED", "1")
+    monkeypatch.setattr(mw, "_RATE_MAX_BUCKETS", 8)
+    mw.reset_rate_limiter()
+    try:
+        for i in range(200):
+            req = SimpleNamespace(
+                method="POST",
+                url=SimpleNamespace(path="/api/v1/intent"),
+                headers={"x-forwarded-for": f"203.0.113.{i}"},
+                client=SimpleNamespace(host="127.0.0.1"),
+            )
+            mw._check_rate_limit(req)  # type: ignore[arg-type]
+        assert len(mw._rate_buckets) <= 9  # cap + shared overflow
+    finally:
+        mw.reset_rate_limiter()

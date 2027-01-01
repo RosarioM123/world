@@ -87,6 +87,14 @@ _WRITE_LIMITS: dict[str, tuple[str, int]] = {
 
 _rate_buckets: dict[tuple[str, str], deque[float]] = {}
 _rate_lock = threading.Lock()
+# Hard cap on distinct (ip, route) buckets: X-Forwarded-For is
+# trusted here, so rotating it within one window otherwise grew
+# the table without bound (expired-bucket cleanup cannot help
+# inside the window). Past the cap, new IPs share one overflow
+# bucket per route instead of evicting a tracked IP, which would
+# let an attacker reset their own bucket. Mirrors server.py.
+_RATE_MAX_BUCKETS = 4096
+_RATE_OVERFLOW_IP = "\x00overflow"
 
 
 def reset_rate_limiter() -> None:
@@ -178,6 +186,8 @@ def _check_rate_limit(request: Request) -> JSONResponse | None:
     key = (_client_ip(request), route)
     now = time.monotonic()
     with _rate_lock:
+        if key not in _rate_buckets and len(_rate_buckets) >= _RATE_MAX_BUCKETS:
+            key = (_RATE_OVERFLOW_IP, route)
         bucket = _rate_buckets.setdefault(key, deque())
         cutoff = now - _RATE_WINDOW_S
         while bucket and bucket[0] <= cutoff:
@@ -194,7 +204,7 @@ def _check_rate_limit(request: Request) -> JSONResponse | None:
         bucket.append(now)
         # Opportunistic memory bound: drop fully-expired buckets when the
         # table grows past a few thousand distinct (ip, route) pairs.
-        if len(_rate_buckets) > 4096:
+        if len(_rate_buckets) > _RATE_MAX_BUCKETS:
             expired = [k for k, b in _rate_buckets.items() if not b or b[-1] <= cutoff]
             for k in expired:
                 del _rate_buckets[k]
