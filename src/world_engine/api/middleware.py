@@ -210,6 +210,43 @@ def install(app: FastAPI) -> None:
                     "write routes require Content-Type application/json",
                     415,
                 )
+            # Duplicate keys resolved last-wins in pydantic: the
+            # judged intent could differ from what a client or
+            # proxy logging the first value believed was sent.
+            raw = await request.body()
+
+            def reject_duplicates(pairs):
+                out = {}
+                for key, item in pairs:
+                    if key in out:
+                        raise ValueError(f"duplicate key {key!r}")
+                    out[key] = item
+                return out
+
+            try:
+                json.loads(
+                    raw.decode("utf-8"),
+                    object_pairs_hook=reject_duplicates,
+                )
+            except ValueError as exc:
+                if "duplicate key" in str(exc):
+                    return error_envelope(
+                        "bad_request",
+                        "body must be valid JSON without duplicate keys",
+                        400,
+                    )
+                # Other malformed JSON keeps FastAPI's 422 below.
+            except UnicodeDecodeError:
+                pass
+
+            async def receive():
+                return {
+                    "type": "http.request",
+                    "body": raw,
+                    "more_body": False,
+                }
+
+            request._receive = receive
         return await call_next(request)
 
     # Registered first so it runs *inside* request_context below: the

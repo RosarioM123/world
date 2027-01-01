@@ -648,3 +648,26 @@ def test_legacy_api_intent_requires_json_content_type(tmp_path, monkeypatch):
         r = client.post("/api/v1/intent", content=body,
                         headers={"Content-Type": "application/json"})
         assert r.status_code == 200
+
+
+def test_legacy_api_rejects_duplicate_json_keys(tmp_path, monkeypatch):
+    # Duplicate keys resolved last-wins: the judged intent
+    # could differ from what a proxy/client logged first.
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from world_engine.api.main import app
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "api.db"))
+    body = (
+        '{"entity_id": "ghost", "entity_id": "node_rotterdam_hub",'
+        ' "action": "ALLOCATE", "delta_capacity": -1.0,'
+        ' "delta_cash": 0.0}'
+    )
+    with TestClient(app, raise_server_exceptions=False) as client:
+        r = client.post("/api/v1/intent", content=body,
+                        headers={"Content-Type": "application/json"})
+        assert r.status_code == 400
+        state = client.get("/api/v1/state").json()
+        assert state["recent_ledger"] == []
