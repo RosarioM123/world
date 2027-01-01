@@ -566,3 +566,16 @@ def test_engine_api_unknown_and_duplicate_query_params_400(
             "/api/v1/rogue-attack?entity_id=node_rotterdam_hub"
         ).status_code == 200
         assert c.post("/api/v1/rogue-attack?bogus=1").status_code == 400
+
+
+def test_transcript_dry_run_validates_source(tmp_path):
+    # --dry-run --source "" exited 0 while the real import
+    # would raise; a dry run must validate what it previews.
+    from world_engine.ingestion.transcript import main
+
+    f = tmp_path / "t.md"
+    f.write_text("Alice: We decided to ship on Friday morning.\n")
+    assert main(["--dry-run", "--source", "", str(f)]) == 1
+    assert main(["--dry-run", "--source", "chat", str(f)]) == 0
+    # Missing file is a clean error, not a traceback.
+    assert main([str(tmp_path / "nope.md")]) == 1

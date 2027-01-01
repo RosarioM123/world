@@ -449,10 +449,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if args.path:
-        text = Path(args.path).read_text(encoding="utf-8")
-    else:
-        text = sys.stdin.read()
+    # Validate source even for --dry-run: it exited 0 with
+    # --source "" while the real import would raise, so the
+    # preview promised a run that could never happen.
+    if not isinstance(args.source, str) or not args.source.strip():
+        logger.error("error: --source must be a non-empty string")
+        return 1
+    try:
+        if args.path:
+            text = Path(args.path).read_text(encoding="utf-8")
+        else:
+            text = sys.stdin.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.error("error: cannot read transcript: %s", exc)
+        return 1
 
     if args.dry_run:
         items = parse_transcript(text)
@@ -464,12 +474,12 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("items=%d (dry run, nothing written)", len(items))
         return 0
 
-    logger.info(
-        "%s",
-        json.dumps(
-            import_transcript(text, source=args.source), indent=2, sort_keys=True
-        ),
-    )
+    try:
+        result = import_transcript(text, source=args.source)
+    except ValueError as exc:
+        logger.error("error: %s", exc)
+        return 1
+    logger.info("%s", json.dumps(result, indent=2, sort_keys=True))
     return 0
 
 
