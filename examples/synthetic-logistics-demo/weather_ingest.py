@@ -215,24 +215,31 @@ def weather_to_intent(obs: dict) -> IntentTransaction:
 
 def ingest_live(dry_run: bool = False) -> dict:
     """One full tick: fetch → normalize → store → intent → engine verdict."""
-    init_db()
-    init_observations()
-
     raw, synthetic = fetch_rotterdam_weather()
     obs = normalize_observation(raw, synthetic)
-    obs_id = None if dry_run else store_raw_observation(obs)
     intent = weather_to_intent(obs)
-
-    result = (
-        {"status": "DRY_RUN", "details": {"intent": intent.__dict__}}
-        if dry_run
-        else execute_deterministic_transition(intent)
-    )
+    if dry_run:
+        # "Write nothing" includes not creating the database:
+        # init_db/init_observations ran before the dry-run check
+        # and left a DB file behind.
+        return {
+            "observation_id": None,
+            "observation": obs,
+            "intent": intent.__dict__,
+            "engine_result": {
+                "status": "DRY_RUN",
+                "details": {"intent": intent.__dict__},
+            },
+            "entity": None,
+        }
+    init_db()
+    init_observations()
+    obs_id = store_raw_observation(obs)
     return {
         "observation_id": obs_id,
         "observation": obs,
         "intent": intent.__dict__,
-        "engine_result": result,
+        "engine_result": execute_deterministic_transition(intent),
         "entity": get_entity(HUB_ENTITY_ID),
     }
 

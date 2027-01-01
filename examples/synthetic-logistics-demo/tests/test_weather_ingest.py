@@ -159,3 +159,14 @@ def test_malformed_weather_payloads_raise_value_error():
         )
     # Missing wind still means calm (0.0), as before.
     assert weather_ingest.weather_to_intent({}).action == "REVENUE_TICK"
+
+
+def test_dry_run_creates_no_database(tmp_path, monkeypatch):
+    # --dry-run documented "write nothing" but ingest_live ran
+    # init_db/init_observations first, creating the DB file.
+    db = tmp_path / "dry.db"
+    monkeypatch.setenv("WORLD_DB_PATH", str(db))
+    _fake_fetch(monkeypatch, _sample_payload(wind=10.0))
+    result = weather_ingest.ingest_live(dry_run=True)
+    assert result["engine_result"]["status"] == "DRY_RUN"
+    assert not db.exists()
