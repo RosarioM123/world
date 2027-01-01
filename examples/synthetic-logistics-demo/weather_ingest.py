@@ -27,6 +27,7 @@ synthetic observation so the demo always runs.
 import argparse
 import json
 import logging
+import math
 import sys
 import urllib.error
 import urllib.request
@@ -120,16 +121,40 @@ def fetch_rotterdam_weather() -> tuple[dict, bool]:
         return fallback, True
 
 
+def _finite_or_none(label: str, value: object) -> float | None:
+    if value is None:
+        return None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
+        raise ValueError(f"{label} must be a finite number, got {value!r}")
+    return float(value)
+
+
 def normalize_observation(raw: dict, synthetic: bool) -> dict:
     """Raw API payload → canonical observation. received_at is honest T0."""
+    if not isinstance(raw, dict):
+        raise ValueError(  # noqa: TRY004 - payload shape
+            f"weather payload must be an object, got {raw!r}"
+        )
     current = raw.get("current", {})
+    if not isinstance(current, dict):
+        raise ValueError(  # noqa: TRY004 - payload shape
+            f"weather payload 'current' must be an object, got {current!r}"
+        )
     return {
         "received_at": _utcnow(),  # system knowledge time, not the API's
         "source": SOURCE,
         "entity_id": HUB_ENTITY_ID,
         "location": {"lat": HUB_LAT, "lon": HUB_LON, "name": "Rotterdam"},
-        "temperature_c": current.get("temperature_2m"),
-        "wind_speed_kmh": current.get("wind_speed_10m"),
+        "temperature_c": _finite_or_none(
+            "temperature", current.get("temperature_2m")
+        ),
+        "wind_speed_kmh": _finite_or_none(
+            "wind_speed_kmh", current.get("wind_speed_10m")
+        ),
         "weather_code": current.get("weather_code"),
         "synthetic": synthetic,
     }
@@ -166,7 +191,10 @@ def weather_to_intent(obs: dict) -> IntentTransaction:
     because derates are computed against BASELINE_CAPACITY. The engine
     still has final say.
     """
-    wind = obs.get("wind_speed_kmh") or 0.0
+    # Missing wind means calm; a present-but-malformed wind (a
+    # string raised TypeError, NaN silently read as calm) is a
+    # validation error, never a REVENUE_TICK.
+    wind = _finite_or_none("wind_speed_kmh", obs.get("wind_speed_kmh")) or 0.0
 
     for min_wind, derate, cash_delta, action in WIND_RULES:
         if wind >= min_wind:

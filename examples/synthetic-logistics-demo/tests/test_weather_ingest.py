@@ -141,3 +141,21 @@ def test_weather_derate_deterministic():
 def test_ingest_baseline_matches_engine_seed():
     assert weather_ingest.BASELINE_CAPACITY == SEED_CAPACITY == 1000.0
     assert weather_ingest.HUB_ENTITY_ID == SEED_ENTITY_ID
+
+
+def test_malformed_weather_payloads_raise_value_error():
+    # A string wind raised TypeError, NaN wind silently became
+    # REVENUE_TICK (calm), and a list "current" raised
+    # AttributeError instead of a named validation error.
+    with pytest.raises(ValueError, match="wind"):
+        weather_ingest.weather_to_intent({"wind_speed_kmh": "62"})
+    with pytest.raises(ValueError, match="wind"):
+        weather_ingest.weather_to_intent({"wind_speed_kmh": float("nan")})
+    with pytest.raises(ValueError, match="current"):
+        weather_ingest.normalize_observation({"current": [1, 2]}, False)
+    with pytest.raises(ValueError, match="wind"):
+        weather_ingest.normalize_observation(
+            {"current": {"wind_speed_10m": "62"}}, False
+        )
+    # Missing wind still means calm (0.0), as before.
+    assert weather_ingest.weather_to_intent({}).action == "REVENUE_TICK"
