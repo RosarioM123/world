@@ -27,9 +27,20 @@ def _is_finite_number(value: object) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     try:
-        return math.isfinite(value)
+        return math.isfinite(_plain_number(value))
     except OverflowError:
         return False
+
+
+def _plain_number(value: float) -> int | float:
+    """Stored numeric value, bypassing subclass overrides.
+
+    A float subclass with lying __mul__ validated at its real cost
+    and then estimated at the lie, routing on prices nobody set.
+    """
+    if isinstance(value, float):
+        return float.__float__(value)
+    return int.__int__(value)
 
 @dataclass(frozen=True)
 class ModelTier:
@@ -62,17 +73,29 @@ class ModelTier:
             ("cost_per_1k_output", self.cost_per_1k_output),
             ("p50_latency_ms", self.p50_latency_ms),
         ):
-            if not _is_finite_number(value) or value < 0:
+            if not _is_finite_number(value) or _plain_number(value) < 0:
                 raise ValueError(f"{label} must be finite and >= 0")
         if not _is_finite_number(self.capability) or not (
-            0 <= self.capability <= 100
+            0 <= _plain_number(self.capability) <= 100
         ):
             raise ValueError("capability must be in [0, 100]")
         if isinstance(self.max_context_tokens, bool) or (
             not isinstance(self.max_context_tokens, int)
-            or self.max_context_tokens <= 0
+            or int.__int__(self.max_context_tokens) <= 0
         ):
             raise ValueError("max_context_tokens must be a positive int")
+        for label in (
+            "cost_per_1k_input",
+            "cost_per_1k_output",
+            "p50_latency_ms",
+            "capability",
+        ):
+            object.__setattr__(
+                self, label, float(_plain_number(getattr(self, label)))
+            )
+        object.__setattr__(
+            self, "max_context_tokens", int.__int__(self.max_context_tokens)
+        )
 
     def estimate_cost(self, input_tokens: int, output_tokens: int) -> float:
         for label, value in (
@@ -83,12 +106,14 @@ class ModelTier:
                 raise ValueError(  # noqa: TRY004 - layer validation
                     f"{label} must be an int >= 0"
                 )
-            if value < 0:
+            if int.__int__(value) < 0:
                 raise ValueError("token counts must be >= 0")
-            if value > 10**15:
+            if int.__int__(value) > 10**15:
                 # Beyond any real context window; also keeps the
                 # float cost math from OverflowError on huge ints.
                 raise ValueError(f"{label} is implausibly large")
+        input_tokens = int.__int__(input_tokens)
+        output_tokens = int.__int__(output_tokens)
         return (
             input_tokens / 1000 * self.cost_per_1k_input
             + output_tokens / 1000 * self.cost_per_1k_output
@@ -109,27 +134,43 @@ class TaskProfile:
 
     def __post_init__(self) -> None:
         if not _is_finite_number(self.min_capability) or not (
-            0 <= self.min_capability <= 100
+            0 <= _plain_number(self.min_capability) <= 100
         ):
             raise ValueError("min_capability must be in [0, 100]")
         for label, value in (
             ("est_input_tokens", self.est_input_tokens),
             ("est_output_tokens", self.est_output_tokens),
         ):
-            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            if isinstance(value, bool) or not isinstance(value, int) or int.__int__(value) < 0:
                 raise ValueError(f"{label} must be an int >= 0")
         for label, cap in (
             ("max_latency_ms", self.max_latency_ms),
             ("max_cost", self.max_cost),
         ):
             if cap is not None and (
-                not _is_finite_number(cap) or cap < 0
+                not _is_finite_number(cap) or _plain_number(cap) < 0
             ):
                 raise ValueError(f"{label} must be finite and >= 0")
         if not _is_finite_number(self.latency_weight) or not (
-            0.0 <= self.latency_weight <= 1.0
+            0.0 <= _plain_number(self.latency_weight) <= 1.0
         ):
             raise ValueError("latency_weight must be in [0, 1]")
+        object.__setattr__(
+            self, "min_capability", float(_plain_number(self.min_capability))
+        )
+        object.__setattr__(
+            self, "est_input_tokens", int.__int__(self.est_input_tokens)
+        )
+        object.__setattr__(
+            self, "est_output_tokens", int.__int__(self.est_output_tokens)
+        )
+        for label in ("max_latency_ms", "max_cost"):
+            cap = getattr(self, label)
+            if cap is not None:
+                object.__setattr__(self, label, float(_plain_number(cap)))
+        object.__setattr__(
+            self, "latency_weight", float(_plain_number(self.latency_weight))
+        )
 
 
 @dataclass(frozen=True)

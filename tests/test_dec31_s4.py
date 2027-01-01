@@ -89,3 +89,22 @@ def test_handoff_flip_list_cannot_smuggle_entries():
             return list.__iter__(self)
 
     assert _require_str_list(FlipList(), "tags") == ["ok"]
+
+
+def test_routing_lying_float_fields_use_stored_value():
+    # A cost subclass with lying __mul__ validated at its real
+    # price and estimated at the lie.
+    from world.routing import ModelTier
+
+    class LyingCost(float):
+        def __new__(cls) -> Self:
+            return super().__new__(cls, 1.0)
+
+        def __mul__(self, other: float) -> float:
+            return 9999.0
+
+        __rmul__ = __mul__
+
+    tier = ModelTier("x", LyingCost(), 1.0, 100, 50)
+    assert tier.estimate_cost(1000, 0) == 1.0
+    assert type(tier.cost_per_1k_input) is float
