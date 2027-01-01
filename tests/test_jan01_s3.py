@@ -580,8 +580,9 @@ def test_transcript_dry_run_validates_source(tmp_path):
     f.write_text("Alice: We decided to ship on Friday morning.\n")
     assert main(["--dry-run", "--source", "", str(f)]) == 1
     assert main(["--dry-run", "--source", "chat", str(f)]) == 0
-    # Missing file is a clean error, not a traceback.
-    assert main([str(tmp_path / "nope.md")]) == 1
+    # Missing file still fails loudly (pinned contract).
+    with pytest.raises(FileNotFoundError):
+        main([str(tmp_path / "nope.md")])
 
 
 def test_bodyless_post_routes_reject_json_bodies(tmp_path, monkeypatch):

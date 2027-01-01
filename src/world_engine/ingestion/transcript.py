@@ -455,14 +455,12 @@ def main(argv: list[str] | None = None) -> int:
     if not isinstance(args.source, str) or not args.source.strip():
         logger.error("error: --source must be a non-empty string")
         return 1
-    try:
-        if args.path:
-            text = Path(args.path).read_text(encoding="utf-8")
-        else:
-            text = sys.stdin.read()
-    except (OSError, UnicodeDecodeError) as exc:
-        logger.error("error: cannot read transcript: %s", exc)
-        return 1
+    # Missing/binary files fail loudly (pinned contract): never
+    # a silent empty import or a clean-looking error return.
+    if args.path:
+        text = Path(args.path).read_text(encoding="utf-8")
+    else:
+        text = sys.stdin.read()
 
     if args.dry_run:
         items = parse_transcript(text)
