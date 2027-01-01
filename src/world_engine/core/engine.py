@@ -801,6 +801,20 @@ def verify_chain() -> tuple[bool, int | None]:
     expected_previous: str | None = None
     for row in rows:
         tx_id = row["transaction_id"]
+        # A foreign/restored/hand-edited DB can hold BLOBs in TEXT
+        # columns; hashing those raised TypeError instead of
+        # reporting the broken row.
+        if not all(
+            isinstance(row[field], str)
+            for field in (
+                "timestamp", "entity_id", "action", "payload",
+                "record_hash", "status",
+            )
+        ) or not (
+            row["previous_hash"] is None
+            or isinstance(row["previous_hash"], str)
+        ):
+            return False, tx_id
         if row["previous_hash"] != expected_previous:
             return False, tx_id
         recomputed = _hash_record(
@@ -889,21 +903,52 @@ def replay_ledger(apply: bool = False) -> dict:
     def _materialize(entity_id: str, payload: dict) -> None:
         """Bootstrap a ledger-external entity from the row's pre-image."""
         if entity_id not in sim:
+            prev_cap = payload.get("previous_capacity")
+            prev_cash = payload.get("previous_cash")
             sim[entity_id] = {
-                "capacity": payload.get("previous_capacity") or 0.0,
-                "available_liquidity": payload.get("previous_cash") or 0.0,
+                "capacity": (
+                    float(prev_cap)  # type: ignore[arg-type]
+                    if _is_finite_number(prev_cap)
+                    else 0.0
+                ),
+                "available_liquidity": (
+                    float(prev_cash)  # type: ignore[arg-type]
+                    if _is_finite_number(prev_cash)
+                    else 0.0
+                ),
                 "status": "ACTIVE",
             }
 
     skipped: set[str] = set()
+    malformed = False
     for row in rows:
-        payload = json.loads(row["payload"])
         action = row["action"]
         entity_id = row["entity_id"]
+        # Hash-valid is not shape-valid: a crafted or foreign row
+        # can carry a non-JSON payload or miss the fields replay
+        # needs. Report it as skipped instead of crashing the
+        # operator diagnostic (GET /replay 500'd on KeyError).
+        try:
+            payload = json.loads(row["payload"])
+        except (ValueError, TypeError):
+            payload = None
+        if not isinstance(payload, dict):
+            skipped.add(f"{action}:malformed_payload:{row['transaction_id']}")
+            malformed = True
+            continue
         if action == "REGISTER_ENTITY":
+            if not (
+                _is_finite_number(payload.get("initial_capacity"))
+                and _is_finite_number(payload.get("initial_liquidity"))
+            ):
+                skipped.add(
+                    f"{action}:malformed_payload:{row['transaction_id']}"
+                )
+                malformed = True
+                continue
             sim[entity_id] = {
-                "capacity": payload["initial_capacity"],
-                "available_liquidity": payload["initial_liquidity"],
+                "capacity": float(payload["initial_capacity"]),
+                "available_liquidity": float(payload["initial_liquidity"]),
                 "status": "ACTIVE",
             }
         elif action in ("LOCK_ENTITY", "UNLOCK_ENTITY"):
@@ -912,11 +957,23 @@ def replay_ledger(apply: bool = False) -> dict:
                 "status", "LOCKED" if action == "LOCK_ENTITY" else "ACTIVE"
             )
         elif row["status"] == "COMMITTED":
+            if any(
+                payload.get(field) is not None
+                and not _is_finite_number(payload.get(field))
+                for field in ("target_capacity", "target_cash")
+            ):
+                skipped.add(
+                    f"{action}:malformed_payload:{row['transaction_id']}"
+                )
+                malformed = True
+                continue
             _materialize(entity_id, payload)
             if payload.get("target_capacity") is not None:
-                sim[entity_id]["capacity"] = payload["target_capacity"]
+                sim[entity_id]["capacity"] = float(payload["target_capacity"])
             if payload.get("target_cash") is not None:
-                sim[entity_id]["available_liquidity"] = payload["target_cash"]
+                sim[entity_id]["available_liquidity"] = float(
+                    payload["target_cash"]
+                )
         elif row["status"] == "REJECTED":
             pass  # rejected rows never mutate materialized state
         else:  # defensive: an unknown ledger status value
@@ -962,7 +1019,10 @@ def replay_ledger(apply: bool = False) -> dict:
         skipped_actions=sorted(skipped),
     )
 
-    if apply:
+    if apply and not malformed:
+        # Repair replaces the entities table with the simulation;
+        # a simulation that skipped malformed rows is incomplete
+        # and must not become the live state.
         with closing(connect_db()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:

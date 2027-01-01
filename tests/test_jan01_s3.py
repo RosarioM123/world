@@ -236,3 +236,72 @@ def test_ledger_exact_page_has_no_phantom_cursor(tmp_path, monkeypatch):
         assert cursor is not None
         r2 = c.get(f"/api/v1/ledger?limit=1&cursor={cursor}")
         assert r2.json()["ledger"]
+
+
+def _craft_engine_row(tmp_path, monkeypatch, *, payload, action="REGISTER_ENTITY",
+                      entity="crafted", status="COMMITTED"):
+    """Insert one hash-valid ledger row with a crafted payload."""
+    import sqlite3
+
+    from world_engine.core import engine
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "craft.db"))
+    engine.init_db()
+    ts = "2027-01-01T00:00:00+00:00"
+    record_hash = engine._hash_record(ts, entity, action, payload, None, status)
+    conn = sqlite3.connect(tmp_path / "craft.db")
+    conn.execute(
+        "INSERT INTO state_ledger (timestamp, entity_id, action, payload,"
+        " previous_hash, record_hash, status) VALUES (?,?,?,?,NULL,?,?)",
+        (ts, entity, action, payload, record_hash, status),
+    )
+    conn.commit()
+    conn.close()
+    return engine
+
+
+def test_replay_reports_malformed_payload_instead_of_crashing(
+    tmp_path, monkeypatch
+):
+    # Hash-valid REGISTER row missing initial_capacity: verify
+    # passed, replay raised KeyError, GET /replay 500'd. The
+    # operator diagnostic must report, not crash.
+    engine = _craft_engine_row(
+        tmp_path, monkeypatch, payload='{"action": "REGISTER_ENTITY"}'
+    )
+    assert engine.verify_chain() == (True, None)
+    report = engine.replay_ledger()
+    assert report["chain_ok"] is True
+    assert any("malformed" in s for s in report["skipped_actions"])
+    # Repair must not run off an incomplete simulation.
+    report = engine.replay_ledger(apply=True)
+    assert report["applied"] is False
+
+
+def test_replay_non_json_payload_is_reported(tmp_path, monkeypatch):
+    engine = _craft_engine_row(tmp_path, monkeypatch, payload="not json")
+    report = engine.replay_ledger()
+    assert any("malformed" in s for s in report["skipped_actions"])
+
+
+def test_verify_chain_blob_payload_returns_false(tmp_path, monkeypatch):
+    # BLOB payload raised TypeError inside _hash_record instead
+    # of returning (False, tx_id).
+    import sqlite3
+
+    from world_engine.core import engine
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "blob.db"))
+    engine.init_db()
+    conn = sqlite3.connect(tmp_path / "blob.db")
+    conn.execute(
+        "INSERT INTO state_ledger (timestamp, entity_id, action, payload,"
+        " previous_hash, record_hash, status) VALUES (?,?,?,?,NULL,?,?)",
+        ("2027-01-01T00:00:00+00:00", "e", "ALLOCATE", b"\x00\x01",
+         "0" * 64, "COMMITTED"),
+    )
+    conn.commit()
+    conn.close()
+    ok, bad = engine.verify_chain()
+    assert ok is False and bad is not None
+    assert engine.replay_ledger()["chain_ok"] is False
