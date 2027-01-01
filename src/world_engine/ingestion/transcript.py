@@ -150,12 +150,16 @@ _KEYWORD_RULES = [
     ),
 ]
 
-# "Name: ..." or "**Name:** ..." at the start of a turn.
+# "Name: ..." or "**Name:** ..." at the start of a turn. The
+# colon must not be followed by "/": "https://example.com/spec"
+# parsed as speaker "https" with text "//example.com/spec ...".
 _SPEAKER_RE = re.compile(
-    r"^(?:\*\*)?([A-Za-z][\w .'\-]{0,40})(?:\*\*)?\s*:\s*(.+)$",
+    r"^(?:\*\*)?([A-Za-z][\w .'\-]{0,40})(?:\*\*)?\s*:(?!/)\s*(.+)$",
     re.DOTALL,
 )
-_TURN_SPLIT_RE = re.compile(r"^(?:\*\*)?[A-Za-z][\w .'\-]{0,40}(?:\*\*)?\s*:")
+_TURN_SPLIT_RE = re.compile(
+    r"^(?:\*\*)?[A-Za-z][\w .'\-]{0,40}(?:\*\*)?\s*:(?!/)"
+)
 
 
 def _utcnow() -> str:
@@ -202,9 +206,24 @@ def _classify(text: str) -> tuple[str, str]:
         return _LABEL_KIND[m.group(1).lower()], m.group(2).strip()
     lowered = text.lower()
     for kind, keywords in _KEYWORD_RULES:
-        if any(k in lowered for k in keywords):
+        if any(_keyword_matches(k, lowered) for k in keywords):
             return kind, text
     return "NOTE", text
+
+
+# Stems match as prefixes ("assum" -> assumption/assuming); every
+# other keyword needs word boundaries, so "mustard" is not the
+# CONSTRAINT keyword "must" and "nevermore" is not "never".
+_KEYWORD_STEMS = frozenset({"assum", "presum", "suppos"})
+
+
+def _keyword_matches(keyword: str, lowered: str) -> bool:
+    if not keyword[0].isalnum():
+        return keyword in lowered
+    pattern = r"\b" + re.escape(keyword)
+    if keyword not in _KEYWORD_STEMS and keyword[-1].isalnum():
+        pattern += r"\b"
+    return re.search(pattern, lowered) is not None
 
 
 def _clean(text: str) -> str:

@@ -493,3 +493,26 @@ def test_cli_empty_import_and_update_many_refused(tmp_path):
     assert main(["--dir", store, "update-many", "w3",
                  "--file", str(empty)]) == 1
     assert not (tmp_path / "store" / "w3.db").exists()
+
+
+def test_transcript_url_is_not_a_speaker_and_mustard_is_not_must():
+    # "https://..." parsed as speaker "https"; substring keyword
+    # matching classified "mustard" as a CONSTRAINT via "must".
+    from world_engine.ingestion.transcript import parse_transcript
+
+    items = parse_transcript(
+        "https://example.com/spec is the reference for the build"
+    )
+    assert items and items[0]["speaker"] == "unknown"
+    assert "https://example.com/spec" in items[0]["text"]
+    items = parse_transcript(
+        "Alice: The mustard budget for Q3 is settled and done"
+    )
+    assert items[0]["kind"] != "CONSTRAINT"
+    # Real keywords and stems still classify.
+    items = parse_transcript("Bob: We must ship the release on Friday")
+    assert items[0]["kind"] == "CONSTRAINT"
+    items = parse_transcript(
+        "Bob: Assuming the cache holds, latency stays flat"
+    )
+    assert items[0]["kind"] == "ASSUMPTION"
