@@ -975,7 +975,9 @@ def rogue_agent_attack(entity_id: str | None = None) -> list[dict]:
         not isinstance(entity_id, str) or not entity_id.strip()
     ):
         raise ValueError("entity_id must be a non-empty string or None")
-    target = entity_id if entity_id is not None else SEED_ENTITY_ID
+    # A padded target attacked a ghost id and never tested the
+    # real node; strip like the reserved-action check does.
+    target = entity_id.strip() if entity_id is not None else SEED_ENTITY_ID
     # Size the attacks relative to the target: fixed amounts were
     # only illegal against the seed node, and pointed at a large
     # entity the "attack" committed and actually drained it.

@@ -324,3 +324,14 @@ def test_whitespace_only_names_rejected(isolated_db, tmp_path):
         ledger.intent("node_rotterdam_hub", "ALLOCATE", actor=" ")
     with pytest.raises(ValueError, match="non-empty"):
         ledger.register_entity(" ", 1.0, 1.0)
+
+
+def test_rogue_attack_padded_target_still_targets_entity(isolated_db):
+    # rogue_agent_attack(" node_rotterdam_hub ") attacked a
+    # padded unknown id: every verdict REJECTED, but the real
+    # node was never tested and the audit rows name a ghost.
+    from world_engine.core.engine import rogue_agent_attack
+
+    outcomes = rogue_agent_attack("  node_rotterdam_hub  ")
+    assert outcomes[0]["intent"]["entity_id"] == "node_rotterdam_hub"
+    assert all(o["verdict"]["status"] == "REJECTED" for o in outcomes)
