@@ -567,6 +567,16 @@ def register_entity(
         raise ValueError("Invalid entity: entity_id must be a non-empty string.")
     if len(entity_id) > 64:
         raise ValueError("Invalid entity: entity_id must be at most 64 characters.")
+    if "/" in entity_id or any(
+        ord(ch) < 0x20 or ord(ch) == 0x7F for ch in entity_id
+    ):
+        # Lock/unlock address entities by URL path segment: an id
+        # with "/" registered fine but could never be locked via
+        # the API; control chars break logs and headers.
+        raise ValueError(
+            "Invalid entity: entity_id must not contain '/' or "
+            "control characters."
+        )
     for name, value in (("capacity", capacity), ("liquidity", liquidity)):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(  # noqa: TRY004

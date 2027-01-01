@@ -172,3 +172,19 @@ def test_world_db_path_must_be_real_file(bad, monkeypatch):
     monkeypatch.setenv("WORLD_DB_PATH", bad)
     with pytest.raises(ValueError, match="WORLD_DB_PATH"):
         engine.init_db()
+
+
+@pytest.mark.parametrize("bad_id", ["a/b", "a\x00b", "a\nb", "a\x7fb"])
+def test_entity_id_with_slash_or_control_rejected(bad_id, tmp_path, monkeypatch):
+    # "a/b" registered fine (201) but lock/unlock address entities
+    # by path segment, so it could never be locked via the API.
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "ent.db"))
+    from world_engine.core import engine
+    from world_sdk.ledger import LocalLedger
+
+    engine.init_db()
+    with pytest.raises(ValueError, match="Invalid entity"):
+        engine.register_entity(bad_id, capacity=1.0, liquidity=1.0)
+    ledger = LocalLedger(tmp_path / "sdk.db")
+    with pytest.raises(ValueError, match="Invalid entity"):
+        ledger.register_entity(bad_id, capacity=1.0, liquidity=1.0)
