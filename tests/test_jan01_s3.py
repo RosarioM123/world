@@ -158,3 +158,17 @@ def test_rate_limit_buckets_bounded_under_rotating_xff(monkeypatch):
         assert len(mw._rate_buckets) <= 9  # cap + shared overflow
     finally:
         mw.reset_rate_limiter()
+
+
+@pytest.mark.parametrize("bad", [":memory:", "", "   ", " :memory: "])
+def test_world_db_path_must_be_real_file(bad, monkeypatch):
+    # WORLD_DB_PATH=:memory: init "succeeded" (tables in a
+    # throwaway DB) and every later operation crashed with
+    # "no such table"; "" did the same, "   " created a file
+    # named three spaces. The SDK rejects these; the engine
+    # env path never got the same validation.
+    from world_engine.core import engine
+
+    monkeypatch.setenv("WORLD_DB_PATH", bad)
+    with pytest.raises(ValueError, match="WORLD_DB_PATH"):
+        engine.init_db()

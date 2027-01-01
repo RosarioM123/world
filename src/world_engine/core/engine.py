@@ -65,8 +65,20 @@ RESERVED_ACTIONS = frozenset(
 
 def _db_path() -> str:
     """Resolve the database file. WORLD_DB_PATH overrides the default so
-    tests and demos can isolate state without touching the real ledger."""
-    return os.environ.get("WORLD_DB_PATH", DB_PATH)
+    tests and demos can isolate state without touching the real ledger.
+
+    The override must name a real file, matching the SDK's
+    _validate_db_path: ":memory:" made init_db succeed into a
+    throwaway database and every later connect crash with "no
+    such table", "" did the same, and a whitespace-only value
+    silently created a file named after the spaces.
+    """
+    path = os.environ.get("WORLD_DB_PATH", DB_PATH)
+    if not path.strip():
+        raise ValueError("WORLD_DB_PATH must be a non-empty file path")
+    if path.strip() == ":memory:":
+        raise ValueError("WORLD_DB_PATH must be a file path, not :memory:")
+    return path
 
 
 def connect_db() -> sqlite3.Connection:
