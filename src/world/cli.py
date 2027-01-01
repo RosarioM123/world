@@ -256,11 +256,15 @@ def cmd_update(args: argparse.Namespace) -> int:
 
 def cmd_update_many(args: argparse.Namespace) -> int:
     """Apply many updates from a JSONL file (one state per line)."""
-    w = _world(args)
     text = _read_input(args.file, max_bytes=args.max_input_bytes)
     # split("\n"), not splitlines(): U+2028/U+2029/U+0085 are
     # legal inside JSON strings and splitlines() broke them.
     states = [_parse_json(line) for line in text.split("\n") if line.strip()]
+    if not states:
+        # An empty file exited 0 with [] and created the world;
+        # that is a wrong/truncated file, not a successful batch.
+        raise ValueError("update-many file contains no states")
+    w = _world(args)
     try:
         seqs = w.update_many(
             states,
@@ -1243,6 +1247,10 @@ def cmd_import(args: argparse.Namespace) -> int:
                     " refusing to import"
                 )
     checkpoint_records = list(seen_checkpoints.values())
+    if not rows:
+        # An empty/header-only file exited 0 with "imported 0
+        # versions" and created the target world.
+        raise ValueError("import file contains no export rows")
     w = _world(args)
     existing_keys = {record["key_id"]: record for record in w.field_keys()}
     # Predict the seq each imported envelope will land at, so an

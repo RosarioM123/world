@@ -475,3 +475,21 @@ def test_client_intent_returns_transaction_id_and_timestamp(tmp_path):
     assert verdict["transaction_id"] == 1
     assert isinstance(verdict["timestamp"], str) and verdict["timestamp"]
     assert client.state_at_block(verdict["transaction_id"])
+
+
+def test_cli_empty_import_and_update_many_refused(tmp_path):
+    # Empty import exited 0, printed "imported 0 versions", and
+    # created the target world; empty update-many printed [].
+    # Both read as success for what is almost certainly a wrong
+    # or truncated file.
+    from world.cli import main
+
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("")
+    store = str(tmp_path / "store")
+    assert main(["--dir", store, "import", "w2",
+                 "--file", str(empty)]) == 1
+    assert not (tmp_path / "store" / "w2.db").exists()
+    assert main(["--dir", store, "update-many", "w3",
+                 "--file", str(empty)]) == 1
+    assert not (tmp_path / "store" / "w3.db").exists()
