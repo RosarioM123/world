@@ -267,3 +267,25 @@ def test_import_transcript_dry_run_must_be_bool(isolated_db):
         with pytest.raises(ValueError, match="dry_run"):
             import_transcript(text, dry_run=bad)  # type: ignore[arg-type]
     assert import_transcript(text, dry_run=True)["dry_run"] is True
+
+
+def test_cli_memory_read_does_not_create_tables_in_foreign_db(tmp_path):
+    # memory stats/verify/recall on a foreign world DB created
+    # memory tables inside it instead of refusing.
+    import sqlite3
+
+    from world.cli import main
+
+    foreign = tmp_path / "foreign.db"
+    with sqlite3.connect(foreign) as conn:
+        conn.execute("CREATE TABLE versions (id INTEGER)")
+    assert main(["memory", "stats", "--db", str(foreign)]) == 1
+    with sqlite3.connect(foreign) as conn:
+        tables = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+    assert tables == {"versions"}
+    # A real store still reads fine.
+    real = tmp_path / "mem.db"
+    assert main(["memory", "remember", "--db", str(real),
+                 "rosario", "likes", "tea", "Rosario likes tea"]) == 0
+    assert main(["memory", "stats", "--db", str(real)]) == 0

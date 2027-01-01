@@ -361,12 +361,32 @@ def cmd_checkpoints(args: argparse.Namespace) -> int:
 
 
 def _memory_store(args: argparse.Namespace):
-    """Open an existing memory store read-side; never create one."""
+    """Open an existing memory store read-side; never create one.
+
+    MemoryStore.__init__ executes its schema, so pointing a read
+    command at a foreign world DB created memory tables inside
+    it. Check the schema read-only first and refuse foreign DBs
+    without touching them.
+    """
     from .memory import MemoryStore
 
     path = Path(args.db).expanduser()
     if not path.is_file():
         raise ValueError(f"memory store not found: {path}")
+    try:
+        with closing(
+            sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True)
+        ) as cx:
+            tables = {
+                row[0]
+                for row in cx.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+    except sqlite3.Error as exc:
+        raise ValueError(f"not a memory store: {path}") from exc
+    if not {"facts", "memory_ledger"} <= tables:
+        raise ValueError(f"not a memory store: {path}")
     return MemoryStore(path)
 
 
