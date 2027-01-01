@@ -19,7 +19,11 @@ from pathlib import Path
 from typing import Any
 
 from world_engine.core.engine import INTENT_KIND_INTERNAL
-from world_sdk.index import EmbeddingSidecar, default_index_path
+from world_sdk.index import (
+    EmbeddingSidecar,
+    _normalize_time,
+    default_index_path,
+)
 from world_sdk.ledger import LocalLedger, default_db_path, normalize_deltas
 
 
@@ -139,13 +143,29 @@ class WorldClient:
         # Materialize first: a generator was consumed by the
         # ledger import and re-iterated empty for timestamps.
         rows = list(rows)
-        inserted = self.ledger.import_ledger_rows(rows)
-        # Record timestamps for the imported rows (upsert, so re-importing
-        # is idempotent) so state_at_time covers synced history too.
+        # Validate timestamps before any row lands: a bad
+        # timestamp used to raise from record_timestamp after
+        # the ledger import had already committed.
         for row in rows:
-            self.index.record_timestamp(
-                int(row["transaction_id"]), str(row["timestamp"])
-            )
+            if isinstance(row, Mapping) and isinstance(
+                row.get("timestamp"), str
+            ):
+                _normalize_time(row["timestamp"])
+        inserted = self.ledger.import_ledger_rows(rows)
+        # Record timestamps only for rows that actually landed
+        # as given: a skipped/forged duplicate (same id,
+        # different hash/time) poisoned the index with a
+        # timestamp for a block that never had it.
+        for row in rows:
+            tx_id = int(row["transaction_id"])
+            stored = self.ledger.get_ledger(cursor=tx_id + 1, limit=1)
+            if (
+                stored
+                and stored[0]["transaction_id"] == tx_id
+                and stored[0]["record_hash"] == row["record_hash"]
+                and stored[0]["timestamp"] == row["timestamp"]
+            ):
+                self.index.record_timestamp(tx_id, str(row["timestamp"]))
         return inserted
 
     def latest_height(self) -> int:

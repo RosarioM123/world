@@ -163,3 +163,31 @@ def test_sdk_rebuild_entities_is_transactional(tmp_path):
         ledger._rebuild_entities()
     assert ledger.get_entity("extra") is not None
     assert ledger.get_entity("extra")["capacity"] == 10.0
+
+
+def test_client_import_timestamps_only_for_landed_rows(tmp_path):
+    # Skipped/forged duplicate rows overwrote the timestamp
+    # index, and a bad timestamp raised only after the ledger
+    # row had landed.
+    import json
+
+    from world_sdk import WorldClient
+
+    client = WorldClient(tmp_path / "l.db", tmp_path / "i.db")
+    payload = json.dumps({"intent": {"entity_id": "node_rotterdam_hub"},
+                          "target_capacity": 999.0,
+                          "target_cash": 50000.0})
+    row = _ledger_row(1, payload, timestamp="2027-01-01T00:00:00+00:00")
+    assert client.import_ledger_rows([row]) == 1
+    assert client.index.resolve("2027-06-01T00:00:00+00:00") == 1
+    # Forged duplicate: same id, different time/hash, skipped by
+    # the ledger; its timestamp must not enter the index.
+    forged = _ledger_row(1, payload, timestamp="2026-01-01T00:00:00+00:00")
+    assert client.import_ledger_rows([forged]) == 0
+    assert client.index.resolve("2026-06-01T00:00:00+00:00") is None
+    # Bad timestamp fails before the row lands.
+    bad = _ledger_row(2, payload, timestamp="not-a-time",
+                      prev=row["record_hash"])
+    with pytest.raises(ValueError):
+        client.import_ledger_rows([bad])
+    assert client.latest_height() == 1
