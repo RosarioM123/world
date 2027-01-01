@@ -223,3 +223,23 @@ def test_surrogate_text_rejected_before_commit(isolated_db, tmp_path):
     with pytest.raises(ValueError, match="UTF-8"):
         ledger.register_entity("y", 1.0, 1.0, actor=bad)
     assert ledger.latest_height == 0
+
+
+def test_get_ledger_bad_params_are_400_not_500(tmp_path, monkeypatch):
+    # Empty entity_id and a cursor past SQLite int64 reached
+    # get_ledger's ValueError uncaught and 500'd.
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from world_engine.api.main import app
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "api.db"))
+    with TestClient(app, raise_server_exceptions=False) as client:
+        assert client.get(
+            "/api/v1/ledger", params={"entity_id": ""}
+        ).status_code == 400
+        assert client.get(
+            "/api/v1/ledger", params={"cursor": 2**70}
+        ).status_code == 400
+        assert client.get("/api/v1/ledger").status_code == 200

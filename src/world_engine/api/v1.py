@@ -151,7 +151,15 @@ def read_ledger(
     ``cursor`` is an exclusive upper bound on transaction_id: pass back
     ``next_cursor`` to keep walking toward older rows.
     """
-    rows = get_ledger(entity_id=entity_id, limit=limit, cursor=cursor)
+    try:
+        rows = get_ledger(entity_id=entity_id, limit=limit, cursor=cursor)
+    except ValueError as exc:
+        # Empty entity_id / cursor past SQLite int64: client
+        # error, not a 500.
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "invalid_ledger_query", "message": str(exc)},
+        ) from exc
     next_cursor = rows[-1]["transaction_id"] if len(rows) == limit else None
     return {"ledger": rows, "next_cursor": next_cursor}
 
