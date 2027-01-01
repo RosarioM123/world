@@ -422,13 +422,16 @@ tail degrades sharply, while correctness holds
 
 ### CLI and HTTP
 
-The `world` command covers every operation: `init`, `update`,
-`update-many`, `state`, `read`, `checkpoint`, `checkpoints`,
-`resume`, `history`, `proposal`, `verify`, `diff`, `blame`,
-`export`, `import`, `import-transcript`, `serve`. `world serve
+The `world` command covers every operation: `list`, `init`,
+`update`, `update-many`, `state`, `read`, `checkpoint`,
+`checkpoints`, `resume`, `history`, `proposal`, `verify`,
+`diff`, `blame`, `export`, `import`, `import-transcript`,
+`memory` (remember/recall/retract/beliefs over the bitemporal
+fact store), `serve`. `world serve
 my-project` (needs `pip install -e ".[server]"`) exposes the same
-model over HTTP (`GET /v1/state`, `POST /v1/update`,
-`/v1/checkpoint`, `/v1/resume`, `GET /v1/history`,
+model over HTTP (`GET /health`, `GET /v1/state`,
+`POST /v1/update`, `/v1/checkpoint`, `/v1/resume`,
+`GET /v1/history`, `GET /v1/proposals/{seq}`,
 `/v1/checkpoints`, `/v1/verify`). Write routes are gated by an
 API key (`WORLD_API_KEY` maps to the `X-API-Key` header) and
 **fail closed**: with no key configured, writes return 401

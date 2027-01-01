@@ -93,7 +93,7 @@ database when absent; the same call reopens an existing world.
   Restore a checkpoint's document as a new version. History is
   append-only; resume never rewrites it.
 - `World.checkpoints() -> list[dict[str, Any]]`
-- `World.history(limit: int | None = None) -> list[dict[str, Any]]`
+- `World.history(limit: int | None = None, *, since_seq: int | None = None, tail: bool = False) -> list[dict[str, Any]]`
   The verdict log, oldest first: every COMMITTED and REJECTED
   row with seq, timestamp, actor, note, status, and hash. A
   negative limit raises `ValueError` (Prompt 8: SQLite would
@@ -355,7 +355,10 @@ Global flags: `--dir` (storage dir), `--version` (prints
 `world 0.1.0`). Commands: `list`, `init`, `update`,
 `update-many`, `state`, `read`, `checkpoint`, `resume`,
 `history`, `proposal`, `checkpoints`, `verify`, `diff`,
-`blame`, `export`, `import`, `import-transcript`, `serve`.
+`blame`, `export`, `import`, `import-transcript`, `memory`
+(subcommands: `stats`, `verify`, `recall`, `export`,
+`history`, `current`, `subjects`, `remember`, `retract`,
+`belief-at`, `beliefs`, `import`), `serve`.
 `list` prints the world names in the storage dir as JSON,
 skipping `.db` files that are not WORLD databases. `update`,
 `update-many`, `import`, and `import-transcript` read JSON or
