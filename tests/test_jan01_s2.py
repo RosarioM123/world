@@ -335,3 +335,41 @@ def test_rogue_attack_padded_target_still_targets_entity(isolated_db):
     outcomes = rogue_agent_attack("  node_rotterdam_hub  ")
     assert outcomes[0]["intent"]["entity_id"] == "node_rotterdam_hub"
     assert all(o["verdict"]["status"] == "REJECTED" for o in outcomes)
+
+
+def test_rate_limit_enabled_env_spellings(monkeypatch):
+    # WORLD_RATE_LIMIT_ENABLED=true silently disabled limiting:
+    # only the exact string "1" enabled it.
+    from types import SimpleNamespace
+
+    from world_engine.api.middleware import (
+        _check_rate_limit,
+        reset_rate_limiter,
+    )
+
+    def req():
+        return SimpleNamespace(
+            method="POST",
+            url=SimpleNamespace(path="/api/v1/rogue-attack"),
+            headers={},
+            client=SimpleNamespace(host="203.0.113.9"),
+        )
+
+    monkeypatch.setenv("WORLD_RATE_LIMIT_ROGUE_PER_MIN", "1")
+    for enabled in ("1", "true", "TRUE", "yes", "on", " true "):
+        reset_rate_limiter()
+        monkeypatch.setenv("WORLD_RATE_LIMIT_ENABLED", enabled)
+        assert _check_rate_limit(req()) is None
+        limited = _check_rate_limit(req())
+        assert limited is not None and limited.status_code == 429, enabled
+    for disabled in ("0", "false", "no", "off"):
+        reset_rate_limiter()
+        monkeypatch.setenv("WORLD_RATE_LIMIT_ENABLED", disabled)
+        assert _check_rate_limit(req()) is None
+        assert _check_rate_limit(req()) is None, disabled
+    # Garbage fails safe: limiting stays on.
+    reset_rate_limiter()
+    monkeypatch.setenv("WORLD_RATE_LIMIT_ENABLED", "banana")
+    assert _check_rate_limit(req()) is None
+    assert _check_rate_limit(req()) is not None
+    reset_rate_limiter()

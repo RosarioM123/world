@@ -116,9 +116,29 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _rate_limit_enabled() -> bool:
+    """Parse WORLD_RATE_LIMIT_ENABLED, failing safe (enabled).
+
+    Only the exact string "1" used to enable limiting, so the
+    natural spellings true/yes/on silently disabled it. Known
+    falsy spellings disable; anything unrecognized keeps the
+    limiter on rather than opening the write routes.
+    """
+    raw = os.environ.get("WORLD_RATE_LIMIT_ENABLED", "1")
+    value = raw.strip().lower()
+    if value in ("0", "false", "no", "off"):
+        return False
+    if value not in ("1", "true", "yes", "on"):
+        logger.warning(
+            "unrecognized WORLD_RATE_LIMIT_ENABLED=%r; limiting stays on",
+            raw,
+        )
+    return True
+
+
 def _check_rate_limit(request: Request) -> JSONResponse | None:
     """Return a 429 envelope when the caller is over budget, else None."""
-    if os.environ.get("WORLD_RATE_LIMIT_ENABLED", "1") != "1":
+    if not _rate_limit_enabled():
         return None
     if request.method != "POST":
         return None
