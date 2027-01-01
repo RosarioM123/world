@@ -265,6 +265,29 @@ def install(app: FastAPI) -> None:
         bad_query = _bad_query(request)
         if bad_query is not None:
             return bad_query
+        # Bodyless write routes must not silently ignore a body:
+        # POST /rogue-attack {"entity_id": "huge"} returned 200
+        # and attacked the seed node, because entity_id is
+        # query-only. Reject instead of guessing.
+        if request.method == "POST" and _canonical_write_route(
+            request.url.path
+        ) in (
+            "/api/v1/rogue-attack",
+            "/api/v1/entities/lock",
+            "/api/v1/entities/unlock",
+        ):
+            declared = request.headers.get("content-length")
+            try:
+                declared_len = int(declared) if declared is not None else 0
+            except ValueError:
+                declared_len = 0
+            if declared_len > 0:
+                return error_envelope(
+                    "bad_request",
+                    "this route takes no request body; "
+                    "pass parameters as query string",
+                    400,
+                )
         # JSON-body write routes require application/json, like
         # the kernel server: a cross-origin simple request can
         # only send text/plain/form/multipart without preflight,

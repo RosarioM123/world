@@ -557,6 +557,9 @@ def test_engine_api_unknown_and_duplicate_query_params_400(
     from world_engine.api.main import app
 
     monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "q.db"))
+    from world_engine.api import middleware as _mw
+
+    _mw.reset_rate_limiter()
     monkeypatch.delenv("WORLD_API_KEY", raising=False)
     with TestClient(app, raise_server_exceptions=False) as c:
         assert c.get("/api/v1/ledger?limit=1&limit=500").status_code == 400
@@ -579,3 +582,28 @@ def test_transcript_dry_run_validates_source(tmp_path):
     assert main(["--dry-run", "--source", "chat", str(f)]) == 0
     # Missing file is a clean error, not a traceback.
     assert main([str(tmp_path / "nope.md")]) == 1
+
+
+def test_bodyless_post_routes_reject_json_bodies(tmp_path, monkeypatch):
+    # POST /rogue-attack {"entity_id": "huge"} returned 200 and
+    # attacked the seed node: entity_id is query-only and the
+    # body was silently ignored. Same for lock with a body.
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from world_engine.api.main import app
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "bodyless.db"))
+    from world_engine.api import middleware as _mw
+
+    _mw.reset_rate_limiter()
+    monkeypatch.delenv("WORLD_API_KEY", raising=False)
+    with TestClient(app, raise_server_exceptions=False) as c:
+        r = c.post("/api/v1/rogue-attack", json={"entity_id": "huge"})
+        assert r.status_code == 400
+        r = c.post("/api/v1/entities/node_rotterdam_hub/lock",
+                   json={"actor": "x"})
+        assert r.status_code == 400
+        # No body still works.
+        assert c.post("/api/v1/rogue-attack").status_code == 200
