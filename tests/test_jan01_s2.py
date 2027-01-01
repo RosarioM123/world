@@ -139,3 +139,27 @@ def test_sdk_import_rejects_string_numeric_payload_fields(tmp_path):
         entity="ghost", status="REJECTED", prev=prev,
     )
     assert ledger.import_ledger_rows([ok]) == 1
+
+
+def test_sdk_rebuild_entities_is_transactional(tmp_path):
+    # Rebuild deleted entities and committed the seed before
+    # replaying; a replay crash left materialized state wiped
+    # even though the ledger was intact.
+    import sqlite3
+
+    from world_sdk.ledger import LocalLedger
+
+    path = tmp_path / "l.db"
+    ledger = LocalLedger(path)
+    ledger.register_entity("extra", 10.0, 20.0)
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO state_ledger (transaction_id, timestamp,"
+            " entity_id, action, payload, previous_hash,"
+            " record_hash, status) VALUES (99, 't', 'extra',"
+            " 'ALLOCATE', 'not json', NULL, 'x', 'COMMITTED')"
+        )
+    with pytest.raises(ValueError):
+        ledger._rebuild_entities()
+    assert ledger.get_entity("extra") is not None
+    assert ledger.get_entity("extra")["capacity"] == 10.0

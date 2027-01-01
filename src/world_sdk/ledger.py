@@ -834,34 +834,35 @@ class LocalLedger:
 
         Used after imports so the entities table always reflects the
         ledger, never the other way around.
+
+        Replay runs before any write, and the swap is one
+        transaction: a replay crash (poisoned row) must leave the
+        previous materialized state intact, not wiped to seed.
         """
-        with closing(self._connect()) as conn:
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM entities")
-            cursor.execute(
-                "INSERT INTO entities "
-                "(entity_id, capacity, available_liquidity, status, last_updated)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (SEED_ENTITY_ID, SEED_CAPACITY, SEED_LIQUIDITY, "ACTIVE", _utcnow()),
-            )
-            conn.commit()
         state = self.replay_to(self.latest_height)
         with closing(self._connect()) as conn:
-            cursor = conn.cursor()
-            for entity_id, entity in state.items():
-                cursor.execute(
-                    "INSERT OR REPLACE INTO entities "
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("DELETE FROM entities")
+                conn.executemany(
+                    "INSERT INTO entities "
                     "(entity_id, capacity, available_liquidity, status, "
                     " last_updated) VALUES (?, ?, ?, ?, ?)",
-                    (
-                        entity_id,
-                        entity["capacity"],
-                        entity["available_liquidity"],
-                        entity["status"],
-                        _utcnow(),
-                    ),
+                    [
+                        (
+                            entity_id,
+                            entity["capacity"],
+                            entity["available_liquidity"],
+                            entity["status"],
+                            _utcnow(),
+                        )
+                        for entity_id, entity in state.items()
+                    ],
                 )
-            conn.commit()
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
 
 
 def default_db_path() -> str:
