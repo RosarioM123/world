@@ -623,3 +623,28 @@ def test_memory_import_symlink_cleanup_removes_target(tmp_path):
                  "--file", str(dump)]) == 1
     assert not target.exists()
     assert not link.exists() and not link.is_symlink()
+
+
+def test_legacy_api_intent_requires_json_content_type(tmp_path, monkeypatch):
+    # The kernel server requires application/json on writes
+    # (cross-origin simple-request blind writes); the legacy
+    # engine API parsed JSON bodies under any content type.
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    import json as _json
+
+    from fastapi.testclient import TestClient
+
+    from world_engine.api.main import app
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "api.db"))
+    body = _json.dumps({"entity_id": "node_rotterdam_hub",
+                        "action": "ALLOCATE",
+                        "delta_capacity": -1.0, "delta_cash": 0.0})
+    with TestClient(app, raise_server_exceptions=False) as client:
+        r = client.post("/api/v1/intent", content=body,
+                        headers={"Content-Type": "text/plain"})
+        assert r.status_code == 415
+        r = client.post("/api/v1/intent", content=body,
+                        headers={"Content-Type": "application/json"})
+        assert r.status_code == 200

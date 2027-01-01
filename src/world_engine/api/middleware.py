@@ -187,6 +187,31 @@ def _check_rate_limit(request: Request) -> JSONResponse | None:
 def install(app: FastAPI) -> None:
     """Attach middleware and exception handlers to the application."""
 
+    @app.middleware("http")
+    async def json_content_type(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        # JSON-body write routes require application/json, like
+        # the kernel server: a cross-origin simple request can
+        # only send text/plain/form/multipart without preflight,
+        # and FastAPI's bare 422 for those hid the reason.
+        if request.method == "POST" and _canonical_write_route(
+            request.url.path
+        ) in ("/api/v1/intent", "/api/v1/entities"):
+            media_type = (
+                request.headers.get("content-type", "")
+                .split(";")[0]
+                .strip()
+                .lower()
+            )
+            if media_type != "application/json":
+                return error_envelope(
+                    "unsupported_media_type",
+                    "write routes require Content-Type application/json",
+                    415,
+                )
+        return await call_next(request)
+
     # Registered first so it runs *inside* request_context below: the
     # 429 envelope then carries the request ID like every other failure.
     @app.middleware("http")
