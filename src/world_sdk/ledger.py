@@ -712,6 +712,20 @@ class LocalLedger:
                 raise ValueError(
                     "status must be COMMITTED or REJECTED"
                 )
+            # Payload must be a JSON object before the row lands:
+            # a correct-hash non-JSON payload imported cleanly,
+            # then rebuild wiped entities to seed and replay_to
+            # crashed on it permanently.
+            try:
+                parsed_payload = json.loads(row["payload"])
+            except ValueError as exc:
+                raise ValueError(
+                    "payload must be a JSON object"
+                ) from exc
+            if not isinstance(parsed_payload, dict):
+                raise ValueError(  # noqa: TRY004 - payload shape
+                    "payload must be a JSON object"
+                )
 
         inserted_ids: list[int] = []
         with closing(self._connect()) as conn:

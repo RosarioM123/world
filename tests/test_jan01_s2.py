@@ -47,3 +47,53 @@ def test_model_spec_lying_str_cannot_traverse_cache(tmp_path):
     # Valid specs store plain strings.
     ok = ModelSpec(name=LyingStr("m"), repo="a/b")
     assert type(ok.name) is str and ok.name == "m"
+
+
+def _ledger_row(tx_id, payload, *, entity="node_rotterdam_hub",
+                action="ALLOCATE", status="COMMITTED", prev=None,
+                timestamp="2027-01-01T00:00:00+00:00"):
+    from world_sdk.ledger import _hash_record
+
+    return {
+        "transaction_id": tx_id,
+        "timestamp": timestamp,
+        "entity_id": entity,
+        "action": action,
+        "payload": payload,
+        "previous_hash": prev,
+        "record_hash": _hash_record(
+            timestamp, entity, action, payload, prev, status
+        ),
+        "status": status,
+    }
+
+
+def test_sdk_import_rejects_non_json_payload_before_insert(tmp_path):
+    # A correct-hash row with a non-JSON payload imported cleanly,
+    # wiped entities to seed in rebuild, and broke replay_to for
+    # good. Validation must happen before the row lands.
+    import json
+
+    from world_sdk.ledger import LocalLedger
+
+    ledger = LocalLedger(tmp_path / "l.db")
+    ledger.register_entity("extra", 10.0, 20.0)
+    before = ledger.latest_height
+    for bad in ("not json", "[1,2]", '"text"', "123", "null"):
+        row = _ledger_row(before + 1, bad,
+                          prev=ledger.get_ledger(limit=1)[0]["record_hash"])
+        with pytest.raises(ValueError, match="payload"):
+            ledger.import_ledger_rows([row])
+    assert ledger.latest_height == before
+    assert ledger.get_entity("extra") is not None
+    assert ledger.verify_chain() == (True, None)
+    # A well-formed payload still imports.
+    good = _ledger_row(
+        before + 1,
+        json.dumps({"intent": {"entity_id": "extra"},
+                    "target_capacity": 9.0, "target_cash": 19.0}),
+        entity="extra",
+        prev=ledger.get_ledger(limit=1)[0]["record_hash"],
+    )
+    assert ledger.import_ledger_rows([good]) == 1
+    assert ledger.get_entity("extra")["capacity"] == 9.0
