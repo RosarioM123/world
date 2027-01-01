@@ -789,6 +789,28 @@ class LocalLedger:
                 raise ValueError(  # noqa: TRY004 - payload shape
                     "payload must be a JSON object"
                 )
+            # Identity consistency: SDK replay trusts the payload
+            # entity_id/action, engine replay trusts the row's, so
+            # a mismatch makes the same file diverge between
+            # implementations. Reject before the row lands.
+            payload_entity = parsed_payload.get("entity_id")
+            if payload_entity is not None and payload_entity != row["entity_id"]:
+                raise ValueError(
+                    "payload entity_id must match row entity_id"
+                )
+            intent = parsed_payload.get("intent")
+            if isinstance(intent, dict):
+                intent_entity = intent.get("entity_id")
+                if (
+                    intent_entity is not None
+                    and intent_entity != row["entity_id"]
+                ):
+                    raise ValueError(
+                        "payload intent entity_id must match row entity_id"
+                    )
+            payload_action = parsed_payload.get("action")
+            if payload_action is not None and payload_action != row["action"]:
+                raise ValueError("payload action must match row action")
             # Numeric state fields must be finite numbers or null:
             # a string target_capacity imported and crashed the
             # next intent; NaN/Infinity (which json.loads accepts)

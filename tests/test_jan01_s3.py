@@ -305,3 +305,50 @@ def test_verify_chain_blob_payload_returns_false(tmp_path, monkeypatch):
     ok, bad = engine.verify_chain()
     assert ok is False and bad is not None
     assert engine.replay_ledger()["chain_ok"] is False
+
+
+def test_sdk_import_rejects_row_payload_identity_mismatch(tmp_path):
+    # Row entity_id="row_ent", payload entity_id="payload_ent"
+    # imported cleanly; SDK replay materialized payload_ent
+    # while engine replay trusted the row id, so the same file
+    # diverged between implementations.
+    import json as _json
+
+    from world_sdk.ledger import LocalLedger, _hash_record
+
+    def row(payload, *, entity="row_ent", action="REGISTER_ENTITY"):
+        payload_json = _json.dumps(payload, sort_keys=True)
+        ts = "2027-01-01T00:00:00+00:00"
+        return {
+            "transaction_id": 1,
+            "timestamp": ts,
+            "entity_id": entity,
+            "action": action,
+            "payload": payload_json,
+            "previous_hash": None,
+            "record_hash": _hash_record(
+                ts, entity, action, payload_json, None, "COMMITTED"
+            ),
+            "status": "COMMITTED",
+        }
+
+    ledger = LocalLedger(tmp_path / "sdk.db")
+    with pytest.raises(ValueError, match="entity_id"):
+        ledger.import_ledger_rows([row({
+            "action": "REGISTER_ENTITY", "entity_id": "payload_ent",
+            "initial_capacity": 1.0, "initial_liquidity": 1.0,
+        })])
+    with pytest.raises(ValueError, match="entity_id"):
+        ledger.import_ledger_rows([row({
+            "intent": {"entity_id": "other_ent"},
+            "target_capacity": 1.0, "target_cash": 1.0,
+        }, action="ALLOCATE")])
+    with pytest.raises(ValueError, match="action"):
+        ledger.import_ledger_rows([row({
+            "action": "LOCK_ENTITY", "entity_id": "row_ent",
+        })])
+    # Consistent row still imports.
+    assert ledger.import_ledger_rows([row({
+        "action": "REGISTER_ENTITY", "entity_id": "row_ent",
+        "initial_capacity": 1.0, "initial_liquidity": 1.0,
+    })]) == 1
