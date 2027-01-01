@@ -20,7 +20,7 @@ import math
 import os
 import sqlite3
 import struct
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +29,12 @@ from typing import Any
 
 def _as_vector(values: Sequence[Any], name: str) -> tuple[float, ...]:
     """Validate a vector: non-empty, finite floats, no bools."""
+    if isinstance(values, Mapping):
+        # Iterating a dict yields its keys: {1: "a", 2: "b"}
+        # silently became the vector (1.0, 2.0).
+        raise ValueError(  # noqa: TRY004 - vector shape
+            f"Invalid vector: {name} must be numbers."
+        )
     if isinstance(values, (str, bytes, bytearray)):
         # tuple(b"\x01\x02") is (1, 2): bytes silently became a
         # vector of byte values.
