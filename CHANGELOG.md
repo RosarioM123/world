@@ -7,6 +7,15 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Builder sessions 2026-12-30 to 2027-01-01 (kernel layer landed:
+  routing, contracts, bitemporal memory, free local ONNX stack,
+  end-to-end loop; then three hardening sessions, suite 2620 to
+  2953): SDK import/rebuild/timestamp hardening and
+  `rebuild_timestamp_index`; engine API body cap, replay rate
+  limit, strict query/body handling, capped `/state`; rogue
+  attack can no longer commit; CLI memory write path with
+  foreign-DB refusal; dashboard moved to canonical `/api/v1`
+  routes. Every fix test-first.
 - Day 32 19:00 super hard session (2026-12-13, T9 showcase and
   adoption plus adversarial probe, suite 2583 to 2620):
   doc-surface guard tests (every export and module documented,
