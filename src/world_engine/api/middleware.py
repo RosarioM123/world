@@ -55,7 +55,8 @@ def error_envelope(code: str, message: str, status: int) -> JSONResponse:
 
 
 # ---------------------------------------------------------------------------
-# Rate limiting: per-IP sliding-window token bucket on the write routes.
+# Rate limiting: per-IP sliding-window token bucket on the write routes
+# plus the one expensive read (GET /replay).
 #
 # stdlib-only by design (the project keeps the server stdlib-pure outside
 # fastapi/uvicorn). Buckets live in memory, so limits are per-process: fine
@@ -68,6 +69,13 @@ _RATE_WINDOW_S = 60.0
 # Canonical route -> (env var overriding the limit, default reqs per window).
 # The deprecated /api/* aliases are normalized to /api/v1/* before lookup,
 # so both mounts share one bucket.
+# Expensive reads: GET /replay re-verifies and replays the whole
+# chain per request, so it gets a budget even though cheap reads
+# (/state, /ledger) stay unrated for dashboard polling.
+_READ_LIMITS: dict[str, tuple[str, int]] = {
+    "/api/v1/replay": ("WORLD_RATE_LIMIT_REPLAY_PER_MIN", 30),
+}
+
 _WRITE_LIMITS: dict[str, tuple[str, int]] = {
     "/api/v1/intent": ("WORLD_RATE_LIMIT_INTENT_PER_MIN", 120),
     "/api/v1/entities": ("WORLD_RATE_LIMIT_ENTITY_PER_MIN", 60),
@@ -145,12 +153,20 @@ def _check_rate_limit(request: Request) -> JSONResponse | None:
     """Return a 429 envelope when the caller is over budget, else None."""
     if not _rate_limit_enabled():
         return None
-    if request.method != "POST":
+    if request.method == "POST":
+        route = _canonical_write_route(request.url.path)
+        limits = _WRITE_LIMITS
+    elif request.method == "GET":
+        path = request.url.path
+        if path.startswith("/api/") and not path.startswith("/api/v1"):
+            path = "/api/v1" + path[len("/api") :]
+        route = path if path in _READ_LIMITS else None
+        limits = _READ_LIMITS
+    else:
         return None
-    route = _canonical_write_route(request.url.path)
     if route is None:
         return None
-    env_var, default = _WRITE_LIMITS[route]
+    env_var, default = limits[route]
     try:
         limit = int(os.environ.get(env_var, str(default)))
     except ValueError:
