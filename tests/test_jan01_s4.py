@@ -256,3 +256,18 @@ def test_router_explain_never_emits_infinite_cost():
     json.dumps(rows, allow_nan=False)
     assert rows[0]["eligible"] is False
     assert rows[0]["est_cost"] is None
+
+
+def test_recall_survives_unhashable_reranker_output():
+    # The garbage-reranker guard promised no crash, but unhashable
+    # ids ([[1]], [{"id": 1}]) raised TypeError on `in by_id`, and
+    # True silently aliased fact id 1.
+    from world.memory import MemoryStore
+
+    m = MemoryStore(now_fn=lambda: 1000.0)
+    m.remember("alice", "city", "NYC", "alice lives in NYC",
+               valid_from=0)
+    for garbage in ([[1]], [{"id": 1}], [True], [1.0]):
+        hits = m.recall("alice NYC",
+                        reranker=lambda q, h, g=garbage: g)
+        assert [h.fact.object for h in hits] == ["NYC"]

@@ -1199,7 +1199,13 @@ class MemoryStore:
         seen: set[int] = set()
         reranked: list[RecallHit] = []
         for fact_id in order:
-            if fact_id in by_id and fact_id not in seen:
+            # Only real int ids count: unhashable garbage crashed
+            # the membership test, and True/1.0 alias fact id 1.
+            if (
+                type(fact_id) is int
+                and fact_id in by_id
+                and fact_id not in seen
+            ):
                 seen.add(fact_id)
                 reranked.append(by_id[fact_id])
         reranked += [h for h in pool if h.fact.id not in seen]
