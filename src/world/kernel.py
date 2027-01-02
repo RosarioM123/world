@@ -24,10 +24,12 @@ interface if a key is ever supplied; nothing here requires one.
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import math
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -1035,7 +1037,16 @@ class Kernel:
         seq = self.world.update(
             state, actor="world-kernel", note=f"kernel run {run.spec_id}"
         )
-        checkpoint = f"kernel-{run.spec_id}-{seq}"
+        # spec_id is author text ("my spec/v2", 250 chars): using
+        # it raw as a checkpoint name crashed here, after the
+        # executor ran and memory/world writes committed. Slugify
+        # for readability, hash-suffix so distinct ids that slugify
+        # alike ("a b" vs "a/b") cannot collide, cap the length.
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "-", run.spec_id).strip("-")
+        digest = hashlib.sha256(
+            run.spec_id.encode("utf-8", "surrogatepass")
+        ).hexdigest()[:8]
+        checkpoint = f"kernel-{slug[:150]}-{digest}-{seq}"
         checkpoint_seq = self.world.checkpoint(checkpoint)
         return KernelRun(
             spec_id=run.spec_id,

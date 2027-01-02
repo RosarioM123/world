@@ -63,3 +63,36 @@ def test_verify_ledger_catches_planted_superseded_at():
     assert m2.verify_ledger()
     m2.retract("dan", "city")
     assert m2.verify_ledger()
+
+
+def test_kernel_checkpoint_survives_unusual_spec_id(tmp_path):
+    # spec_id "my spec/v2" crashed _record at checkpoint time,
+    # after the executor ran and memory/world writes committed,
+    # so the caller got an exception instead of the KernelRun and
+    # a retry duplicated the run record.
+    from world.contracts import LockedSpec, TestContract
+    from world.core import World
+    from world.kernel import Kernel, KernelTask
+    from world.memory import MemoryStore
+
+    for spec_id in ("my spec/v2", "x" * 250):
+        spec = LockedSpec(
+            spec_id=spec_id, title="t", requirements=("r",),
+            acceptance_tests=(TestContract("t1", "ok"),),
+        ).lock()
+        task = KernelTask(
+            spec=spec,
+            check=lambda out: {"t1": out is not None},
+        )
+        world = World(f"w{len(spec_id)}", dir=tmp_path)
+        kernel = Kernel(
+            memory=MemoryStore(tmp_path / f"m{len(spec_id)}.db"),
+            world=world,
+            executors={"free-small": lambda *a: "done"},
+        )
+        run = kernel.run(task)
+        assert run.accepted
+        assert run.checkpoint is not None
+        assert len(run.checkpoint) <= 200
+        names = [c["name"] for c in world.checkpoints()]
+        assert run.checkpoint in names
