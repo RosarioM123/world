@@ -96,3 +96,50 @@ def test_kernel_checkpoint_survives_unusual_spec_id(tmp_path):
         assert len(run.checkpoint) <= 200
         names = [c["name"] for c in world.checkpoints()]
         assert run.checkpoint in names
+
+
+def test_kernel_retries_count_against_cost_budget(tmp_path):
+    # Retries were free in the cost model: a $2/call tier with a
+    # $2.50 cap ran 3 calls ($6) and reported $2 total.
+    from world.contracts import LockedSpec, TestContract
+    from world.kernel import Kernel, KernelTask
+    from world.memory import MemoryStore
+    from world.routing import ModelTier, Router, TaskProfile
+
+    spec = LockedSpec(
+        spec_id="paid", title="t", requirements=("r",),
+        acceptance_tests=(TestContract("t1", "ok"),),
+    ).lock()
+    task = KernelTask(
+        spec=spec, check=lambda out: {"t1": out is not None},
+        profile=TaskProfile(est_input_tokens=2000,
+                            est_output_tokens=0, min_capability=0),
+    )
+    tier = ModelTier("paid", 1.0, 0.0, 100, 50)
+
+    def make(max_cost, calls):
+        def flaky(*a):
+            calls.append(1)
+            if len(calls) < 3:
+                raise RuntimeError("429")
+            return "done"
+
+        return Kernel(
+            memory=MemoryStore(tmp_path / f"m{max_cost}.db"),
+            executors={"paid": flaky}, router=Router((tier,)),
+            executor_retries=5, retry_backoff_secs=0,
+            sleep_fn=lambda s: None, max_est_cost=max_cost,
+        )
+
+    calls: list[int] = []
+    run = make(2.5, calls).run(task)
+    assert len(calls) == 1  # budget allows one $2 call, not three
+    assert not run.accepted
+    assert run.total_est_cost == 2.0
+
+    calls = []
+    run = make(10.0, calls).run(task)
+    assert len(calls) == 3 and run.accepted
+    assert run.total_est_cost == 6.0  # every call is priced
+    plan = make(10.0, []).plan(task)
+    assert plan["tiers"][0]["max_est_cost_with_retries"] == 12.0

@@ -685,6 +685,7 @@ class Kernel:
         tier: ModelTier,
         recalled: list[RecallHit],
         attempts: list[Attempt],
+        max_calls: int | None = None,
     ) -> tuple[str | None, str | None, int, float]:
         """Call one tier, retrying transient errors with backoff.
 
@@ -694,7 +695,14 @@ class Kernel:
         """
         started = time.perf_counter()
         error: str | None = None
-        for retry in range(self.executor_retries + 1):
+        # The cost budget caps calls, not just tiers: retries on a
+        # paid tier are paid calls too.
+        retries_allowed = self.executor_retries
+        if max_calls is not None:
+            retries_allowed = min(
+                retries_allowed, max(0, max_calls - 1)
+            )
+        for retry in range(retries_allowed + 1):
             try:
                 output = self.executors[tier.name](
                     task, tier, recalled, tuple(attempts)
@@ -718,7 +726,7 @@ class Kernel:
                     ) from exc
             except Exception as exc:  # noqa: BLE001 - retry/escalate
                 error = f"{type(exc).__name__}: {exc}"
-                if retry < self.executor_retries:
+                if retry < retries_allowed:
                     self._sleep(self.retry_backoff_secs * (2**retry))
                     continue
                 latency = (time.perf_counter() - started) * 1000
@@ -751,6 +759,8 @@ class Kernel:
                 {
                     "tier": tier.name,
                     "est_cost": est,
+                    "max_est_cost_with_retries": est
+                    * (self.executor_retries + 1),
                     "cumulative_est_cost": cumulative,
                     # Whether run() would actually reach this tier
                     # under the configured budget.
@@ -909,9 +919,16 @@ class Kernel:
                 )
                 break
             spent_est += tier_est
+            max_calls = None
+            if self.max_est_cost is not None and tier_est > 0:
+                # spent_est already includes this tier's first call.
+                remaining = self.max_est_cost - spent_est
+                max_calls = 1 + int(remaining // tier_est)
             output, error, retries, latency_ms = self._call_executor(
-                task, tier, recalled, attempts
+                task, tier, recalled, attempts, max_calls=max_calls
             )
+            attempt_est = tier_est * (retries + 1)
+            spent_est += tier_est * retries
             if error is not None or output is None:
                 # Free tiers rate-limit and local endpoints go down;
                 # that is an escalation signal, not a kernel crash.
@@ -928,10 +945,7 @@ class Kernel:
                         latency_ms=latency_ms,
                         error=error,
                         retries=retries,
-                        est_cost=tier.estimate_cost(
-                            task.profile.est_input_tokens,
-                            task.profile.est_output_tokens,
-                        ),
+                        est_cost=attempt_est,
                     )
                 )
                 continue
@@ -958,10 +972,7 @@ class Kernel:
                         ),
                         latency_ms=latency_ms,
                         retries=retries,
-                        est_cost=tier.estimate_cost(
-                            task.profile.est_input_tokens,
-                            task.profile.est_output_tokens,
-                        ),
+                        est_cost=attempt_est,
                     )
                 )
                 continue
@@ -983,10 +994,7 @@ class Kernel:
                     reasons=verdict.reasons,
                     latency_ms=latency_ms,
                     retries=retries,
-                    est_cost=tier.estimate_cost(
-                        task.profile.est_input_tokens,
-                        task.profile.est_output_tokens,
-                    ),
+                    est_cost=attempt_est,
                 )
             )
             if verdict.accepted:
