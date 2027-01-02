@@ -808,12 +808,19 @@ class Kernel:
         ]
         tiers = []
         cumulative = 0.0
+        worst_before = 0.0
         for tier in ladder:
             est = tier.estimate_cost(
                 task.profile.est_input_tokens,
                 task.profile.est_output_tokens,
             )
             cumulative = _saturating_total((cumulative, est))
+            # run() charges retries against the budget too, so a
+            # tier is only guaranteed reachable if the worst-case
+            # burn of every earlier tier (retries included, capped
+            # by the budget the way run() caps calls) plus this
+            # tier's first call fits.
+            worst_cumulative = _saturating_total((worst_before, est))
             tiers.append(
                 {
                     "tier": tier.name,
@@ -822,16 +829,24 @@ class Kernel:
                         [est] * (self.executor_retries + 1)
                     ),
                     "cumulative_est_cost": cumulative,
-                    # Whether run() would actually reach this tier
-                    # under the configured budget.
+                    "worst_case_cumulative_est_cost": worst_cumulative,
                     "within_budget": (
                         self.max_est_cost is None
-                        or cumulative <= self.max_est_cost
+                        or worst_cumulative <= self.max_est_cost
                     ),
                     "est_latency_ms": tier.p50_latency_ms,
                     "capability": tier.capability,
                 }
             )
+            burn = _saturating_total(
+                [est] * (self.executor_retries + 1)
+            )
+            if self.max_est_cost is not None and est > 0:
+                affordable_calls = int(
+                    max(0.0, self.max_est_cost - worst_before) // est
+                )
+                burn = min(burn, affordable_calls * est)
+            worst_before = _saturating_total((worst_before, burn))
         warnings = []
         if not ladder:
             # run() raises in this state; plan must not present an

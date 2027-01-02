@@ -213,3 +213,42 @@ def test_concurrent_remember_does_not_backdate(tmp_path):
     assert rows["fast"].superseded_at >= rows["fast"].recorded_at
     assert b.verify_ledger()
     MemoryStore().import_facts(b.export_facts())
+
+
+def _kernel_with_tiers(tiers, *, min_capability=0, **kwargs):
+    from world.contracts import LockedSpec, TestContract
+    from world.kernel import Kernel, KernelTask
+    from world.memory import MemoryStore
+    from world.routing import Router, TaskProfile
+
+    def executor(task, tier, recalled, prior):
+        raise RuntimeError("down")
+
+    kernel = Kernel(
+        memory=MemoryStore(),
+        executors={t.name: executor for t in tiers},
+        router=Router(tuple(tiers)),
+        **kwargs,
+    )
+    task = KernelTask(
+        spec=LockedSpec("s", "t", ("r",),
+                        (TestContract("a", "x"),)).lock(),
+        check=lambda out: {"a": out is not None},
+        profile=TaskProfile(min_capability=min_capability),
+    )
+    return kernel, task
+
+
+def test_plan_within_budget_counts_retry_burn():
+    # plan() said dear was within budget on single-call cumulative
+    # (0.8 <= 1.0) while run() burned 0.8 on cheap retries and
+    # never reached dear.
+    from world.routing import ModelTier
+
+    tiers = [ModelTier("cheap", 0.16, 0.16, 100, 60),
+             ModelTier("dear", 0.16, 0.16, 100, 95)]
+    kernel, task = _kernel_with_tiers(
+        tiers, max_est_cost=1.0, executor_retries=2)
+    plan = kernel.plan(task)
+    assert [t["within_budget"] for t in plan["tiers"]] == [True, False]
+    assert plan["tiers"][1]["worst_case_cumulative_est_cost"] > 1.0
