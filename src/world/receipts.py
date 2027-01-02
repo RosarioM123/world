@@ -711,6 +711,21 @@ class SqliteReceiptStore:
         import sqlite3
         from pathlib import Path
 
+        if isinstance(path, (str, os.PathLike)):
+            raw = os.fspath(path)
+            if isinstance(raw, bytes):
+                raw = os.fsdecode(raw)
+            if not raw.strip():
+                raise ValueError("receipt store path must not be blank")
+            if raw.strip() == ":memory:":
+                # Pre-creating a literal ":memory:" file and then
+                # opening a private in-memory DB silently lost
+                # every receipt on reopen.
+                raise ValueError(
+                    "receipt store path must be a file path, "
+                    "not :memory:"
+                )
+            path = Path(raw).expanduser()
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         # Receipt bodies are external-outcome evidence; the world

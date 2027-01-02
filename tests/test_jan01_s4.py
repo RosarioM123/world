@@ -402,3 +402,27 @@ def test_inmemory_receipt_get_does_not_revalidate_every_entry(
 
     with pytest.raises(ValueError, match="corrupt receipt"):
         store.get("k49")
+
+
+def test_sqlite_receipt_store_rejects_memory_and_blank_paths(
+    tmp_path, monkeypatch,
+):
+    # ":memory:" pre-created a stray file of that name, then
+    # sqlite opened a private in-memory DB: records silently
+    # vanished on reopen, in a store promising durability.
+    import pytest
+
+    from world.receipts import SqliteReceiptStore
+
+    monkeypatch.chdir(tmp_path)
+    for bad in (":memory:", "", "   "):
+        with pytest.raises(ValueError):
+            SqliteReceiptStore(bad)
+    assert list(tmp_path.iterdir()) == []
+    # ~ expands like World paths do, not a literal "~" directory.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    store = SqliteReceiptStore("~/receipts.db")
+    store.record({"idempotency_key": "k1", "amt": 1})
+    store.close()
+    assert (tmp_path / "receipts.db").exists()
+    assert not (tmp_path / "~").exists()
