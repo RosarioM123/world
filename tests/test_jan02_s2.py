@@ -418,3 +418,34 @@ def test_receipts_trigger_planted_after_open_fails_closed(tmp_path):
     with pytest.raises(ValueError, match="trigger"):
         store.record({"idempotency_key": "k2", "amount": 10})
     assert store.get("k1")["amount"] == 1
+
+
+def test_save_registry_refuses_broken_or_foreign_signed_log(tmp_path):
+    # Per-event signatures verified, but linkage/world binding
+    # were unchecked: save froze a log append_event could never
+    # extend.
+    from world import World, ed25519
+    from world.actors import (
+        Actor, ActorRegistry, PermissionDenied, Role, save_registry,
+    )
+    from world.signed_events import GENESIS_PREV_HASH, sign_event
+
+    sk = bytes(range(32))
+    world = World("w", dir=tmp_path)
+    registry = ActorRegistry()
+    registry.register(Actor(
+        "alice", roles={Role.CONTRIBUTOR},
+        public_key_hex=ed25519.publickey(sk).hex()))
+    e1 = sign_event(actor_id="alice", secret_key=sk, event_type="note",
+                    payload={"n": 1}, prev_hash=GENESIS_PREV_HASH,
+                    timestamp="2027-01-02T00:00:00Z",
+                    world_id="other-world")
+    e2 = sign_event(actor_id="alice", secret_key=sk, event_type="note",
+                    payload={"n": 2}, prev_hash="f" * 64,
+                    timestamp="2027-01-02T00:01:00Z",
+                    world_id="other-world")
+    world.update(
+        {"signed_events": [e1.to_dict(), e2.to_dict()]},
+        _allow_reserved={"signed_events"})
+    with pytest.raises(PermissionDenied):
+        save_registry(world, registry, actor="alice")

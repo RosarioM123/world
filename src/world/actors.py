@@ -739,9 +739,14 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
                     "a string); refusing to save a registry beside it"
                 )
         if entries:
-            from .signed_events import SignedEvent, verify_event
+            from .signed_events import (
+                GENESIS_PREV_HASH,
+                SignedEvent,
+                verify_event,
+            )
 
             max_epoch: dict[str, int] = {}
+            expected_prev = GENESIS_PREV_HASH
             for entry in entries:
                 signed_id = _plain_str(dict.get(entry, "actor_id"))
                 replacement = registry.get(signed_id)
@@ -774,6 +779,23 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
                         f"signed event attribution for actor "
                         f"{signed_id!r} cannot be established: {exc}"
                     ) from exc
+                if event.prev_hash != expected_prev:
+                    # Signatures alone froze a broken log beside
+                    # the registry; append_event could never
+                    # extend it again.
+                    raise PermissionDenied(
+                        "signed event log prev_hash linkage is "
+                        "broken; refusing to save a registry beside it"
+                    )
+                expected_prev = event.event_hash
+                if (
+                    event.world_id is not None
+                    and event.world_id != getattr(world, "world_id", None)
+                ):
+                    raise PermissionDenied(
+                        "signed event log is bound to a different "
+                        "world; refusing to save a registry beside it"
+                    )
                 chronological = list(replacement.previous_public_key_hexes)
                 chronological.append(replacement.public_key_hex)
                 verified_with = next(
