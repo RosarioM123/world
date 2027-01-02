@@ -1268,9 +1268,25 @@ def cmd_import(args: argparse.Namespace) -> int:
                 )
     checkpoint_records = list(seen_checkpoints.values())
     if not rows:
-        # An empty/header-only file exited 0 with "imported 0
-        # versions" and created the target world.
-        raise ValueError("import file contains no export rows")
+        if source_name is None or key_records:
+            # A truly empty/truncated file (no header) is refused;
+            # a header-only file is the export of an empty world
+            # and must round-trip, identity included.
+            raise ValueError("import file contains no export rows")
+        w = _world(args)
+        if source_world_id is not None and source_world_id != w.world_id:
+            if w.version == 0 and not w.history():
+                w._adopt_world_id(source_world_id)
+            else:
+                print(
+                    "warning: this export is bound to a different "
+                    "world_id; its signed events will verify as "
+                    "foreign here and append_event will refuse to "
+                    "extend that log.",
+                    file=sys.stderr,
+                )
+        print("imported 0 versions, skipped 0 rejected")
+        return 0
     w = _world(args)
     existing_keys = {record["key_id"]: record for record in w.field_keys()}
     # Predict the seq each imported envelope will land at, so an

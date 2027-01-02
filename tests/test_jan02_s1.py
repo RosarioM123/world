@@ -555,3 +555,27 @@ def test_cli_import_prevalidates_actor_and_note_length(tmp_path):
                "--file", str(path)])
     assert rc == 1
     assert World("tgt2", dir=tmp_path).read() == ({}, 0)
+
+
+def test_empty_world_export_imports_back(tmp_path):
+    # Export of an empty world writes only the header; import
+    # refused its own export, breaking round-trip of a legitimate
+    # state (identity restore included). A truly empty file must
+    # still be refused.
+    from world.cli import main
+    from world.core import World
+
+    source = World("emptyw", dir=tmp_path)
+    export = tmp_path / "empty.jsonl"
+    assert main(["--dir", str(tmp_path), "export", "emptyw",
+                 "--file", str(export)]) == 0
+    assert main(["--dir", str(tmp_path), "import", "emptyw2",
+                 "--file", str(export)]) == 0
+    restored = World("emptyw2", dir=tmp_path)
+    assert restored.read() == ({}, 0)
+    assert restored.world_id == source.world_id
+
+    blank = tmp_path / "blank.jsonl"
+    blank.write_text("")
+    assert main(["--dir", str(tmp_path), "import", "emptyw3",
+                 "--file", str(blank)]) == 1
