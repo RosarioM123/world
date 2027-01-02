@@ -1544,8 +1544,10 @@ def cmd_import(args: argparse.Namespace) -> int:
 def cmd_import_transcript(args: argparse.Namespace) -> int:
     from .producers import import_transcript
 
-    w = _world(args)
+    # Read input first: a missing/malformed file must not create
+    # the (possibly typo'd) world, matching cmd_update.
     text = _read_input(args.file, max_bytes=args.max_input_bytes)
+    w = _world(args)
     try:
         seq = import_transcript(w, text, actor=args.actor)
     except ImportError:

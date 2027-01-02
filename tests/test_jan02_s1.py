@@ -606,3 +606,19 @@ def test_cli_broken_pipe_exits_quietly(tmp_path):
     assert rc == 0, f"rc={rc} stderr={stderr!r}"
     assert "Broken pipe" not in stderr
     assert "Exception ignored" not in stderr
+
+
+def test_import_transcript_reads_input_before_creating_world(tmp_path):
+    # cmd_import_transcript opened/created the world before
+    # reading its input, so a typo'd name + missing file polluted
+    # the storage dir with a fresh empty DB (cmd_update already
+    # loads input first for exactly this reason).
+    import os
+
+    from world.cli import main
+
+    rc = main(["--dir", str(tmp_path), "import-transcript",
+               "typo-world", "--file",
+               str(tmp_path / "missing.txt")])
+    assert rc == 1
+    assert os.listdir(tmp_path) == []
