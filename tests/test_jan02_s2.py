@@ -110,3 +110,17 @@ def test_respect_locks_malformed_pattern_cannot_disarm():
         with pytest.raises(InvariantViolation, match="respect_locks"):
             respect_locks()({"_locks": [bad], "a": 1},
                             {"_locks": [bad], "a": 2})
+
+
+def test_memory_surrogates_raise_named_value_error():
+    from world.memory import MemoryStore
+
+    m = MemoryStore()
+    for kwargs in (
+        dict(subject="bad\ud800", predicate="p", object_="o", text="hi"),
+        dict(subject="a", predicate="p", object_="o", text="hi\ud800"),
+    ):
+        with pytest.raises(ValueError, match="must not contain lone surrogates"):
+            m.remember(**kwargs)
+    with pytest.raises(ValueError, match="surrogates"):
+        m.current("bad\ud800", "p")

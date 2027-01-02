@@ -86,6 +86,14 @@ def _tokens(text: str) -> list[str]:
 def _require_text(label: str, value: str) -> None:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{label} must not be empty")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        # Raw codec errors named no field and escaped callers
+        # catching ValueError like every other invalid field.
+        raise ValueError(
+            f"{label} must not contain lone surrogates"
+        ) from None
 
 
 def _canonical_id(label: str, value: str) -> str:
