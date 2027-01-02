@@ -168,3 +168,48 @@ def test_memory_corrupt_fact_rows_fail_cleanly(tmp_path):
     assert m.verify_ledger() is False
     with pytest.raises(ValueError, match="embedding"):
         m.recall("hello")
+
+
+def test_concurrent_remember_does_not_backdate(tmp_path):
+    # Writer A took its timestamp, then blocked embedding while B
+    # committed; A stamped B superseded before B was recorded and
+    # export no longer re-imported.
+    import threading
+
+    from world.memory import HashEmbedder, MemoryStore
+
+    path = tmp_path / "m.db"
+    started = threading.Event()
+    release = threading.Event()
+
+    class SlowEmbedder:
+        def embed(self, text):
+            if text == "slow fact":
+                started.set()
+                release.wait(10)
+            return HashEmbedder().embed(text)
+
+    clock = [1000.0]
+    holder = {}
+    b = MemoryStore(path, now_fn=lambda: clock[0] + 50)
+
+    def write_slow():
+        # sqlite connections are thread-bound; build A's store here.
+        a = MemoryStore(path, embedder=SlowEmbedder(),
+                        now_fn=lambda: clock[0])
+        holder["a"] = a
+        a.remember("s", "p", "slow", "slow fact")
+
+    t = threading.Thread(target=write_slow)
+    t.start()
+    assert started.wait(10)
+    b.remember("s", "p", "fast", "fast fact")
+    release.set()
+    t.join(10)
+    assert not t.is_alive()
+    a = holder["a"]
+    rows = {f.object: f for f in b.history("s", "p")}
+    assert rows["fast"].superseded_at is not None
+    assert rows["fast"].superseded_at >= rows["fast"].recorded_at
+    assert b.verify_ledger()
+    MemoryStore().import_facts(b.export_facts())

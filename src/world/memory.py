@@ -571,19 +571,28 @@ class MemoryStore:
         predicate = _canonical_id("predicate", predicate)
         for label, value in (("object", object_), ("text", text)):
             _require_text(label, value)
-        now = self._write_now()
-        valid_from = now if valid_from is None else valid_from
-        _require_finite_time("valid_from", valid_from)
+        if valid_from is not None:
+            _require_finite_time("valid_from", valid_from)
         if valid_to is not None:
             _require_finite_time("valid_to", valid_to)
-            if valid_to <= valid_from:
+            if valid_from is not None and valid_to <= valid_from:
                 raise ValueError(
                     "valid_to must be finite and after valid_from"
                 )
+        # Embed before taking the write lock or the timestamp: a
+        # slow embedder backdated the write, stamping a concurrent
+        # fact superseded before it was recorded.
         packed, scale = quantize_embedding(
             embedding if embedding is not None else self._embedder.embed(text)
         )
         with self._conn:  # one transaction: supersede + insert + ledger
+            self._conn.execute("BEGIN IMMEDIATE")
+            now = self._write_now()
+            valid_from = now if valid_from is None else valid_from
+            if valid_to is not None and valid_to <= valid_from:
+                raise ValueError(
+                    "valid_to must be finite and after valid_from"
+                )
             valid_now = valid_from <= now and (
                 valid_to is None or valid_to > now
             )
@@ -672,8 +681,9 @@ class MemoryStore:
         """
         subject = _canonical_id("subject", subject)
         predicate = _canonical_id("predicate", predicate)
-        now = self._write_now()
         with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            now = self._write_now()
             # Only rows valid now are the current belief. A
             # scheduled or historical row recorded beside it is
             # not withdrawn, and must not be reported as the
