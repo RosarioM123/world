@@ -610,6 +610,12 @@ def finite_numbers(*paths: str) -> Invariant:
 
 def require_keys(*paths: str) -> Invariant:
     """Reject a transition missing any of the required paths."""
+    if not paths:
+        # No sensible "all keys" semantics: silently guarding
+        # nothing disarms the check on a typo'd path list.
+        raise ValueError(
+            "require_keys needs at least one path to require"
+        )
     paths = _validate_paths(paths)
 
     def check(old: dict[str, Any], new: dict[str, Any]) -> None:

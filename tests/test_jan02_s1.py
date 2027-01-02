@@ -435,3 +435,15 @@ def test_invariant_returning_false_rejects(tmp_path):
                    invariants=[lambda old, new: None])
     world3.update({"a": 1})
     assert world3.state() == {"a": 1}
+
+
+def test_require_keys_with_no_paths_raises():
+    # require_keys() silently guarded nothing, unlike every
+    # sibling helper which applies globally with no paths; a
+    # typo'd/emptied path list disarmed the check.
+    import pytest
+
+    from world.invariants import require_keys
+
+    with pytest.raises(ValueError, match="require_keys"):
+        require_keys()
