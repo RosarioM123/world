@@ -7,6 +7,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Builder session 2, 2027-01-02 (suite 3013 to 3043): canonical spec/handoff identities, renamed-DB append refusal, memory write-lock timestamps and corrupt-row verification, kernel plan retry-burn budgeting, SDK genesis/delimiter validation, fieldcrypto v4 key_id binding, receipts planted-trigger refusal, signed-log linkage on registry save, unknown record fields rejected, long saga ids cannot strand compensation. Every fix test-first.
 - Builder session 1, 2027-01-02 (suite 2985 to 3013): bounded
   memory writes keep scheduled facts and recorded_at stays
   monotonic under clock skew; provider API keys only go to the
