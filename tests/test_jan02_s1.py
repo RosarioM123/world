@@ -475,3 +475,22 @@ def test_server_actor_length_validated_at_startup(tmp_path):
     with pytest.raises(ValueError, match="actor"):
         create_app("srv", dir=tmp_path, actor="x" * 201,
                    allow_unauthenticated_writes=True)
+
+
+def test_locked_spec_rejects_lone_surrogates():
+    # spec_id/title with lone surrogates passed construction,
+    # lock(), and is_locked_and_intact, then blew up on UTF-8
+    # serialization: a "locked and intact" spec that cannot be
+    # written out. Sibling modules reject surrogates at the
+    # boundary.
+    import pytest
+
+    from world.contracts import LockedSpec, TestContract
+
+    tests = (TestContract("t", "run"),)
+    with pytest.raises(ValueError, match="surrogate"):
+        LockedSpec("sp\ud800ec", "title", ("req",), tests)
+    with pytest.raises(ValueError, match="surrogate"):
+        LockedSpec("spec", "ti\ud800tle", ("req",), tests)
+    with pytest.raises(ValueError, match="surrogate"):
+        LockedSpec("spec", "title", ("re\ud800q",), tests)

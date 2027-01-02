@@ -26,6 +26,15 @@ def _plain_str(value: str) -> str:
     return str.__str__(value)
 
 
+def _reject_surrogates(label: str, value: str) -> None:
+    try:
+        str.encode(value, "utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(
+            f"{label} must not contain lone surrogates"
+        ) from None
+
+
 def _plain_test(test: TestContract) -> TestContract:
     """Rebuild a plain TestContract from stored fields."""
     fields = vars(test)
@@ -88,6 +97,8 @@ class LockedSpec:
             raise ValueError("spec_id must not be empty")
         if not isinstance(self.title, str) or not self.title.strip():
             raise ValueError("spec title must not be empty")
+        _reject_surrogates("spec_id", self.spec_id)
+        _reject_surrogates("spec title", self.title)
         # Freeze sequence inputs into tuples: a caller-held list
         # mutated after lock() would otherwise change the spec's
         # content under its sealed hash. A bare string is one
@@ -124,6 +135,8 @@ class LockedSpec:
         )
         if any(not req.strip() for req in self.requirements):
             raise ValueError("requirements must not be blank")
+        for req in self.requirements:
+            _reject_surrogates("requirement", req)
         if len(set(self.requirements)) != len(self.requirements):
             raise ValueError("requirements must be unique")
         # Non-empty at construction, not only in lock(): a vacuous
