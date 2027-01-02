@@ -30,6 +30,7 @@ import math
 import os
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -183,9 +184,12 @@ def _download(url: str, dest: Path) -> Path:
     if dest.exists() and _looks_valid(dest):
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
-    # Per-process temp name: concurrent downloads of the same model
-    # must not interleave writes into one shared .part file.
-    part = dest.with_suffix(dest.suffix + f".{os.getpid()}.part")
+    # Unique temp name per download: a per-process name still let
+    # two threads in one process interleave writes into one shared
+    # .part file and crash on replace().
+    part = dest.with_suffix(
+        dest.suffix + f".{os.getpid()}.{uuid.uuid4().hex}.part"
+    )
     request = urllib.request.Request(
         url, headers={"User-Agent": "world-kernel/0.1"}
     )

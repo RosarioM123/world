@@ -291,3 +291,51 @@ def test_huge_estimates_saturate_instead_of_inf_totals():
     ))
     assert math.isfinite(plan["est_cost_if_all_tiers_run"])
     json.dumps(plan, allow_nan=False)
+
+
+def test_concurrent_downloads_do_not_share_part_file(tmp_path,
+                                                     monkeypatch):
+    # The .part name was per-process (pid only), so two threads
+    # downloading the same model truncated/interleaved one file
+    # and one crashed on replace().
+    import threading
+    import time
+
+    import world.local_models as lm
+
+    payload = b"\x08" + b"x" * (1 << 20)
+
+    class SlowResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, n=-1):
+            time.sleep(0.05)
+            chunk, self._rest = self._rest[:n], self._rest[n:]
+            return chunk
+
+    def fake_urlopen(request, timeout=None):
+        resp = SlowResponse()
+        resp._rest = payload
+        return resp
+
+    monkeypatch.setattr(lm.urllib.request, "urlopen", fake_urlopen)
+    dest = tmp_path / "model_quantized.onnx"
+    errors = []
+
+    def download():
+        try:
+            lm._download("https://example.invalid/m.onnx", dest)
+        except Exception as exc:  # noqa: BLE001 - collected
+            errors.append(exc)
+
+    threads = [threading.Thread(target=download) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert dest.read_bytes() == payload
