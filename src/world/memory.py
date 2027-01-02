@@ -448,7 +448,14 @@ class MemoryStore:
         valid_to: float | None = None,
         embedding: Sequence[float] | None = None,
     ) -> Fact:
-        """Write a fact, superseding the current belief at write time."""
+        """Write a fact, superseding the current belief at write time.
+
+        Only a fact valid *now* supersedes: recording a scheduled
+        (future-valid) or historical (expired) fact must not erase
+        the present belief into a gap until its window opens.
+        Non-current writes are recorded alongside; ``current()``
+        picks by valid window, latest recorded first.
+        """
         subject = _canonical_id("subject", subject)
         predicate = _canonical_id("predicate", predicate)
         for label, value in (("object", object_), ("text", text)):
@@ -472,17 +479,24 @@ class MemoryStore:
                 " AND superseded_at IS NULL ORDER BY id DESC LIMIT 1",
                 (subject, predicate),
             ).fetchone()
-            supersedes_id = prior["id"] if prior else None
-            # Supersede every current row, not just the latest: if
-            # two current rows exist (concurrent writers, restored
-            # backup), the older one otherwise stays current forever
-            # and surfaces in recall beside its replacement.
-            self._conn.execute(
-                "UPDATE facts SET superseded_at=?"
-                " WHERE subject=? AND predicate=?"
-                " AND superseded_at IS NULL",
-                (now, subject, predicate),
+            valid_now = valid_from <= now and (
+                valid_to is None or valid_to > now
             )
+            supersedes_id = (
+                prior["id"] if prior and valid_now else None
+            )
+            if valid_now:
+                # Supersede every current row, not just the latest:
+                # if two current rows exist (concurrent writers,
+                # restored backup), the older one otherwise stays
+                # current forever and surfaces in recall beside its
+                # replacement.
+                self._conn.execute(
+                    "UPDATE facts SET superseded_at=?"
+                    " WHERE subject=? AND predicate=?"
+                    " AND superseded_at IS NULL",
+                    (now, subject, predicate),
+                )
             cur = self._conn.execute(
                 "INSERT INTO facts(subject, predicate, object, text,"
                 " valid_from, valid_to, recorded_at, superseded_at,"
@@ -686,7 +700,6 @@ class MemoryStore:
         seen_ids: set[int] = set()
         by_old_id: dict[int, dict[str, object]] = {}
         superseded_by: set[int] = set()
-        current_keys: set[tuple[str, str]] = set()
         for i, record in enumerate(records):
             where = f"records[{i}]"
             if not isinstance(record, dict):
@@ -778,14 +791,11 @@ class MemoryStore:
                         f"{where}.supersedes_id already has a successor"
                     )
                 superseded_by.add(supersedes)
-            if record.get("superseded_at") is None:
-                key = (str(record["subject"]), str(record["predicate"]))
-                if key in current_keys:
-                    raise ValueError(
-                        f"{where} is a second current belief for "
-                        f"{key[0]}/{key[1]}"
-                    )
-                current_keys.add(key)
+            # Multiple unsuperseded rows per key are legitimate: a
+            # current belief plus a scheduled/historical fact
+            # recorded beside it (remember() only supersedes on a
+            # currently-valid write). Reads resolve by valid
+            # window, latest recorded first.
             if old_id is not None:
                 by_old_id[old_id] = record
             cleaned.append(record)
