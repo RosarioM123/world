@@ -51,3 +51,16 @@ def test_handoff_ids_reject_format_chars_and_non_nfc():
     with pytest.raises(ValueError, match="id"):
         validate_state(AgentState("o", decisions=[
             Decision("x", id="café"), Decision("y", id="cafe\u0301")]))
+
+
+def test_handoff_blank_objective_rejected(tmp_path):
+    # An empty/braille-blank objective committed; it is the one
+    # field a successor needs most.
+    from world.core import World
+    from world.handoff import AgentState, save_state, validate_state
+
+    for bad in ("", "   ", "\u2800"):
+        with pytest.raises(ValueError, match="objective"):
+            validate_state(AgentState(bad))
+    with pytest.raises(ValueError, match="objective"):
+        save_state(World("w", dir=tmp_path), AgentState(""))

@@ -1038,6 +1038,8 @@ def validate_state(state: AgentState) -> None:
                 _check_surrogates(item, f"{path}[{index}]")
 
     _check_surrogates(state.to_dict(), "state")
+    if not state.objective.strip("\u2800\u3164\uffa0 \t\r\n"):
+        raise ValueError("objective must not be blank")
     # Duplicate link entries inflate every count over the link
     # list and read as two independent links where one was meant.
     for owner, links in (
