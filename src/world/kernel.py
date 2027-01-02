@@ -965,8 +965,17 @@ class Kernel:
             max_calls = None
             if self.max_est_cost is not None and tier_est > 0:
                 # spent_est already includes this tier's first call.
+                # Cap at the retry count: more calls than that are
+                # never made, and int(remaining // tier_est)
+                # overflowed float for tiny estimates/huge budgets.
                 remaining = self.max_est_cost - spent_est
-                max_calls = 1 + int(remaining // tier_est)
+                affordable = remaining / tier_est
+                max_calls = 1 + min(
+                    self.executor_retries,
+                    int(affordable)
+                    if affordable < self.executor_retries
+                    else self.executor_retries,
+                )
             output, error, retries, latency_ms = self._call_executor(
                 task, tier, recalled, attempts, max_calls=max_calls,
                 deadline=(

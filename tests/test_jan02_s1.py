@@ -213,3 +213,31 @@ def test_router_rejects_negative_estimated_cost():
     ))
     with pytest.raises(NoRouteError, match="negative"):
         router.route(TaskProfile(max_cost=0.001))
+
+
+def test_kernel_tiny_tier_estimate_does_not_overflow_max_calls():
+    # max_calls = 1 + int(remaining // tier_est) raised
+    # OverflowError when the ratio overflowed float (tiny tier
+    # estimate, huge budget), crashing run() instead of capping
+    # retries at the configured retry count.
+    from world.contracts import LockedSpec, TestContract
+    from world.kernel import Kernel, KernelTask
+    from world.memory import MemoryStore
+    from world.routing import ModelTier, Router, TaskProfile
+
+    spec = LockedSpec(
+        spec_id="s", title="t", requirements=("r",),
+        acceptance_tests=(TestContract("basic", "True"),),
+    ).lock()
+    tier = ModelTier("tiny", 1e-320, 0, 10, 90)
+    kernel = Kernel(
+        memory=MemoryStore(),
+        executors={"tiny": lambda *a: "good"},
+        router=Router((tier,)),
+        max_est_cost=1e308,
+    )
+    run = kernel.run(KernelTask(
+        spec=spec, check=lambda out: {"basic": out is not None},
+        profile=TaskProfile(),
+    ))
+    assert run.accepted
