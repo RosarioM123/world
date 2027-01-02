@@ -315,3 +315,20 @@ def test_decisions_for_source_rejects_duplicate_source_id(tmp_path):
     w.update({"handoff": state.to_dict()})
     with pytest.raises(ValueError, match="duplicate source id"):
         decisions_for_source(w, "ref-b")
+
+
+def test_langgraph_tuple_updated_channels_normalized(tmp_path):
+    # Shape check allowed tuple (some LangGraph versions), then
+    # strict-JSON copy rejected the same value generically.
+    from world.adapters import LangGraphCheckpointer
+    from world.core import World
+
+    cp = LangGraphCheckpointer(World("w", dir=tmp_path))
+    out = cp.put(
+        {"configurable": {"thread_id": "t1"}},
+        {"id": "c1", "updated_channels": ("a", "b"),
+         "channel_values": {}},
+    )
+    assert out["configurable"]["checkpoint_id"] == "c1"
+    got = cp.get_tuple({"configurable": {"thread_id": "t1"}})
+    assert got["checkpoint"]["updated_channels"] == ["a", "b"]

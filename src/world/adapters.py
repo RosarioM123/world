@@ -600,6 +600,11 @@ class LangGraphCheckpointer:
         config_parent = _configurable(config).get("checkpoint_id")
         if config_parent is not None:
             _require_id(config_parent, "config checkpoint_id")
+        if isinstance(updated, tuple):
+            # Some LangGraph versions hand back a tuple; normalize
+            # the one field whose shape check allows it instead of
+            # letting strict-JSON copy reject it generically.
+            checkpoint = {**checkpoint, "updated_channels": list(updated)}
         stored = _strict_json_copy(checkpoint, "checkpoint")
         raw_id = stored.get("id")
         if raw_id is not None:
