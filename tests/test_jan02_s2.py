@@ -560,3 +560,21 @@ def test_tx_record_unknown_fields_rejected(tmp_path):
     w.update(doc, _allow_reserved={tx.TX_KEY})
     with pytest.raises(tx.TransactionError, match="unknown"):
         tx.authorize(w, "t1", actor="bob")
+
+
+def test_saga_record_unknown_fields_and_compensators_rejected(tmp_path):
+    from world import sagas
+    from world.core import World
+
+    w = World("w", dir=tmp_path)
+    sagas.create_saga(
+        w, "s1",
+        [{"tx_id": "t1", "kind": "pay", "payload": {}}],
+        actor="alice")
+    doc = w.state()
+    doc[sagas.SAGA_KEY]["s1"]["admin_override"] = True
+    doc[sagas.SAGA_KEY]["s1"]["compensators"] = [
+        " mallory\u200b", " mallory\u200b"]
+    w.update(doc, _allow_reserved={sagas.SAGA_KEY})
+    with pytest.raises(sagas.SagaError, match="malformed"):
+        sagas.get_saga(w, "s1")

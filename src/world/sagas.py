@@ -374,6 +374,12 @@ def _validate_saga_record(record: Any, saga_id: str) -> dict[str, Any]:
     if not isinstance(record, dict):
         raise SagaError(f"saga {saga_id!r} record is malformed: not a mapping")
     problems: list[str] = []
+    unknown = set(record) - {
+        "saga_id", "actor", "steps", "created_at", "compensating",
+        "compensators",
+    }
+    if unknown:
+        problems.append(f"unknown fields {sorted(unknown, key=str)}")
     try:
         _require_canonical(saga_id, "saga_id")
     except ValueError:
@@ -387,11 +393,26 @@ def _validate_saga_record(record: Any, saga_id: str) -> dict[str, Any]:
     if not isinstance(record.get("compensating"), bool):
         problems.append("compensating must be a bool")
     compensators = record.get("compensators")
-    if compensators is not None and (
-        not isinstance(compensators, list)
-        or any(not isinstance(a, str) or not a for a in compensators)
-    ):
-        problems.append("compensators must be a list of actor strings")
+    if compensators is not None:
+        if not isinstance(compensators, list):
+            problems.append("compensators must be a list of actor strings")
+        else:
+            # Compensator identities under the same canonical
+            # policy as every other actor string, no duplicates:
+            # padded/zero-width names are second identities.
+            seen_compensators: set[str] = set()
+            for entry in compensators:
+                try:
+                    canonical = _require_canonical(entry, "compensator")
+                except ValueError:
+                    problems.append(
+                        "compensators must be canonical actor strings"
+                    )
+                    break
+                if canonical in seen_compensators:
+                    problems.append("compensators must not repeat")
+                    break
+                seen_compensators.add(canonical)
     created = record.get("created_at")
     if (
         isinstance(created, bool)
