@@ -234,13 +234,27 @@ def build_prompt(
                 f"  | {line}" for line in text.splitlines() or [""]
             )
     for attempt in prior_failures:
-        failed = [n for n, ok in attempt.results.items() if not ok]
+        # Test names come from check()'s dict keys, not only the
+        # locked spec: flatten them like spec fields so a crafted
+        # key cannot forge prompt structure (and a non-string key
+        # cannot crash prompt building).
+        failed = [
+            flat(str(n))
+            for n, ok in attempt.results.items() if not ok
+        ]
         lines.append(
-            f"A previous attempt on tier {attempt.tier} failed tests: "
-            f"{', '.join(failed) or 'unknown'}. Do not repeat it."
+            f"A previous attempt on tier {flat(str(attempt.tier))} "
+            f"failed tests: {', '.join(failed) or 'unknown'}. "
+            "Do not repeat it."
         )
         if attempt.error:
-            lines.append(f"That attempt errored: {attempt.error[:500]}")
+            # Error text is provider-controlled (HTTP bodies):
+            # fence it as untrusted data, same as prior output.
+            lines.append("That attempt errored (untrusted data):")
+            lines.extend(
+                f"  | {line}"
+                for line in attempt.error[:500].splitlines() or [""]
+            )
         else:
             # A runaway previous output must not blow the next
             # tier's context window; the head carries the shape.
