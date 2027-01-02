@@ -447,3 +447,18 @@ def test_require_keys_with_no_paths_raises():
 
     with pytest.raises(ValueError, match="require_keys"):
         require_keys()
+
+
+def test_windows_reserved_world_names_rejected(tmp_path):
+    # CON/PRN/AUX/NUL/COM1-9/LPT1-9 are Windows device names; the
+    # .db suffix does not save them there, so such a world is
+    # unopenable on Windows and breaks cross-platform sync.
+    import pytest
+
+    from world.core import World
+
+    for name in ("CON", "con", "PRN", "AUX", "NUL", "COM1", "lpt9"):
+        with pytest.raises(ValueError, match="reserved"):
+            World(name, dir=tmp_path)
+    World("console", dir=tmp_path)  # near-miss still fine
+    World("com10", dir=tmp_path)

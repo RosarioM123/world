@@ -129,6 +129,14 @@ Invariant = Callable[[dict[str, Any], dict[str, Any]], None]
 _DEFAULT_DIRNAME = ".world"
 _DIR_ENV_VAR = "WORLD_DIR"
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+# Windows device names: "CON.db" still names the console device
+# there, so a world with one of these names is unopenable on
+# Windows and breaks cross-platform sync of the storage dir.
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
 # How long a connection waits for a held SQLite write lock before
 # raising OperationalError ("database is locked"). The Python default
 # is 5 s, which a slow concurrent writer can exceed; 30 s lets a
@@ -1411,6 +1419,11 @@ class World:
         if not _NAME_RE.fullmatch(name):
             raise ValueError(
                 f"invalid world name {name!r}: use letters, digits, '-' and '_'"
+            )
+        if name.upper() in _WINDOWS_RESERVED_NAMES:
+            raise ValueError(
+                f"invalid world name {name!r}: reserved device "
+                "name on Windows"
             )
         if invariants is not None:
             if not isinstance(invariants, (list, tuple)):
