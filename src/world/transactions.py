@@ -1823,9 +1823,20 @@ def stale_executing(
     w = _coerce_world(world)
     moment: int | float = time.time() if now is None else now
     stale: list[dict[str, Any]] = []
-    for record in list_transactions(w):
-        if not isinstance(record, dict) or record.get("status") != EXECUTING:
+    records = _records(w.state())
+    for tx_id in sorted(records):
+        raw = records[tx_id]
+        if not isinstance(raw, dict) or raw.get("status") != EXECUTING:
             continue
+        # Fail closed like live_transactions: a forged executing
+        # record presented as a crash suspect invites reconciling
+        # invented state. A bad executing_since alone stays
+        # reportable with unknown age (below), so validate a
+        # copy with that field sanitized.
+        probe = dict(raw)
+        probe["executing_since"] = 0
+        _validate_record(probe, tx_id)
+        record = _deepcopy_state(raw)
         since = record.get("executing_since")
         if isinstance(since, float):
             since = float.__float__(since)

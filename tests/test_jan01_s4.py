@@ -777,3 +777,21 @@ def test_save_state_rejects_lying_content_hash(tmp_path):
                             content_hash=FalseStr("not-a-hash"))],
         ))
     assert w.version == 0
+
+
+def test_stale_executing_rejects_forged_record(tmp_path):
+    # stale_executing returned unvalidated records, so a forged
+    # executing row was presented as a crash suspect to reconcile,
+    # while live_transactions fail-closed on the same record.
+    import pytest
+
+    from world.core import World
+    from world.transactions import TransactionError, stale_executing
+
+    w = World("tx", dir=tmp_path)
+    w.update({"transactions": {"forged": {
+        "tx_id": "forged", "status": "executing",
+        "executing_since": 0,
+    }}}, _allow_reserved={"transactions"})
+    with pytest.raises(TransactionError):
+        stale_executing(w, max_age_seconds=0, now=100)
