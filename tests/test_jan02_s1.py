@@ -622,3 +622,45 @@ def test_import_transcript_reads_input_before_creating_world(tmp_path):
                str(tmp_path / "missing.txt")])
     assert rc == 1
     assert os.listdir(tmp_path) == []
+
+
+def test_planted_compensation_by_other_actor_does_not_count(tmp_path):
+    # Step records must match the saga actor, but compensation
+    # matching never checked actor: any actor's exact compensation
+    # counted, and a planted one opened compensation of a
+    # completed saga.
+    import pytest
+
+    from world import sagas
+    from world import transactions as tx
+    from world.core import World
+
+    world = World("sgw", dir=tmp_path)
+    steps = [
+        {"tx_id": "s1", "kind": "charge", "payload": {"amt": 100},
+         "compensation": {"kind": "refund",
+                          "payload": {"amt": 100}}},
+        {"tx_id": "s2", "kind": "ship", "payload": {},
+         "compensation": {"kind": "unship", "payload": {}}},
+    ]
+    sagas.create_saga(world, "sg", steps, actor="alice")
+
+    def complete(tx_id):
+        tx.authorize(world, tx_id, actor="alice")
+        key = tx.begin_execution(world, tx_id, actor="alice")
+        tx.record_observation(
+            world, tx_id,
+            {"idempotency_key": key, "s": "done"}, actor="alice")
+        tx.verify(world, tx_id, lambda r, p: True, actor="alice")
+        tx.commit(world, tx_id, actor="alice")
+
+    complete("s1")
+    complete("s2")
+    assert sagas.plan_compensation(world, "sg")["plan"] == []
+    tx.propose(world, "plant", "refund",
+               {"amt": 100, "saga_id": "sg", "compensates": "s1"},
+               actor="mallory")
+    assert sagas.plan_compensation(world, "sg")["plan"] == []
+    assert sagas.saga_status(world, "sg")["overall"] == "completed"
+    with pytest.raises(sagas.SagaError):
+        sagas.begin_compensation(world, "sg", actor="mallory")

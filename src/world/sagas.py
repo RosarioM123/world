@@ -386,6 +386,12 @@ def _validate_saga_record(record: Any, saga_id: str) -> dict[str, Any]:
         problems.append("actor must be a canonical string")
     if not isinstance(record.get("compensating"), bool):
         problems.append("compensating must be a bool")
+    compensators = record.get("compensators")
+    if compensators is not None and (
+        not isinstance(compensators, list)
+        or any(not isinstance(a, str) or not a for a in compensators)
+    ):
+        problems.append("compensators must be a list of actor strings")
     created = record.get("created_at")
     if (
         isinstance(created, bool)
@@ -733,9 +739,18 @@ def _step_tx_ids(saga: dict[str, Any]) -> frozenset[str]:
     return frozenset(step["tx_id"] for step in saga["steps"])
 
 
+def _compensator_actors(saga: dict[str, Any]) -> frozenset[str]:
+    """Actors whose compensations count for this saga."""
+    recorded = saga.get("compensators")
+    actors = {saga["actor"]}
+    if isinstance(recorded, list):
+        actors.update(a for a in recorded if isinstance(a, str))
+    return frozenset(actors)
+
+
 def _compensation_records(
     world: World,
-    saga_id: str,
+    saga: dict[str, Any],
     step: dict[str, Any],
     exclude_tx_ids: frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
@@ -756,16 +771,25 @@ def _compensation_records(
         return []
     declared = {
         **compensation.get("payload", {}),
-        "saga_id": saga_id,
+        "saga_id": saga["saga_id"],
         "compensates": step["tx_id"],
     }
     out = []
-    for key, record in _marker_records(world, saga_id, step["tx_id"]):
+    for key, record in _marker_records(
+        world, saga["saga_id"], step["tx_id"]
+    ):
         if key in exclude_tx_ids:
             # The saga's own step transaction is never its
             # compensation, however its payload is shaped.
             continue
         if record.get("kind") != compensation.get("kind"):
+            continue
+        if record.get("actor") not in _compensator_actors(saga):
+            # A compensation counts only from the saga actor or
+            # an actor recorded by begin_compensation. Anyone
+            # else's exact copy is a plant/squat: counting it let
+            # a planted compensation open rollback of a completed
+            # saga and read as compensated on a failed one.
             continue
         payload = record.get("payload")
         # Payload minus markers must equal the declared payload:
@@ -782,7 +806,9 @@ def _compensation_records(
             # squat, not a crash for every saga read.
             matches = False
         if matches:
-            _validate_tx_record(record, key, saga_id, "compensation")
+            _validate_tx_record(
+                record, key, saga["saga_id"], "compensation"
+            )
             out.append(record)
     return out
 
@@ -818,7 +844,7 @@ def _marker_records(
 
 def _squatted_compensations(
     world: World,
-    saga_id: str,
+    saga: dict[str, Any],
     step: dict[str, Any],
     exclude_tx_ids: frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
@@ -827,11 +853,11 @@ def _squatted_compensations(
         return []
     valid_keys = {
         record["tx_id"]
-        for record in _compensation_records(world, saga_id, step, exclude_tx_ids)
+        for record in _compensation_records(world, saga, step, exclude_tx_ids)
     }
     return [
         record
-        for key, record in _marker_records(world, saga_id, step["tx_id"])
+        for key, record in _marker_records(world, saga["saga_id"], step["tx_id"])
         if key not in valid_keys and key not in exclude_tx_ids
     ]
 
@@ -841,9 +867,7 @@ def _compensation_activity(world: World, saga: dict[str, Any]) -> tuple[bool, bo
     inflight = False
     committed = False
     for step in saga["steps"]:
-        for record in _compensation_records(
-            world, saga["saga_id"], step, _step_tx_ids(saga)
-        ):
+        for record in _compensation_records(world, saga, step, _step_tx_ids(saga)):
             if record.get("status") == tx.COMMITTED:
                 committed = True
             elif record.get("status") != tx.ABORTED:
@@ -904,7 +928,7 @@ def _recovered_after_compensation(
         if other["tx_id"] == step["tx_id"]:
             continue
         for comp in _compensation_records(
-            world, saga["saga_id"], other, _step_tx_ids(saga)
+            world, saga, other, _step_tx_ids(saga)
         ):
             if comp.get("status") != tx.COMMITTED:
                 continue
@@ -927,9 +951,7 @@ def _compensation_under_way(world: World, saga: dict[str, Any]) -> bool:
     return any(
         record.get("status") != tx.ABORTED
         for step in saga["steps"]
-        for record in _compensation_records(
-            world, saga["saga_id"], step, _step_tx_ids(saga)
-        )
+        for record in _compensation_records(world, saga, step, _step_tx_ids(saga))
     )
 
 
@@ -938,9 +960,7 @@ def _live_compensations(
 ) -> list[dict[str, Any]]:
     return [
         record
-        for record in _compensation_records(
-            world, saga["saga_id"], step, _step_tx_ids(saga)
-        )
+        for record in _compensation_records(world, saga, step, _step_tx_ids(saga))
         if record.get("status") not in (tx.ABORTED, tx.COMMITTED)
     ]
 
@@ -972,9 +992,7 @@ def _anomalous_compensation(
         not _executed(step_records[step["tx_id"]])
         and any(
             record.get("status") in (tx.NEEDS_REVIEW, tx.COMMITTED)
-            for record in _compensation_records(
-                world, saga["saga_id"], step, _step_tx_ids(saga)
-            )
+            for record in _compensation_records(world, saga, step, _step_tx_ids(saga))
         )
         for step in saga["steps"]
     )
@@ -990,9 +1008,7 @@ def _duplicate_committed_compensation(world: World, saga: dict[str, Any]) -> boo
     return any(
         sum(
             1
-            for record in _compensation_records(
-                world, saga["saga_id"], step, _step_tx_ids(saga)
-            )
+            for record in _compensation_records(world, saga, step, _step_tx_ids(saga))
             if record.get("status") == tx.COMMITTED
         )
         > 1
@@ -1033,9 +1049,7 @@ def _compensation_blocked(
             return True
         if any(
             record.get("status") == tx.NEEDS_REVIEW
-            for record in _compensation_records(
-                world, saga["saga_id"], step, _step_tx_ids(saga)
-            )
+            for record in _compensation_records(world, saga, step, _step_tx_ids(saga))
         ):
             return True
     return False
@@ -1082,7 +1096,7 @@ def _compensation_done(
             continue
         if step.get("compensation") is None:
             return False
-        comps = _compensation_records(world, saga["saga_id"], step, _step_tx_ids(saga))
+        comps = _compensation_records(world, saga, step, _step_tx_ids(saga))
         if not any(c.get("status") == tx.COMMITTED for c in comps):
             return False
     return saw_executed
@@ -1199,7 +1213,7 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
         if compensation is None:
             uncompensatable.append(step["tx_id"])
             continue
-        comps = _compensation_records(w, saga_id, step, _step_tx_ids(saga))
+        comps = _compensation_records(w, saga, step, _step_tx_ids(saga))
         live = _live_compensations(w, saga, step)
         committed = any(c.get("status") == tx.COMMITTED for c in comps)
         if sum(1 for c in comps if c.get("status") == tx.COMMITTED) > 1:
@@ -1213,7 +1227,7 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
             # blocked after it compensated.
             continue
         review = any(c.get("status") == tx.NEEDS_REVIEW for c in comps)
-        if _squatted_compensations(w, saga_id, step, _step_tx_ids(saga)):
+        if _squatted_compensations(w, saga, step, _step_tx_ids(saga)):
             # Marker squat by an unrelated transaction: name it
             # blocked and still plan the real compensation under
             # a fresh id below.
@@ -1233,6 +1247,43 @@ def plan_compensation(world: World | str, saga_id: str) -> dict[str, Any]:
             }
         )
     return {"plan": plan, "uncompensatable": uncompensatable, "blocked": blocked}
+
+
+def _record_compensator(
+    world: World, saga_id: str, actor: str
+) -> dict[str, Any]:
+    """Persist ``actor`` as an authorized compensator; return saga."""
+    for _ in range(8):
+        doc, version = world.read()
+        records = _records(doc)
+        if saga_id not in records:
+            raise SagaError(f"saga {saga_id!r} disappeared")
+        record = _deepcopy_state(
+            _validate_saga_record(records[saga_id], saga_id)
+        )
+        compensators = record.get("compensators") or []
+        if actor in compensators or actor == record["actor"]:
+            return record
+        record["compensators"] = [*compensators, actor]
+        new_doc = dict(doc)
+        new_doc[SAGA_KEY] = {**records, saga_id: record}
+        try:
+            world.update(
+                new_doc,
+                actor=actor,
+                note=f"record compensator for saga {saga_id}",
+                expected_version=version,
+                idempotency_key=(
+                    f"saga:{saga_id}:compensator:{actor}:{version}"
+                ),
+                _allow_reserved={SAGA_KEY},
+            )
+            return record
+        except ConflictError:
+            continue
+    raise SagaError(
+        f"saga {saga_id!r} compensator record stayed contended"
+    )
 
 
 def begin_compensation(
@@ -1283,6 +1334,12 @@ def begin_compensation(
             "could still execute after earlier steps are undone, "
             "breaking reverse order; settle it first"
         )
+    # Record who is authorized to compensate before proposing:
+    # only the saga actor's and recorded compensators'
+    # compensations count, so a planted exact copy by anyone
+    # else stays a squat. Recording first also makes a crash
+    # after proposing recoverable by the same actor's retry.
+    saga = _record_compensator(w, saga_id, actor)
     plan = plan_compensation(w, saga_id)["plan"]
     steps_by_id = {step["tx_id"]: step for step in saga["steps"]}
     created: list[str] = []
@@ -1312,7 +1369,7 @@ def begin_compensation(
                     record
                     for record in _compensation_records(
                         w,
-                        saga_id,
+                        saga,
                         steps_by_id[entry["for_tx_id"]],
                         _step_tx_ids(saga),
                     )
@@ -1373,7 +1430,7 @@ def begin_compensation(
     # exist (crash after proposing, before the flag write): a
     # second begin proposes nothing, but the flag must still land.
     has_activity = any(
-        _compensation_records(w, saga_id, step, _step_tx_ids(saga))
+        _compensation_records(w, saga, step, _step_tx_ids(saga))
         for step in saga["steps"]
     )
     if created or has_activity:
