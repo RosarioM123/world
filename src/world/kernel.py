@@ -271,6 +271,19 @@ def build_prompt(
     return "\n".join(lines)
 
 
+def _is_finite_number(value: object) -> bool:
+    """Finite int/float, bool excluded, huge ints rejected cleanly.
+
+    math.isfinite(10**400) raises OverflowError converting to
+    float, so config validation crashed instead of failing.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, int) and abs(value) > 10**15:
+        return False
+    return math.isfinite(value)
+
+
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Refuse redirects: stdlib replay would resend the request to
     an arbitrary Location with the Authorization header intact."""
@@ -358,16 +371,12 @@ class OpenAICompatibleExecutor:
         ):
             raise ValueError("model must be a non-empty name")
         if (
-            isinstance(timeout_secs, bool)
-            or not isinstance(timeout_secs, (int, float))
-            or not math.isfinite(timeout_secs)
+            not _is_finite_number(timeout_secs)
             or timeout_secs <= 0
         ):
             raise ValueError("timeout_secs must be finite and > 0")
         if (
-            isinstance(temperature, bool)
-            or not isinstance(temperature, (int, float))
-            or not math.isfinite(temperature)
+            not _is_finite_number(temperature)
             or not 0.0 <= temperature <= 2.0
         ):
             raise ValueError("temperature must be in [0, 2]")
@@ -635,9 +644,7 @@ class Kernel:
             # overflows the 2**retry backoff.
             raise ValueError("executor_retries must be an int in [0, 10]")
         if (
-            isinstance(retry_backoff_secs, bool)
-            or not isinstance(retry_backoff_secs, (int, float))
-            or not math.isfinite(retry_backoff_secs)
+            not _is_finite_number(retry_backoff_secs)
             or retry_backoff_secs < 0
         ):
             # NaN makes time.sleep raise mid-run; inf hangs forever.
@@ -645,9 +652,7 @@ class Kernel:
         if not callable(sleep_fn):
             raise ValueError("sleep_fn must be callable")  # noqa: TRY004
         if max_wall_secs is not None and (
-            isinstance(max_wall_secs, bool)
-            or not isinstance(max_wall_secs, (int, float))
-            or not math.isfinite(max_wall_secs)
+            not _is_finite_number(max_wall_secs)
             or max_wall_secs <= 0
         ):
             raise ValueError("max_wall_secs must be finite and > 0")
@@ -660,9 +665,7 @@ class Kernel:
         ):
             raise ValueError("recall_limit must be an int in [1, 100]")
         if max_est_cost is not None and (
-            isinstance(max_est_cost, bool)
-            or not isinstance(max_est_cost, (int, float))
-            or not math.isfinite(max_est_cost)
+            not _is_finite_number(max_est_cost)
             or max_est_cost < 0
         ):
             raise ValueError("max_est_cost must be finite and >= 0")

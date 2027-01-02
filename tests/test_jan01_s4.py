@@ -289,3 +289,31 @@ def test_huge_int_embedding_values_are_value_errors():
     with pytest.raises(ValueError):
         m.remember("bob", "city", "LA", "bob in LA",
                    embedding=[10**400])
+
+
+def test_kernel_config_huge_ints_are_value_errors(tmp_path):
+    # math.isfinite(10**400) raises OverflowError: kernel config
+    # validation crashed instead of rejecting.
+    import pytest
+
+    from world.kernel import Kernel, OpenAICompatibleExecutor
+    from world.memory import MemoryStore
+
+    memory = MemoryStore(tmp_path / "m.db")
+    for kwargs in (
+        {"max_est_cost": 10**400},
+        {"retry_backoff_secs": 10**400},
+        {"max_wall_secs": 10**400},
+    ):
+        with pytest.raises(ValueError):
+            Kernel(memory=memory, executors={}, **kwargs)
+    with pytest.raises(ValueError):
+        OpenAICompatibleExecutor(
+            base_url="http://localhost:11434/v1", model="m",
+            timeout_secs=10**400,
+        )
+    with pytest.raises(ValueError):
+        OpenAICompatibleExecutor(
+            base_url="http://localhost:11434/v1", model="m",
+            temperature=10**400,
+        )
