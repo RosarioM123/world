@@ -508,6 +508,19 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
             f"transaction {tx_id!r} record is malformed: not a mapping"
         )
     problems: list[str] = []
+    unknown = set(record) - {
+        "tx_id", "kind", "payload", "actor", "status", "attempts",
+        "transitions", "reconciliations", "idempotency_key",
+        "history", "receipt", "approver", "review_reason",
+        "abort_reason", "created_at", "updated_at",
+        "executing_since",
+    }
+    if unknown:
+        # Smuggled claims (admin_override, approved_by) persisted
+        # through transitions as record content.
+        problems.append(
+            f"unknown fields {sorted(unknown, key=str)}"
+        )
     if record.get("tx_id") != tx_id:
         problems.append("tx_id does not match its record key")
     if (
@@ -565,6 +578,10 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
     else:
         previous_to: Any = None
         for index, entry in enumerate(history):
+            if set(entry) - {"from", "to", "actor", "at"}:
+                problems.append(
+                    f"history entry {index} has unknown fields"
+                )
             from_status, to_status = entry.get("from"), entry.get("to")
             at = entry.get("at")
             if index == 0:

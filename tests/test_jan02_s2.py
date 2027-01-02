@@ -544,3 +544,19 @@ def test_registry_approver_must_be_the_caller(tmp_path):
     out = tx.authorize(w, "t1", actor="carol", approver="carol",
                        registry=registry)
     assert out["approver"] == "carol"
+
+
+def test_tx_record_unknown_fields_rejected(tmp_path):
+    # Smuggled admin_override/approved_by persisted through
+    # transitions and returned as record content.
+    from world import transactions as tx
+    from world.core import World
+
+    w = World("w", dir=tmp_path)
+    tx.propose(w, "t1", "pay", {}, actor="alice")
+    doc = w.state()
+    doc[tx.TX_KEY]["t1"]["admin_override"] = True
+    doc[tx.TX_KEY]["t1"]["history"][0]["approved_by"] = "ceo"
+    w.update(doc, _allow_reserved={tx.TX_KEY})
+    with pytest.raises(tx.TransactionError, match="unknown"):
+        tx.authorize(w, "t1", actor="bob")
