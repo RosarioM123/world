@@ -795,3 +795,18 @@ def test_stale_executing_rejects_forged_record(tmp_path):
     }}}, _allow_reserved={"transactions"})
     with pytest.raises(TransactionError):
         stale_executing(w, max_age_seconds=0, now=100)
+
+
+def test_python_m_world_runs_cli(tmp_path):
+    # `python -m world` failed: no __main__.py, only
+    # `python -m world.cli` worked, which nobody guesses.
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-m", "world", "--dir", str(tmp_path),
+         "init", "demo"],
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "demo.db").exists()
