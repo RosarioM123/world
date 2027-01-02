@@ -32,6 +32,7 @@ import re
 import sqlite3
 import struct
 import time
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,7 +96,17 @@ def _canonical_id(label: str, value: str) -> str:
     missed the fact. Canonicalize on every write and read.
     """
     _require_text(label, value)
-    return value.strip()
+    # NFC plus dropping format/control characters, mirroring
+    # routing's tier-name canonicalization: composed/decomposed
+    # accents and zero-width spellings are the same subject, not
+    # a split belief chain.
+    canonical = "".join(
+        ch
+        for ch in unicodedata.normalize("NFC", value.strip())
+        if unicodedata.category(ch) not in ("Cf", "Cc")
+    ).strip()
+    _require_text(label, canonical)
+    return canonical
 
 
 def _require_finite_time(label: str, value: float) -> None:

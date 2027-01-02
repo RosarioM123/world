@@ -108,3 +108,21 @@ def test_current_agrees_with_belief_at_and_beliefs_dedupe():
     assert m2.current("alice", "city") is None
     assert m2.current_beliefs() == []
     assert m2.belief_at("alice", "city") is None
+
+
+def test_subject_identity_is_unicode_canonical():
+    # Composed vs decomposed accents and zero-width characters
+    # split the belief chain into distinct subjects, so current()
+    # missed facts written under another spelling of the same name.
+    from world.memory import MemoryStore
+
+    m = MemoryStore(now_fn=lambda: 10.0)
+    m.remember("cafe\u0301", "city", "Paris", "cafe in Paris")
+    cur = m.current("caf\u00e9", "city")
+    assert cur is not None and cur.object == "Paris"
+    m.remember("alice\u200b", "city", "Rome", "alice in Rome")
+    cur = m.current("alice", "city")
+    assert cur is not None and cur.object == "Rome"
+    assert {s["subject"] for s in m.subjects()} == {
+        "caf\u00e9", "alice",
+    }
