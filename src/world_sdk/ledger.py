@@ -468,8 +468,22 @@ class LocalLedger:
             ).fetchall()
 
         expected_previous: str | None = None
+        expected_tx = 1
         for row in rows:
             tx_id = row["transaction_id"]
+            if tx_id != expected_tx:
+                # Heights start at 1 and are contiguous; a lone
+                # tx-5 genesis replayed as if 1-4 never existed.
+                return False, tx_id
+            expected_tx += 1
+            if any(
+                "|" in row[field]
+                for field in ("timestamp", "entity_id", "action")
+                if isinstance(row[field], str)
+            ):
+                # Hash material is "|".join(fields): delimiter in
+                # a field makes distinct rows hash identically.
+                return False, tx_id
             # Mirror the engine: BLOBs in TEXT columns are a
             # broken row to report, not a TypeError to raise.
             if not all(
@@ -796,6 +810,13 @@ class LocalLedger:
                 row["previous_hash"], str
             ):
                 raise ValueError("previous_hash must be a string or None")
+            if any(
+                "|" in row[key]
+                for key in ("timestamp", "entity_id", "action")
+            ):
+                raise ValueError(
+                    "timestamp/entity_id/action must not contain '|'"
+                )
             if row["status"] not in ("COMMITTED", "REJECTED"):
                 raise ValueError(
                     "status must be COMMITTED or REJECTED"

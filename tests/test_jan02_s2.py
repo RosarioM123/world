@@ -363,3 +363,18 @@ def test_sdk_import_non_dict_intent_rejected_before_landing(tmp_path):
         ledger.import_ledger_rows([row])
     assert ledger.verify_chain() == (True, None)
     assert ledger.get_ledger() == []
+
+
+def test_sdk_import_non_contiguous_genesis_and_delimiter_rejected(tmp_path):
+    from world_sdk.ledger import LocalLedger
+
+    ledger = LocalLedger(tmp_path / "l.db")
+    with pytest.raises(ValueError):
+        ledger.import_ledger_rows([_ledger_row(tx_id=5)])
+    assert ledger.get_ledger() == []
+    with pytest.raises(ValueError, match="\\|"):
+        ledger.import_ledger_rows([_ledger_row(entity="a|b", action="c")])
+    assert ledger.get_ledger() == []
+    # A clean genesis row still imports.
+    assert ledger.import_ledger_rows([_ledger_row()]) == 1
+    assert ledger.verify_chain() == (True, None)
