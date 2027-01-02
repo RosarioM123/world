@@ -708,12 +708,18 @@ def create_app(
             return JSONResponse(
                 status_code=200, content={"version": seq, "state": state}
             )
-        if version_int is None and work.version == 0:
+        try:
+            current_version = work.version
+        except ValueError as e:
+            # Schema tampering must be the same clean 400 every
+            # other route returns, not a bare 500 here.
+            return _bad_request(str(e))
+        if version_int is None and current_version == 0:
             # An empty world has no committed row; state() with no
             # version returns {} in core, so mirror that over HTTP
             # instead of 404ing on version 0.
             return JSONResponse(status_code=200, content={"version": 0, "state": {}})
-        seq = work.version if version_int is None else version_int
+        seq = current_version if version_int is None else version_int
         try:
             state = work.state(version=seq)
         except KeyError as e:

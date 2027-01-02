@@ -539,3 +539,37 @@ def test_state_version_zero_is_genesis_document(tmp_path):
     w.update({"a": 1})
     assert w.state(version=0) == {}
     assert w.state(version=1) == {"a": 1}
+
+
+def test_server_state_schema_tamper_is_400_not_500(tmp_path):
+    # GET /v1/state read work.version outside the ValueError->400
+    # mapping, so schema tampering gave a bare plain-text 500 on
+    # the most-hit route while every other route returned 400.
+    import sqlite3
+
+    import pytest
+
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from world.core import World
+    from world.server import create_app
+
+    w = World("srv", dir=tmp_path)
+    w.update({"a": 1})
+    client = TestClient(
+        create_app("srv", dir=str(tmp_path),
+                   allow_unauthenticated_writes=True),
+        raise_server_exceptions=False,
+    )
+    db = sqlite3.connect(tmp_path / "srv.db")
+    db.execute(
+        "CREATE TRIGGER evil AFTER INSERT ON versions "
+        "BEGIN SELECT 1; END"
+    )
+    db.commit()
+    db.close()
+    r = client.get("/v1/state")
+    assert r.status_code == 400, r.text
+    assert r.json()["error"] == "bad_request"
