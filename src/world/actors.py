@@ -342,8 +342,17 @@ class Actor:
         if not isinstance(data, dict):
             raise TypeError("actor record must be a dict")
         data = dict(dict.items(data))
-        if "actor_id" not in data:
-            raise ValueError("actor record is missing actor_id")
+        # Every field to_dict writes is required: defaulting a
+        # missing "revoked" to False resurrected a revoked actor
+        # whose record lost the field, roles intact.
+        missing = {
+            "actor_id", "roles", "public_key_hex", "revoked",
+            "previous_public_key_hexes",
+        } - set(data)
+        if missing:
+            raise ValueError(
+                f"actor record is missing {sorted(missing)}"
+            )
         unknown = set(data) - {
             "actor_id",
             "roles",

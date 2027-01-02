@@ -664,3 +664,24 @@ def test_planted_compensation_by_other_actor_does_not_count(tmp_path):
     assert sagas.saga_status(world, "sg")["overall"] == "completed"
     with pytest.raises(sagas.SagaError):
         sagas.begin_compensation(world, "sg", actor="mallory")
+
+
+def test_actor_record_missing_fields_is_malformed():
+    # Actor.from_dict defaulted every missing field, so deleting
+    # "revoked" from a stored record resurrected a revoked actor
+    # with roles intact.
+    import pytest
+
+    from world.actors import Actor, ActorRegistry, Permission, Role
+
+    registry = ActorRegistry()
+    registry.register(Actor("alice", frozenset({Role.ADMIN})))
+    registry.revoke("alice")
+    record = registry.to_dict()
+    del record["actors"][0]["revoked"]
+    with pytest.raises(ValueError, match="missing"):
+        ActorRegistry.from_dict(record)
+    # Full round-trip still works.
+    restored = ActorRegistry.from_dict(registry.to_dict())
+    assert restored.get("alice").revoked
+    assert not restored.can("alice", Permission.ADMIN)
