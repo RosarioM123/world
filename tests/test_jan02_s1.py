@@ -462,3 +462,16 @@ def test_windows_reserved_world_names_rejected(tmp_path):
             World(name, dir=tmp_path)
     World("console", dir=tmp_path)  # near-miss still fine
     World("com10", dir=tmp_path)
+
+
+def test_server_actor_length_validated_at_startup(tmp_path):
+    # A >200-char configured actor started healthy, then every
+    # write 400'd on the core cap: exactly the misconfiguration
+    # class startup validation exists to catch.
+    import pytest
+
+    from world.server import create_app
+
+    with pytest.raises(ValueError, match="actor"):
+        create_app("srv", dir=tmp_path, actor="x" * 201,
+                   allow_unauthenticated_writes=True)

@@ -368,6 +368,10 @@ def create_app(
         actor = str.__str__(actor)
         if not actor:
             raise ValueError("actor must not be empty")
+        if len(actor) > 200:
+            # Core caps actors at 200; without this the server
+            # starts healthy and rejects 100% of writes.
+            raise ValueError("actor is too long (max 200)")
         try:
             str.encode(actor, "utf-8")
         except UnicodeEncodeError:
