@@ -110,6 +110,19 @@ def _require_finite_time(label: str, value: float) -> None:
         raise ValueError(f"{label} must be finite")
 
 
+def _is_finite_number(value: object) -> bool:
+    """Finite int/float, bool excluded, huge ints rejected cleanly.
+
+    math.isfinite(10**400) raises OverflowError converting to
+    float, so embedding validation crashed instead of failing.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, int) and abs(value) > 10**15:
+        return False
+    return math.isfinite(value)
+
+
 class Embedder(Protocol):
     def embed(self, text: str) -> Sequence[float]: ...
 
@@ -160,11 +173,7 @@ def quantize_embedding(
     vec = list(vec)  # generators from embedders are valid vectors
     if not vec:
         raise ValueError("cannot quantize an empty embedding")
-    if any(
-        isinstance(v, bool) or not isinstance(v, (int, float))
-        or not math.isfinite(v)
-        for v in vec
-    ):
+    if any(not _is_finite_number(v) for v in vec):
         raise ValueError("embedding values must be finite numbers")
     values = [float(v) for v in vec[:dim]] + [0.0] * max(
         0, dim - len(vec)
@@ -1050,10 +1059,7 @@ class MemoryStore:
                 )
             embedding = list(embedding)
             if not embedding or any(
-                isinstance(v, bool)
-                or not isinstance(v, (int, float))
-                or not math.isfinite(v)
-                for v in embedding
+                not _is_finite_number(v) for v in embedding
             ):
                 raise ValueError(
                     "query embedding must be non-empty and finite"
@@ -1134,9 +1140,7 @@ class MemoryStore:
         # An embedder returning NaN/empty/garbage must fail loudly:
         # cosine against NaN silently produces arbitrary ranks.
         if isinstance(raw_query_vec, (str, bytes)) or not raw_query_vec or any(
-            isinstance(v, bool) or not isinstance(v, (int, float))
-            or not math.isfinite(v)
-            for v in raw_query_vec
+            not _is_finite_number(v) for v in raw_query_vec
         ):
             raise ValueError(
                 "query embedding must be non-empty and finite"

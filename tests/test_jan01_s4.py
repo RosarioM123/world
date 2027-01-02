@@ -271,3 +271,21 @@ def test_recall_survives_unhashable_reranker_output():
         hits = m.recall("alice NYC",
                         reranker=lambda q, h, g=garbage: g)
         assert [h.fact.object for h in hits] == ["NYC"]
+
+
+def test_huge_int_embedding_values_are_value_errors():
+    # math.isfinite(10**400) raises OverflowError, so validation
+    # crashed instead of rejecting the embedding.
+    import pytest
+
+    from world.memory import MemoryStore, quantize_embedding
+
+    with pytest.raises(ValueError):
+        quantize_embedding([10**400, 1.0])
+    m = MemoryStore(now_fn=lambda: 1000.0)
+    m.remember("alice", "city", "NYC", "alice in NYC", valid_from=0)
+    with pytest.raises(ValueError):
+        m.recall("alice", embedding=[10**400])
+    with pytest.raises(ValueError):
+        m.remember("bob", "city", "LA", "bob in LA",
+                   embedding=[10**400])
