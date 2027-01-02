@@ -263,3 +263,24 @@ def test_plan_ineligible_task_returns_warnings_not_raise():
     plan = kernel.plan(task)
     assert plan["ladder"] == [] and plan["tiers"] == []
     assert plan["warnings"] and "capability" in plan["warnings"][0]
+
+
+def test_router_rejects_mutated_nan_tier():
+    # NaN capability comparisons are all False, so a mutated tier
+    # passed every hard filter and routed past the capability bar.
+    from world.routing import ModelTier, NoRouteError, Router, TaskProfile
+
+    t = ModelTier("a", 1, 1, 100, 50)
+    object.__setattr__(t, "capability", float("nan"))
+    object.__setattr__(t, "p50_latency_ms", float("nan"))
+    router = Router((t, ModelTier("b", 2, 2, 200, 60)))
+    with pytest.raises(NoRouteError):
+        router.route(TaskProfile(min_capability=90))
+
+    class StrCost(ModelTier):
+        def estimate_cost(self, input_tokens, output_tokens):
+            return "cheap"  # type: ignore[return-value]
+
+    router = Router((StrCost("c", 1, 1, 100, 90),))
+    with pytest.raises(NoRouteError):
+        router.route(TaskProfile())

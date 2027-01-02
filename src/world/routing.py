@@ -237,7 +237,14 @@ class Router:
         rejected: dict[str, str] = {}
         for tier in self.tiers:
             cost = tier.estimate_cost(task.est_input_tokens, task.est_output_tokens)
-            if not math.isfinite(cost):
+            if not _is_finite_number(tier.capability) or not _is_finite_number(
+                tier.p50_latency_ms
+            ):
+                # A tier mutated after construction to NaN passed
+                # every comparison (all False) and routed past
+                # the capability bar.
+                rejected[tier.name] = "capability/latency is not finite"
+            elif not _is_finite_number(cost):
                 # Finite per-1k prices can still overflow to inf at
                 # huge token counts; inf/inf made the normalized
                 # score NaN and sort order picked the inf tier.
