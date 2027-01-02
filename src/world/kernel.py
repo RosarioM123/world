@@ -713,6 +713,7 @@ class Kernel:
         recalled: list[RecallHit],
         attempts: list[Attempt],
         max_calls: int | None = None,
+        deadline: float | None = None,
     ) -> tuple[str | None, str | None, int, float]:
         """Call one tier, retrying transient errors with backoff.
 
@@ -753,8 +754,15 @@ class Kernel:
                     ) from exc
             except Exception as exc:  # noqa: BLE001 - retry/escalate
                 error = f"{type(exc).__name__}: {exc}"
-                if retry < retries_allowed:
-                    self._sleep(self.retry_backoff_secs * (2**retry))
+                backoff = self.retry_backoff_secs * (2**retry)
+                if retry < retries_allowed and (
+                    deadline is None
+                    or self._clock() + backoff <= deadline
+                ):
+                    # The wall-clock cap gates retry sleeps too,
+                    # not only tier escalation: backoff alone ran
+                    # far past max_wall_secs within one tier.
+                    self._sleep(backoff)
                     continue
                 latency = (time.perf_counter() - started) * 1000
                 return None, error, retry, latency
@@ -952,7 +960,11 @@ class Kernel:
                 remaining = self.max_est_cost - spent_est
                 max_calls = 1 + int(remaining // tier_est)
             output, error, retries, latency_ms = self._call_executor(
-                task, tier, recalled, attempts, max_calls=max_calls
+                task, tier, recalled, attempts, max_calls=max_calls,
+                deadline=(
+                    started_at + self.max_wall_secs
+                    if self.max_wall_secs is not None else None
+                ),
             )
             attempt_est = tier_est * (retries + 1)
             spent_est += tier_est * retries

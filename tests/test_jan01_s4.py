@@ -333,3 +333,39 @@ def test_kernel_wiring_types_validated_up_front(tmp_path):
     ):
         with pytest.raises(ValueError):
             Kernel(memory=memory, executors={}, **kwargs)
+
+
+def test_max_wall_secs_gates_retry_backoff(tmp_path):
+    # The deadline was only checked between tiers: retry sleeps
+    # alone ran 70x past max_wall_secs within one tier.
+    from world.contracts import LockedSpec, TestContract
+    from world.kernel import Kernel, KernelTask
+    from world.memory import MemoryStore
+
+    clock = [0.0]
+    sleeps: list[float] = []
+
+    def fake_sleep(secs):
+        sleeps.append(secs)
+        clock[0] += secs
+
+    def always_fail(*a):
+        raise RuntimeError("down")
+
+    spec = LockedSpec(
+        spec_id="s", title="t", requirements=("r",),
+        acceptance_tests=(TestContract("t1", "ok"),),
+    ).lock()
+    task = KernelTask(spec=spec,
+                      check=lambda out: {"t1": out is not None})
+    kernel = Kernel(
+        memory=MemoryStore(tmp_path / "m.db"),
+        executors={"free-small": always_fail},
+        executor_retries=3, retry_backoff_secs=100,
+        sleep_fn=fake_sleep, clock_fn=lambda: clock[0],
+        max_wall_secs=10,
+    )
+    run = kernel.run(task)
+    assert not run.accepted
+    assert sum(sleeps) <= 10, sleeps
+    assert clock[0] <= 10
