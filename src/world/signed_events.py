@@ -818,8 +818,11 @@ def verify_chain(
     else:
         try:
             registry = _plain_registry(registry)
-        except (TypeError, ValueError):
+        except Exception:  # noqa: BLE001 - verifier fails closed
             failures.append("malformed registry: not an ActorRegistry")
+            # Unbind the broken registry: leaving it in place
+            # crashed on registry.get() per event below.
+            registry = None  # type: ignore[assignment]
     # Pins come from a trusted record; a malformed pin must fail
     # closed as a verification failure, never crash the verifier
     # or pass through == coercion (True == 1, 1.0 == 1).

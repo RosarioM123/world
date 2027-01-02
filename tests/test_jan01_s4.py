@@ -452,3 +452,28 @@ def test_frozen_payload_hash_eq_contract():
     assert p1 == {"a": 1, "l": [1, -0.0]}
     assert p1 != {"a": True, "l": [True, 0.0]}
     assert p1["l"] != [True, 0.0]
+
+
+def test_verify_chain_malformed_registry_fails_closed():
+    # A registry with corrupted internals recorded "malformed
+    # registry" but stayed bound, then crashed on registry.get()
+    # per event instead of returning a failed ChainReport.
+    from world.actors import ActorRegistry
+    from world.signed_events import SignedEvent, verify_chain
+
+    event = SignedEvent(
+        actor_id="alice", event_type="note", payload={"a": 1},
+        prev_hash="0" * 64, timestamp="2027-01-01T00:00:00Z",
+        signature_hex="00",
+    )
+    for corrupt in (None, "junk", {"alice": 123}):
+        registry = ActorRegistry()
+        registry._actors = corrupt
+        report = verify_chain([event], registry)
+        assert not report.ok
+        assert any("malformed registry" in f
+                   for f in report.failures), report.failures
+    registry = ActorRegistry()
+    registry._lock = object()
+    report = verify_chain([event], registry)
+    assert not report.ok
