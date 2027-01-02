@@ -2360,6 +2360,25 @@ class World:
         latest = cx.execute(
             "SELECT seq, hash FROM versions ORDER BY seq DESC LIMIT 1"
         ).fetchone()
+        if latest is not None:
+            first = cx.execute(
+                "SELECT prev_hash FROM versions ORDER BY seq ASC LIMIT 1"
+            ).fetchone()
+            if first is not None and first["prev_hash"] != _genesis_prev_hash(
+                self._name
+            ):
+                # Genesis binds the world name: a renamed or
+                # hardlinked DB opened under a new name fails
+                # verify there, and appending deepens a fork
+                # nobody can audit under that name. Reads and
+                # verify stay available for inspection; rename
+                # via export/import instead.
+                raise ValueError(
+                    f"world {self._name!r} chain genesis does not "
+                    "match this name (renamed or hardlinked "
+                    "database?); refusing to append -- use "
+                    "export/import to rename a world"
+                )
         # A tampered tip hash (BLOB, non-hex) crashed the row hash
         # with a raw AttributeError; refuse cleanly instead of
         # extending a chain whose tip cannot even be named. A tip

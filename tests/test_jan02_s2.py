@@ -80,3 +80,22 @@ def test_handoff_by_name_read_does_not_create_world(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="note"):
         save_state("new-world", AgentState("o"), note="x" * 10001)
     assert not (tmp_path / "new-world.db").exists()
+
+
+def test_renamed_world_db_refuses_writes(tmp_path):
+    # A copied/renamed DB opened under a new name accepted writes
+    # onto a chain that fails verify under that name.
+    import shutil
+
+    from world.core import World
+
+    w = World("orig", dir=tmp_path)
+    w.update({"a": 1})
+    shutil.copy(tmp_path / "orig.db", tmp_path / "renamed.db")
+    r = World("renamed", dir=tmp_path)
+    assert r.state() == {"a": 1}
+    assert r.verify() is False
+    with pytest.raises(ValueError, match="genesis|renamed|export"):
+        r.update({"a": 2})
+    # Original still writable.
+    assert w.update({"a": 2}) == 2
