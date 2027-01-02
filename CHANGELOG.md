@@ -7,6 +7,13 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Builder session 4, 2027-01-01 (suite 2953 to 2985): bitemporal
+  memory scheduled/historical writes no longer erase the current
+  belief and planted supersession breaks ledger verification;
+  kernel retries count against cost and wall-clock caps;
+  blank-glyph identities rejected; ledger hash delimiter refused
+  in entity ids/actions; `python -m world`; history rows carry
+  hash. Every fix test-first.
 - Builder sessions 2026-12-30 to 2027-01-01 (kernel layer landed:
   routing, contracts, bitemporal memory, free local ONNX stack,
   end-to-end loop; then three hardening sessions, suite 2620 to
