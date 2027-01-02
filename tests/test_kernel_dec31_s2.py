@@ -609,13 +609,14 @@ def test_free_executors_from_env_misconfiguration_is_named():
     with pytest.raises(ValueError, match="no endpoint"):
         free_executors_from_env({"WORLD_FREE_API_KEY": "k"})
     assert free_executors_from_env({}) == {}
-    # Provider key beside a manual endpoint is used, not ignored.
+    # Provider key beside a manual endpoint is NOT inherited:
+    # it would leak to that endpoint (Jan 2 session 1).
     executors = free_executors_from_env({
         "WORLD_FREE_BASE_URL": "https://example.com/v1",
         "GEMINI_API_KEY": "gk",
         "WORLD_MODEL_SMALL": "m",
     })
-    assert executors["free-small"]._api_key == "gk"
+    assert executors["free-small"]._api_key is None
     # OLLAMA_HOST with a path is a full base URL, used as given.
     executors = free_executors_from_env(
         {"OLLAMA_HOST": "localhost:11434/custom"}

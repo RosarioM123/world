@@ -85,14 +85,14 @@ def test_current_agrees_with_belief_at_and_beliefs_dedupe():
     from world.memory import MemoryStore
 
     recs = [
-        dict(id=1, subject="d", predicate="city",
-             object="NewerRecorded", text="d newer", valid_from=0,
-             valid_to=None, recorded_at=90, superseded_at=None,
-             supersedes_id=None),
-        dict(id=2, subject="d", predicate="city",
-             object="OlderRecorded", text="d older", valid_from=10,
-             valid_to=None, recorded_at=10, superseded_at=None,
-             supersedes_id=None),
+        {"id": 1, "subject": "d", "predicate": "city",
+             "object": "NewerRecorded", "text": "d newer", "valid_from": 0,
+             "valid_to": None, "recorded_at": 90, "superseded_at": None,
+             "supersedes_id": None},
+        {"id": 2, "subject": "d", "predicate": "city",
+             "object": "OlderRecorded", "text": "d older", "valid_from": 10,
+             "valid_to": None, "recorded_at": 10, "superseded_at": None,
+             "supersedes_id": None},
     ]
     m = MemoryStore(now_fn=lambda: 100.0)
     m.import_facts(recs)
