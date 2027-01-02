@@ -333,11 +333,16 @@ class Router:
         rows: list[dict[str, object]] = []
         for tier in self.tiers:
             if tier.name in rejected:
+                raw_cost = tier.estimate_cost(
+                    task.est_input_tokens, task.est_output_tokens
+                )
                 rows.append({
                     "tier": tier.name,
                     "eligible": False,
-                    "est_cost": tier.estimate_cost(
-                        task.est_input_tokens, task.est_output_tokens
+                    # An overflowed tier's cost is inf; emitting it
+                    # makes the row non-JSON (bare Infinity).
+                    "est_cost": (
+                        raw_cost if math.isfinite(raw_cost) else None
                     ),
                     "est_latency_ms": tier.p50_latency_ms,
                     "capability": tier.capability,

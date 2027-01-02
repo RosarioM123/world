@@ -232,3 +232,27 @@ def test_task_profile_rejects_implausible_token_estimates():
     with pytest.raises(ValueError):
         TaskProfile(est_output_tokens=10**15 + 1)
     TaskProfile(est_input_tokens=10**15)  # boundary still allowed
+
+
+def test_router_explain_never_emits_infinite_cost():
+    # route() rejects overflowed tiers, but explain() recomputed
+    # their cost and leaked inf, which json.dumps renders as the
+    # invalid bare token Infinity.
+    import json
+    import math
+
+    from world.routing import ModelTier, Router, TaskProfile
+
+    router = Router((
+        ModelTier("pricey", 1e308, 0, 100, 50),
+        ModelTier("cheap", 1, 1, 100, 50),
+    ))
+    rows = router.explain(
+        TaskProfile(est_input_tokens=2000, est_output_tokens=0)
+    )
+    for row in rows:
+        cost = row["est_cost"]
+        assert cost is None or math.isfinite(cost), row
+    json.dumps(rows, allow_nan=False)
+    assert rows[0]["eligible"] is False
+    assert rows[0]["est_cost"] is None
