@@ -155,6 +155,9 @@ def content_hash_for(content: str | bytes) -> str:
 
 def _require_content_hash(value: Any, field_name: str) -> str:
     _require_str_field(value, field_name)
+    # Plain text: a str subclass with __bool__ False skipped the
+    # format check and committed a state load_state rejects.
+    value = str.__str__(value)
     if value and not _SHA256_HEX_RE.fullmatch(value):
         raise ValueError(
             f"{field_name} must be empty or a lowercase SHA-256 hex digest "

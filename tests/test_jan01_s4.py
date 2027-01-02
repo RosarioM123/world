@@ -754,3 +754,26 @@ def test_rebuild_timestamp_index_removes_bogus_rows(tmp_path):
     recorded = client.rebuild_timestamp_index()
     assert recorded >= 1
     assert client.index.resolve("2021-01-01T00:00:00+00:00") is None
+
+
+def test_save_state_rejects_lying_content_hash(tmp_path):
+    # A str subclass with __bool__ False skipped the content_hash
+    # format check: save_state committed a state load_state then
+    # rejected as malformed.
+    import pytest
+
+    from world.core import World
+    from world.handoff import AgentState, Source, save_state
+
+    class FalseStr(str):
+        def __bool__(self):
+            return False
+
+    w = World("handoff", dir=tmp_path)
+    with pytest.raises(ValueError):
+        save_state(w, AgentState(
+            objective="o",
+            sources=[Source(reference="r", id="s1",
+                            content_hash=FalseStr("not-a-hash"))],
+        ))
+    assert w.version == 0
