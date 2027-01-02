@@ -43,7 +43,7 @@ from typing import Any, Protocol
 from .contracts import ContractGate, LockedSpec
 from .core import World
 from .memory import MemoryStore, RecallHit, Reranker
-from .routing import ModelTier, Router, TaskProfile
+from .routing import ModelTier, NoRouteError, Router, TaskProfile
 
 # $0 tiers in the shape of Haiku/Sonnet/Opus: small local or free-tier
 # model, mid free model, strongest free model. Latency/capability are
@@ -801,10 +801,16 @@ class Kernel:
         unlocked spec stays unlocked. Operators can price a run
         (paid tiers included) before committing to it.
         """
+        route_error = None
+        try:
+            eligible = self.router.escalation_ladder(task.profile)
+        except NoRouteError as exc:
+            # A dry run must explain an ineligible task, not raise
+            # the error run() would raise.
+            eligible = ()
+            route_error = str(exc)
         ladder = [
-            tier
-            for tier in self.router.escalation_ladder(task.profile)
-            if tier.name in self.executors
+            tier for tier in eligible if tier.name in self.executors
         ]
         tiers = []
         cumulative = 0.0
@@ -848,7 +854,11 @@ class Kernel:
                 burn = min(burn, affordable_calls * est)
             worst_before = _saturating_total((worst_before, burn))
         warnings = []
-        if not ladder:
+        if route_error is not None:
+            warnings.append(
+                f"no tier satisfies task; run() would raise: {route_error}"
+            )
+        elif not ladder:
             # run() raises in this state; plan must not present an
             # empty ladder as a runnable $0 plan.
             warnings.append(
@@ -940,10 +950,16 @@ class Kernel:
             # _record created, same as the normal path.
             return self._record(run)
 
+        route_error = None
+        try:
+            eligible = self.router.escalation_ladder(task.profile)
+        except NoRouteError as exc:
+            # A dry run must explain an ineligible task, not raise
+            # the error run() would raise.
+            eligible = ()
+            route_error = str(exc)
         ladder = [
-            tier
-            for tier in self.router.escalation_ladder(task.profile)
-            if tier.name in self.executors
+            tier for tier in eligible if tier.name in self.executors
         ]
         if not ladder:
             raise RuntimeError(

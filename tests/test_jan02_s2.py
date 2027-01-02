@@ -252,3 +252,14 @@ def test_plan_within_budget_counts_retry_burn():
     plan = kernel.plan(task)
     assert [t["within_budget"] for t in plan["tiers"]] == [True, False]
     assert plan["tiers"][1]["worst_case_cumulative_est_cost"] > 1.0
+
+
+def test_plan_ineligible_task_returns_warnings_not_raise():
+    from world.routing import ModelTier
+
+    tiers = [ModelTier("cheap", 0.16, 0.16, 100, 50),
+             ModelTier("dear", 0.16, 0.16, 100, 60)]
+    kernel, task = _kernel_with_tiers(tiers, min_capability=99)
+    plan = kernel.plan(task)
+    assert plan["ladder"] == [] and plan["tiers"] == []
+    assert plan["warnings"] and "capability" in plan["warnings"][0]
