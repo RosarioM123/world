@@ -747,6 +747,7 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
 
             max_epoch: dict[str, int] = {}
             expected_prev = GENESIS_PREV_HASH
+            last_good_key: dict[str, str] = {}
             for entry in entries:
                 signed_id = _plain_str(dict.get(entry, "actor_id"))
                 replacement = registry.get(signed_id)
@@ -798,14 +799,24 @@ def save_registry(world: Any, registry: ActorRegistry, *, actor: str) -> int:
                     )
                 chronological = list(replacement.previous_public_key_hexes)
                 chronological.append(replacement.public_key_hex)
+                # Try the last key that verified for this actor
+                # first: oldest-first made every save quadratic
+                # in retired keys x events (pure-Python Ed25519).
+                try_order = list(chronological)
+                cached = last_good_key.get(signed_id)
+                if cached in try_order:
+                    try_order.remove(cached)
+                    try_order.insert(0, cached)
                 verified_with = next(
                     (
                         key
-                        for key in chronological
+                        for key in try_order
                         if verify_event(event, bytes.fromhex(key))
                     ),
                     None,
                 )
+                if verified_with is not None:
+                    last_good_key[signed_id] = verified_with
                 if verified_with is None:
                     raise PermissionDenied(
                         f"replacement registry would erase signed "

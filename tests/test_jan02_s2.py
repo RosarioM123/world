@@ -449,3 +449,44 @@ def test_save_registry_refuses_broken_or_foreign_signed_log(tmp_path):
         _allow_reserved={"signed_events"})
     with pytest.raises(PermissionDenied):
         save_registry(world, registry, actor="alice")
+
+
+def test_save_registry_caches_last_verified_key(tmp_path, monkeypatch):
+    # Every event re-verified oldest-first against every retired
+    # key: quadratic in keys x events with pure-Python Ed25519.
+    from world import World, ed25519
+    from world import signed_events
+    from world.actors import Actor, ActorRegistry, Role, save_registry
+    from world.signed_events import GENESIS_PREV_HASH, sign_event
+
+    sk = bytes(range(32))
+    world = World("w", dir=tmp_path)
+    previous = tuple(
+        ed25519.publickey(bytes([i]) * 32).hex() for i in range(1, 11))
+    registry = ActorRegistry()
+    registry.register(Actor(
+        "alice", roles={Role.CONTRIBUTOR},
+        public_key_hex=ed25519.publickey(sk).hex(),
+        previous_public_key_hexes=previous))
+    events, prev = [], GENESIS_PREV_HASH
+    for n in range(5):
+        e = sign_event(actor_id="alice", secret_key=sk,
+                       event_type="note", payload={"n": n},
+                       prev_hash=prev,
+                       timestamp=f"2027-01-02T00:0{n}:00Z",
+                       world_id=world.world_id)
+        events.append(e.to_dict())
+        prev = e.event_hash
+    world.update({"signed_events": events},
+                 _allow_reserved={"signed_events"})
+    calls = []
+    real_verify = signed_events.verify_event
+
+    def counting(event, key):
+        calls.append(key)
+        return real_verify(event, key)
+
+    monkeypatch.setattr(signed_events, "verify_event", counting)
+    save_registry(world, registry, actor="alice")
+    # First event may scan retired keys; the rest hit the cache.
+    assert len(calls) <= 10 + 5
