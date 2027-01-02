@@ -190,6 +190,29 @@ def _require_str(value: Any, label: str) -> str:
     return value
 
 
+def _require_reason(reason: Any) -> str:
+    """Audit-record reason: bounded and display-safe.
+
+    Bidi/control characters spoof how the record renders, and an
+    unbounded reason bloats every later copy of the record; core
+    caps notes at 10,000 for the same reason. Newlines/tabs stay.
+    """
+    if not isinstance(reason, str):
+        raise TypeError("reason must be a string")
+    reason = str.__str__(reason)
+    _reject_surrogates(reason, "reason")
+    if len(reason) > 10_000:
+        raise ValueError("reason is too long (max 10000)")
+    for char in reason:
+        if char in "\n\t":
+            continue
+        if unicodedata.category(char) in ("Cc", "Cf"):
+            raise ValueError(
+                "reason must not contain control or format characters"
+            )
+    return reason
+
+
 def _is_canonical_identity(value: Any) -> bool:
     """Stored-record form of the _require_str identity policy."""
     if type(value) is not str:
@@ -1480,10 +1503,7 @@ def abort(
     actor = _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.APPROVE)
-    if not isinstance(reason, str):
-        raise TypeError("reason must be a string")
-    reason = str.__str__(reason)
-    _reject_surrogates(reason, "reason")
+    reason = _require_reason(reason)
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
@@ -1519,10 +1539,7 @@ def flag_for_review(
     actor = _require_str(actor, "actor")
     if registry is not None:
         registry.require(actor, Permission.VERIFY)
-    if not isinstance(reason, str):
-        raise TypeError("reason must be a string")
-    reason = str.__str__(reason)
-    _reject_surrogates(reason, "reason")
+    reason = _require_reason(reason)
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:

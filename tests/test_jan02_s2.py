@@ -578,3 +578,17 @@ def test_saga_record_unknown_fields_and_compensators_rejected(tmp_path):
     w.update(doc, _allow_reserved={sagas.SAGA_KEY})
     with pytest.raises(sagas.SagaError, match="malformed"):
         sagas.get_saga(w, "s1")
+
+
+def test_abort_reason_capped_and_display_safe(tmp_path):
+    from world import transactions as tx
+    from world.core import World
+
+    w = World("w", dir=tmp_path)
+    tx.propose(w, "t1", "pay", {}, actor="alice")
+    with pytest.raises(ValueError, match="reason"):
+        tx.abort(w, "t1", actor="alice", reason="ok\u202eEVIL")
+    with pytest.raises(ValueError, match="reason"):
+        tx.abort(w, "t1", actor="alice", reason="x" * 100_001)
+    out = tx.abort(w, "t1", actor="alice", reason="changed mind\nreally")
+    assert out["abort_reason"] == "changed mind\nreally"
