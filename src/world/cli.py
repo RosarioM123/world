@@ -235,10 +235,13 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 
 def cmd_update(args: argparse.Namespace) -> int:
+    # Load the input before opening the world: a missing or
+    # malformed file must not create the (possibly typo'd) world.
+    state = _load_json_file(args.file, max_bytes=args.max_input_bytes)
     w = _world(args)
     try:
         seq = w.update(
-            _load_json_file(args.file, max_bytes=args.max_input_bytes),
+            state,
             actor=args.actor,
             note=args.note or "",
             expected_version=args.expected_version,
@@ -306,7 +309,9 @@ def cmd_read(args: argparse.Namespace) -> int:
 
 
 def cmd_checkpoint(args: argparse.Namespace) -> int:
-    w = _world(args)
+    # Checkpointing a nonexistent world can never succeed;
+    # creating it first only hid the typo.
+    w = _world(args, must_exist=True)
     try:
         seq = w.checkpoint(args.cp_name)
     except ValueError as e:
@@ -317,7 +322,7 @@ def cmd_checkpoint(args: argparse.Namespace) -> int:
 
 
 def cmd_resume(args: argparse.Namespace) -> int:
-    w = _world(args)
+    w = _world(args, must_exist=True)
     try:
         seq = w.resume(
             args.cp_name,

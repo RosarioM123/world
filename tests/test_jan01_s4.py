@@ -573,3 +573,25 @@ def test_server_state_schema_tamper_is_400_not_500(tmp_path):
     r = client.get("/v1/state")
     assert r.status_code == 400, r.text
     assert r.json()["error"] == "bad_request"
+
+
+def test_cli_failed_write_does_not_create_world(tmp_path, capsys):
+    # `world update typo --file missing.json` errored but created
+    # typo.db anyway, hiding the typo from later reads; checkpoint
+    # and resume on a nonexistent world created it too.
+    from world.cli import main
+
+    store = str(tmp_path)
+    assert main(["--dir", store, "update", "typo1",
+                 "--file", str(tmp_path / "nope.json")]) == 1
+    assert not (tmp_path / "typo1.db").exists()
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json")
+    assert main(["--dir", store, "update", "typo2",
+                 "--file", str(bad)]) == 1
+    assert not (tmp_path / "typo2.db").exists()
+    assert main(["--dir", store, "checkpoint", "typo3", "cp1"]) == 1
+    assert not (tmp_path / "typo3.db").exists()
+    assert main(["--dir", store, "resume", "typo4", "cp1"]) == 1
+    assert not (tmp_path / "typo4.db").exists()
+    capsys.readouterr()
