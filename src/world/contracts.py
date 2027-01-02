@@ -35,6 +35,27 @@ def _reject_surrogates(label: str, value: str) -> None:
         ) from None
 
 
+_BLANK_LOOKALIKES = "\u2800\u3164\uffa0"
+
+
+def _canonical_text(value: str) -> str:
+    """NFC with format/control chars dropped, stripped.
+
+    The same visible text must be one identity everywhere in a
+    spec, not only in test names: composed vs decomposed "cafe"
+    was two requirements, and a braille blank was a title.
+    """
+    return "".join(
+        ch
+        for ch in unicodedata.normalize("NFC", _plain_str(value))
+        if unicodedata.category(ch) not in ("Cf", "Cc")
+    ).strip()
+
+
+def _is_blank_lookalike(value: str) -> bool:
+    return not value.strip(_BLANK_LOOKALIKES)
+
+
 def _plain_test(test: TestContract) -> TestContract:
     """Rebuild a plain TestContract from stored fields."""
     fields = vars(test)
@@ -75,15 +96,14 @@ class TestContract:
         # results dict keys differ only by padding.
         # NFC + drop format chars, as tier names do: composed vs
         # decomposed "é" is one visible test, not two.
-        canonical = "".join(
-            ch
-            for ch in unicodedata.normalize("NFC", self.name)
-            if unicodedata.category(ch) not in ("Cf", "Cc")
-        ).strip()
-        if not canonical.strip("\u2800\u3164\uffa0"):
+        canonical = _canonical_text(self.name)
+        if _is_blank_lookalike(canonical):
             raise ValueError("acceptance test name must not be empty")
+        check = _canonical_text(self.check)
+        if _is_blank_lookalike(check):
+            raise ValueError("acceptance test check must not be empty")
         object.__setattr__(self, "name", canonical)
-        object.__setattr__(self, "check", _plain_str(self.check).strip())
+        object.__setattr__(self, "check", check)
 
 
 @dataclass(frozen=True)
@@ -124,18 +144,22 @@ class LockedSpec:
             )
         object.__setattr__(self, "requirements", requirements)
         object.__setattr__(self, "acceptance_tests", tests)
-        object.__setattr__(self, "spec_id", _plain_str(self.spec_id).strip())
-        object.__setattr__(self, "title", _plain_str(self.title).strip())
+        object.__setattr__(self, "spec_id", _canonical_text(self.spec_id))
+        object.__setattr__(self, "title", _canonical_text(self.title))
         object.__setattr__(
             self, "requirements",
-            tuple(_plain_str(req).strip() for req in self.requirements),
+            tuple(_canonical_text(req) for req in self.requirements),
         )
         object.__setattr__(
             self,
             "acceptance_tests",
             tuple(_plain_test(test) for test in self.acceptance_tests),
         )
-        if any(not req.strip() for req in self.requirements):
+        if _is_blank_lookalike(self.spec_id):
+            raise ValueError("spec_id must not be empty")
+        if _is_blank_lookalike(self.title):
+            raise ValueError("spec title must not be empty")
+        if any(_is_blank_lookalike(req) for req in self.requirements):
             raise ValueError("requirements must not be blank")
         for req in self.requirements:
             _reject_surrogates("requirement", req)
