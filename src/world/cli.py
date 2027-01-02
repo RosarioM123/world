@@ -1125,6 +1125,21 @@ def cmd_import(args: argparse.Namespace) -> int:
                         f"malformed export row seq {seq}: {name!r} must "
                         "not contain lone surrogates"
                     ) from None
+        # Actor/note limits core enforces at replay: checking
+        # only stringness here aborted mid-replay with earlier
+        # rows already imported.
+        actor = row.get("actor")
+        if isinstance(actor, str) and (not actor or len(actor) > 200):
+            raise ValueError(
+                f"malformed export row seq {seq}: 'actor' must be "
+                "non-empty and at most 200 chars"
+            )
+        note = row.get("note")
+        if isinstance(note, str) and len(note) > 10_000:
+            raise ValueError(
+                f"malformed export row seq {seq}: 'note' is too "
+                "long (max 10000)"
+            )
         if row.get("status") != "COMMITTED":
             continue
         if "state" not in row:

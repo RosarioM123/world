@@ -520,3 +520,38 @@ def test_decisions_for_source_resolves_source_id_links(tmp_path):
             decisions_for_source(world, "S1")] == ["D1"]
     assert [d["id"] for d in
             decisions_for_source(world, "teardown.pdf")] == ["D1"]
+
+
+def test_cli_import_prevalidates_actor_and_note_length(tmp_path):
+    # Row pre-validation checked actor/note were strings, not
+    # length/emptiness, so a 201-char actor on row 2 aborted
+    # mid-replay with row 1 already imported -- breaking the
+    # import contract that malformed exports abort up front.
+    import json
+
+    from world.cli import main
+    from world.core import World
+
+    def row(seq, actor, state, note=""):
+        return {"seq": seq, "status": "COMMITTED", "actor": actor,
+                "note": note, "timestamp": "2027-01-02T00:00:00Z",
+                "state": state}
+
+    path = tmp_path / "export.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in [
+        row(1, "ok", {"a": 1}),
+        row(2, "x" * 201, {"a": 2}),
+    ]))
+    rc = main(["--dir", str(tmp_path), "import", "tgt",
+               "--file", str(path)])
+    assert rc == 1
+    assert World("tgt", dir=tmp_path).read() == ({}, 0)
+
+    path.write_text("\n".join(json.dumps(r) for r in [
+        row(1, "ok", {"a": 1}),
+        row(2, "ok", {"a": 2}, note="n" * 10001),
+    ]))
+    rc = main(["--dir", str(tmp_path), "import", "tgt2",
+               "--file", str(path)])
+    assert rc == 1
+    assert World("tgt2", dir=tmp_path).read() == ({}, 0)
