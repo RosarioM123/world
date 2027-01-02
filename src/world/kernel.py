@@ -634,6 +634,14 @@ class Kernel:
             )
         if reranker is not None and not callable(reranker):
             raise ValueError("reranker must be callable")
+        # Wiring junk must fail here, not in _record after the
+        # executor has already spent a call.
+        if world is not None and not isinstance(world, World):
+            raise ValueError("world must be a World or None")
+        if router is not None and not isinstance(router, Router):
+            raise ValueError("router must be a Router or None")
+        if gate is not None and not isinstance(gate, ContractGate):
+            raise ValueError("gate must be a ContractGate or None")
         if (
             isinstance(executor_retries, bool)
             or not isinstance(executor_retries, int)

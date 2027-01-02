@@ -317,3 +317,19 @@ def test_kernel_config_huge_ints_are_value_errors(tmp_path):
             base_url="http://localhost:11434/v1", model="m",
             temperature=10**400,
         )
+
+
+def test_kernel_wiring_types_validated_up_front(tmp_path):
+    # Kernel(world="x") constructed fine and crashed in _record
+    # after executor spend; gate/router junk crashed mid-run too.
+    import pytest
+
+    from world.kernel import Kernel
+    from world.memory import MemoryStore
+
+    memory = MemoryStore(tmp_path / "m.db")
+    for kwargs in (
+        {"world": "x"}, {"router": object()}, {"gate": object()},
+    ):
+        with pytest.raises(ValueError):
+            Kernel(memory=memory, executors={}, **kwargs)
