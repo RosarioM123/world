@@ -941,11 +941,34 @@ class SqliteReceiptStore:
             # a closed connection.
             self._require_open()
             self._check_row_metadata()
+            triggers = self._conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type = 'trigger' AND tbl_name = 'receipts'"
+            ).fetchall()
+            if triggers:
+                # Open-time validation cannot see a trigger planted
+                # under a live handle; it deleted/rewrote inserted
+                # receipts while record() returned success.
+                raise ValueError(
+                    "receipts table has triggers "
+                    f"{[t[0] for t in triggers]}; refusing to record"
+                )
             try:
                 self._conn.execute(
                     "INSERT INTO receipts VALUES (?, ?, ?)",
                     (key, body, time.time()),
                 )
+                stored = self._conn.execute(
+                    "SELECT receipt_json FROM receipts "
+                    "WHERE idempotency_key = ?",
+                    (key,),
+                ).fetchone()
+                if stored is None or stored[0] != body:
+                    self._conn.rollback()
+                    raise ValueError(
+                        "stored receipt does not match the recorded "
+                        "receipt; refusing to report success"
+                    )
                 self._conn.commit()
             except sqlite3.IntegrityError:
                 self._conn.rollback()

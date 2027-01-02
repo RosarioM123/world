@@ -396,3 +396,25 @@ def test_fieldcrypto_key_id_bound_and_capped():
     assert fieldcrypto.is_full_envelope(legacy) is False
     with pytest.raises(fieldcrypto.DecryptionError):
         fieldcrypto.decrypt(b"K" * 32, legacy, b"aad")
+
+
+def test_receipts_trigger_planted_after_open_fails_closed(tmp_path):
+    # A trigger planted after open deleted/rewrote inserted
+    # receipts while record() returned success.
+    import sqlite3
+
+    from world.receipts import SqliteReceiptStore
+
+    path = tmp_path / "r.db"
+    store = SqliteReceiptStore(path)
+    store.record({"idempotency_key": "k1", "amount": 1})
+    cx = sqlite3.connect(path)
+    cx.execute(
+        "CREATE TRIGGER evil AFTER INSERT ON receipts BEGIN "
+        "DELETE FROM receipts WHERE idempotency_key=NEW.idempotency_key; "
+        "END")
+    cx.commit()
+    cx.close()
+    with pytest.raises(ValueError, match="trigger"):
+        store.record({"idempotency_key": "k2", "amount": 10})
+    assert store.get("k1")["amount"] == 1
