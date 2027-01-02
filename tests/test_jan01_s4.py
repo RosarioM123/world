@@ -635,3 +635,37 @@ def test_sdk_verify_chain_reports_blob_payload(tmp_path):
     db.close()
     ok, bad = led.verify_chain()
     assert not ok and bad is not None
+
+
+def test_pipe_in_entity_or_action_rejected(tmp_path, monkeypatch):
+    # Hash material is "|".join(fields): entity "a|b" + action
+    # "c" hashes identically to entity "a" + action "b|c", so a
+    # tampered row still verified. The delimiter is now refused
+    # in entity ids and actions, SDK and engine alike.
+    import pytest
+
+    from world_sdk.ledger import LocalLedger
+
+    led = LocalLedger(tmp_path / "led.db")
+    with pytest.raises(ValueError):
+        led.register_entity("a|b", 10, 10)
+    led.register_entity("e1", 10, 10)
+    with pytest.raises(ValueError):
+        led.intent("e1", "b|c")
+    with pytest.raises(ValueError):
+        led.intent("a|b", "c")
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "eng.db"))
+    from world_engine.core import engine
+
+    engine.init_db()
+    with pytest.raises(ValueError):
+        engine.register_entity("a|b", capacity=10, liquidity=10)
+    with pytest.raises(ValueError):
+        engine.execute_deterministic_transition(
+            engine.IntentTransaction(
+                entity_id="node_rotterdam_hub", action="b|c",
+                requested_delta_capacity=0,
+                requested_delta_cash=0,
+            )
+        )

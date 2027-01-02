@@ -297,6 +297,13 @@ def _validate_intent(intent: IntentTransaction) -> None:
         raise ValueError("Invalid intent: entity_id must be a non-empty string.")
     if not isinstance(intent.action, str) or not intent.action.strip():
         raise ValueError("Invalid intent: action must be a non-empty string.")
+    if "|" in intent.entity_id or "|" in intent.action:
+        # Hash material is "|".join(fields): "a|b"+"c" and
+        # "a"+"b|c" hash identically, so a tampered row still
+        # verified. Refuse the delimiter.
+        raise ValueError(
+            "Invalid intent: entity_id and action must not contain '|'."
+        )
     if intent.action.strip() in RESERVED_ACTIONS:
         # Replay dispatches on the action name: a user intent
         # called REGISTER_ENTITY committed, then replay crashed
@@ -567,7 +574,7 @@ def register_entity(
         raise ValueError("Invalid entity: entity_id must be a non-empty string.")
     if len(entity_id) > 64:
         raise ValueError("Invalid entity: entity_id must be at most 64 characters.")
-    if "/" in entity_id or any(
+    if "/" in entity_id or "|" in entity_id or any(
         ord(ch) < 0x20 or ord(ch) == 0x7F for ch in entity_id
     ):
         # Lock/unlock address entities by URL path segment: an id
