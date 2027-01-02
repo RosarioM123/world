@@ -38,13 +38,24 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import unicodedata
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
-from .core import ConflictError, IdempotencyConflictError, World, _deepcopy_state
+from .core import (
+    _DEFAULT_DIRNAME,
+    _DIR_ENV_VAR,
+    _NAME_RE,
+    ConflictError,
+    IdempotencyConflictError,
+    World,
+    _deepcopy_state,
+    _validate_write_metadata,
+)
 from .transactions import live_transactions
 
 __all__ = [
@@ -1523,8 +1534,19 @@ def validate_state(state: AgentState) -> None:
                     c_stack.append(c_nxt.parent_id)
 
 
-def _coerce_world(world: World | str) -> World:
-    return world if isinstance(world, World) else World(world)
+def _coerce_world(world: World | str, *, must_exist: bool = False) -> World:
+    if isinstance(world, World):
+        return world
+    if must_exist and isinstance(world, str) and _NAME_RE.fullmatch(world):
+        # A by-name read must not create the world it was asked to
+        # read: load_state("typo") created typo.db and polluted
+        # listings, the bug CLI read commands already fixed.
+        base = Path(
+            os.environ.get(_DIR_ENV_VAR, str(Path.home() / _DEFAULT_DIRNAME))
+        ).expanduser()
+        if not (base / f"{world}.db").is_file():
+            raise KeyError(f"world {world!r} has no saved handoff state")
+    return World(world)
 
 
 def _require_actor(actor: Any) -> str:
@@ -1570,6 +1592,13 @@ def save_state(
     """
     _require_actor(actor)
     validate_state(state)
+    # Note/expected_version/idempotency_key validated before the
+    # world is coerced, so a refused save by name creates no DB.
+    _validate_write_metadata(
+        actor=actor, note=note,
+        expected_version=expected_version,
+        idempotency_key=idempotency_key,
+    )
     w = _coerce_world(world)
     if expected_version is not None:
         # Caller pinned the version: one attempt, conflict is theirs
@@ -1625,7 +1654,7 @@ def load_state(
 
     Raises KeyError if no handoff state was ever saved.
     """
-    w = _coerce_world(world)
+    w = _coerce_world(world, must_exist=True)
     doc = w.state(version=version, checkpoint=checkpoint)
     try:
         raw = doc[HANDOFF_KEY]
@@ -1880,7 +1909,7 @@ def revision_chain(world: World | str, decision_id: str) -> list[dict[str, Any]]
         )
     if not decision_id:
         raise KeyError("no decision with an empty id has a revision chain")
-    w = _coerce_world(world)
+    w = _coerce_world(world, must_exist=True)
     entries: list[dict[str, Any]] = []
     last_key: tuple[Any, ...] | None = None
     last_entry: dict[str, Any] | None = None
@@ -2641,7 +2670,7 @@ def continuation_packet(
 
     Raises KeyError if no handoff state was ever saved.
     """
-    w = _coerce_world(world)
+    w = _coerce_world(world, must_exist=True)
     if version is not None:
         state = load_state(w, version=version)
         state_version = version

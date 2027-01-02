@@ -64,3 +64,19 @@ def test_handoff_blank_objective_rejected(tmp_path):
             validate_state(AgentState(bad))
     with pytest.raises(ValueError, match="objective"):
         save_state(World("w", dir=tmp_path), AgentState(""))
+
+
+def test_handoff_by_name_read_does_not_create_world(tmp_path, monkeypatch):
+    # load_state("typo") created typo.db, the bug CLI reads fixed.
+    from world.handoff import AgentState, continuation_packet, load_state, save_state
+
+    monkeypatch.setenv("WORLD_DIR", str(tmp_path))
+    with pytest.raises(KeyError):
+        load_state("typo-world")
+    assert not (tmp_path / "typo-world.db").exists()
+    with pytest.raises(KeyError):
+        continuation_packet("typo2")
+    assert not (tmp_path / "typo2.db").exists()
+    with pytest.raises(ValueError, match="note"):
+        save_state("new-world", AgentState("o"), note="x" * 10001)
+    assert not (tmp_path / "new-world.db").exists()
