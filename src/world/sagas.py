@@ -784,12 +784,19 @@ def _compensation_records(
             continue
         if record.get("kind") != compensation.get("kind"):
             continue
-        if record.get("actor") not in _compensator_actors(saga):
+        actor = record.get("actor")
+        if (
+            isinstance(actor, str)
+            and actor
+            and actor not in _compensator_actors(saga)
+        ):
             # A compensation counts only from the saga actor or
             # an actor recorded by begin_compensation. Anyone
             # else's exact copy is a plant/squat: counting it let
             # a planted compensation open rollback of a completed
-            # saga and read as compensated on a failed one.
+            # saga and read as compensated on a failed one. A
+            # record with no usable actor is malformed, not a
+            # squat: it falls through to validation and raises.
             continue
         payload = record.get("payload")
         # Payload minus markers must equal the declared payload:
@@ -1365,13 +1372,18 @@ def begin_compensation(
                 # for this step, it is already begun, not an
                 # error. A valid but aborted one is retried under
                 # a fresh id; an unrelated squat is a SagaError.
+                # Fresh saga: a concurrent winner may have
+                # recorded itself as compensator after our
+                # snapshot; its compensation is already begun,
+                # not a collision.
+                fresh_saga = get_saga(w, saga_id)
                 existing = [
                     record
                     for record in _compensation_records(
                         w,
-                        saga,
+                        fresh_saga,
                         steps_by_id[entry["for_tx_id"]],
-                        _step_tx_ids(saga),
+                        _step_tx_ids(fresh_saga),
                     )
                     if record.get("tx_id") == compensation_tx_id
                 ]
@@ -1429,9 +1441,12 @@ def begin_compensation(
     # Set the flag also when compensation transactions already
     # exist (crash after proposing, before the flag write): a
     # second begin proposes nothing, but the flag must still land.
+    fresh_saga = get_saga(w, saga_id)
     has_activity = any(
-        _compensation_records(w, saga, step, _step_tx_ids(saga))
-        for step in saga["steps"]
+        _compensation_records(
+            w, fresh_saga, step, _step_tx_ids(fresh_saga)
+        )
+        for step in fresh_saga["steps"]
     )
     if created or has_activity:
         key_override = None

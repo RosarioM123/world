@@ -143,7 +143,7 @@ class SagaMachine(RuleBasedStateMachine):
         comp_ids = []
         for step in saga["steps"]:
             for record in sagas._compensation_records(
-                self.world, "sg", step, sagas._step_tx_ids(saga)
+                self.world, saga, step, sagas._step_tx_ids(saga)
             ):
                 comp_ids.append(record["tx_id"])
         for comp_id in sorted(comp_ids):
@@ -156,7 +156,7 @@ class SagaMachine(RuleBasedStateMachine):
         for step in saga["steps"]:
             record = records[step["tx_id"]]
             comps = sagas._compensation_records(
-                self.world, "sg", step, sagas._step_tx_ids(saga)
+                self.world, saga, step, sagas._step_tx_ids(saga)
             )
             live = sum(
                 1
@@ -187,7 +187,7 @@ class SagaMachine(RuleBasedStateMachine):
                     aborted_c=sum(1 for c in comps if c["status"] == tx.ABORTED),
                     squat=bool(
                         sagas._squatted_compensations(
-                            self.world, "sg", step, sagas._step_tx_ids(saga)
+                            self.world, saga, step, sagas._step_tx_ids(saga)
                         )
                     ),
                 )
