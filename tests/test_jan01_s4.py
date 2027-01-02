@@ -595,3 +595,25 @@ def test_cli_failed_write_does_not_create_world(tmp_path, capsys):
     assert main(["--dir", store, "resume", "typo4", "cp1"]) == 1
     assert not (tmp_path / "typo4.db").exists()
     capsys.readouterr()
+
+
+def test_import_long_note_round_trips(tmp_path, capsys):
+    # Import prefixed notes with "imported seq N: ", pushing a
+    # legal 9990-char note over the 10000 cap mid-replay; the
+    # partial import then failed identically forever.
+    from world.cli import main
+    from world.core import World
+
+    src = World("src", dir=tmp_path)
+    src.update({"a": 1})
+    src.update({"a": 2}, note="n" * 9990)
+    export = tmp_path / "out.jsonl"
+    assert main(["--dir", str(tmp_path), "export", "src",
+                 "--file", str(export)]) == 0
+    assert main(["--dir", str(tmp_path), "import", "dst",
+                 "--file", str(export)]) == 0
+    dst = World("dst", dir=tmp_path)
+    assert dst.read() == ({"a": 2}, 2)
+    notes = [h["note"] for h in dst.history()]
+    assert "n" * 9990 in notes[1]
+    capsys.readouterr()

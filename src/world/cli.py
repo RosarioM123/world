@@ -1412,7 +1412,11 @@ def cmd_import(args: argparse.Namespace) -> int:
             continue
         note = f"imported seq {row.get('seq')}"
         if row.get("note"):
-            note += f": {row['note']}"
+            prefixed = f"{note}: {row['note']}"
+            # The prefix must not push a legal note over the
+            # 10000-char cap mid-replay (partial import, stuck
+            # forever): keep the full original note instead.
+            note = prefixed if len(prefixed) <= 10_000 else row["note"]
         try:
             # Operator import replays an exported ledger verbatim,
             # reserved trust-root sections included; this is the
