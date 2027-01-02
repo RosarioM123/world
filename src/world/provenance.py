@@ -532,7 +532,7 @@ def _support_status(state: AgentState, decision: Decision) -> tuple[str, str]:
     # Evidence citing a Source that is not in state is a
     # provenance gap symmetric with missing evidence: it read as
     # fully supported everywhere before.
-    source_ids = {src.id for src in state.sources if src.id}
+    source_ids = set(_by_unique_id(state.sources, "source"))
     dangling = sorted(
         {
             evidence_by_id[eid].source_id
@@ -956,6 +956,7 @@ def decisions_for_source(
     _by_unique_id(state.evidence, "evidence")
     _by_unique_id(state.claims, "claim")
     _by_unique_id(state.decisions, "decision")
+    _by_unique_id(state.sources, "source")
     # Evidence also links first-class via source_id -> Source.id;
     # matching only the free-text source made modern evidence
     # invisible by both id and reference (impact_of_source

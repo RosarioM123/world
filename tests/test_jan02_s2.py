@@ -296,3 +296,22 @@ def test_empty_cache_dir_rejected_everywhere():
             ensure_model_files(EMBEDDER_SPEC, bad)  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="cache_dir"):
             OnnxEmbedder(cache_dir=bad)  # type: ignore[arg-type]
+
+
+def test_decisions_for_source_rejects_duplicate_source_id(tmp_path):
+    # Duplicate source ids made attribution flip on list order,
+    # like duplicate evidence/claim/decision ids already rejected.
+    from world.core import World
+    from world.handoff import AgentState, Decision, Evidence, Source
+    from world.provenance import decisions_for_source
+
+    state = AgentState(
+        "o",
+        decisions=[Decision("d", id="D1", evidence_ids=["E1"])],
+        evidence=[Evidence("c", id="E1", source_id="S1")],
+        sources=[Source("ref-a", id="S1"), Source("ref-b", id="S1")],
+    )
+    w = World("w", dir=tmp_path)
+    w.update({"handoff": state.to_dict()})
+    with pytest.raises(ValueError, match="duplicate source id"):
+        decisions_for_source(w, "ref-b")
