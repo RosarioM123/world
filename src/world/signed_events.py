@@ -278,6 +278,23 @@ class _FrozenDict(dict):
     # Immutable, so hashable by canonical content; copy and
     # pickle rebuild through _freeze instead of mutating a
     # sealed container, which deepcopy/pickle otherwise try.
+    def __eq__(self, other: object) -> bool:
+        # Canonical-bytes equality, matching __hash__: dict.__eq__
+        # conflated 1, True, and 1.0 while the hash distinguished
+        # them, so equal payloads coexisted in a set.
+        if not isinstance(other, dict):
+            return NotImplemented
+        try:
+            return _json_bytes(self) == _json_bytes(other)
+        except (TypeError, ValueError, RecursionError):
+            return False
+
+    def __ne__(self, other: object) -> bool:
+        # dict/list __ne__ is a separate slot that would keep
+        # using the conflating C comparison.
+        eq = self.__eq__(other)
+        return NotImplemented if eq is NotImplemented else not eq
+
     def __hash__(self) -> int:  # type: ignore[override]
         return hash(_json_bytes(self))
 
@@ -317,6 +334,20 @@ class _FrozenList(list):
     remove = _refuse
     reverse = _refuse
     sort = _refuse
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, list):
+            return NotImplemented
+        try:
+            return _json_bytes(self) == _json_bytes(other)
+        except (TypeError, ValueError, RecursionError):
+            return False
+
+    def __ne__(self, other: object) -> bool:
+        # dict/list __ne__ is a separate slot that would keep
+        # using the conflating C comparison.
+        eq = self.__eq__(other)
+        return NotImplemented if eq is NotImplemented else not eq
 
     def __hash__(self) -> int:  # type: ignore[override]
         return hash(_json_bytes(self))

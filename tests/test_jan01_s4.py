@@ -426,3 +426,29 @@ def test_sqlite_receipt_store_rejects_memory_and_blank_paths(
     store.close()
     assert (tmp_path / "receipts.db").exists()
     assert not (tmp_path / "~").exists()
+
+
+def test_frozen_payload_hash_eq_contract():
+    # Payload hash used canonical JSON (1 != True != 1.0) but eq
+    # was dict.__eq__ (1 == True), so equal payloads coexisted in
+    # a set and missed in dict lookups.
+    from world.signed_events import SignedEvent
+
+    def event(payload):
+        return SignedEvent(
+            actor_id="alice", event_type="note", payload=payload,
+            prev_hash="0" * 64, timestamp="2027-01-01T00:00:00Z",
+            signature_hex="00",
+        )
+
+    p1 = event({"a": 1, "l": [1, -0.0]}).payload
+    p2 = event({"a": True, "l": [True, 0.0]}).payload
+    assert p1 != p2
+    assert len({p1, p2}) == 2
+    p3 = event({"a": 1, "l": [1, -0.0]}).payload
+    assert p1 == p3 and hash(p1) == hash(p3)
+    assert {p1: "x"}[p3] == "x"
+    # Plain-dict comparison still works for identical content.
+    assert p1 == {"a": 1, "l": [1, -0.0]}
+    assert p1 != {"a": True, "l": [True, 0.0]}
+    assert p1["l"] != [True, 0.0]
