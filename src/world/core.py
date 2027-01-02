@@ -358,6 +358,64 @@ def _require_string_keys(state: dict[str, Any]) -> None:
             )
 
 
+# Expanded-node budget for one state document. A shared DAG
+# ({"a": x, "b": x} nested) has few distinct objects but expands
+# exponentially in JSON; without a budget 25 dicts became an
+# unbounded CPU/memory/DB blowup. 1M nodes is far above the
+# server's 1 MiB body cap and any hand-written state.
+_MAX_EXPANDED_NODES = 1_000_000
+
+
+def _check_expanded_budget(state: dict[str, Any]) -> None:
+    """Reject states whose JSON expansion exceeds the node budget.
+
+    Counts expanded occurrences with per-object memoization, so a
+    shared subtree is measured once but charged at every use.
+    Cycles raise the same clean ValueError json.dumps would.
+    """
+    memo: dict[int, int] = {}
+    # (node, expanded?) post-order stack; in_path detects cycles.
+    stack: list[tuple[Any, bool]] = [(state, False)]
+    in_path: set[int] = set()
+    while stack:
+        node, expanded = stack.pop()
+        if not isinstance(node, (dict, list)):
+            continue
+        node_id = id(node)
+        if node_id in memo:
+            continue
+        if not expanded:
+            if node_id in in_path:
+                raise ValueError(
+                    "state is not JSON-serializable: circular reference"
+                )
+            in_path.add(node_id)
+            stack.append((node, True))
+            children = (
+                node.values() if isinstance(node, dict) else node
+            )
+            for child in children:
+                if isinstance(child, (dict, list)):
+                    stack.append((child, False))
+            continue
+        in_path.discard(node_id)
+        total = 1
+        children = node.values() if isinstance(node, dict) else node
+        for child in children:
+            total += (
+                memo[id(child)]
+                if isinstance(child, (dict, list))
+                else 1
+            )
+            if total > _MAX_EXPANDED_NODES:
+                raise ValueError(
+                    "state expanded size exceeds budget of "
+                    f"{_MAX_EXPANDED_NODES} JSON nodes "
+                    "(shared substructures count at every use)"
+                )
+        memo[node_id] = total
+
+
 def _canonical(state: dict[str, Any]) -> str:
     """Canonical JSON text for a state: sorted keys, no whitespace.
 
@@ -370,6 +428,7 @@ def _canonical(state: dict[str, Any]) -> str:
     :func:`_require_string_keys`); they are never coerced.
     """
     _require_string_keys(state)
+    _check_expanded_budget(state)
     try:
         return json.dumps(
             state,

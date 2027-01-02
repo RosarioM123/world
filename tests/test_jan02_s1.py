@@ -387,3 +387,25 @@ def test_sidecar_search_rejects_stored_nan_vector(tmp_path):
     conn.close()
     with pytest.raises(ValueError, match="corrupt embedding"):
         sidecar.search([1.0, 0.0], k=2)
+
+
+def test_shared_dag_expansion_is_budgeted(tmp_path):
+    # 25 distinct dicts nested as {"a": x, "b": x} expand to
+    # millions of JSON nodes; update() had no expanded-size
+    # budget, so a tiny object graph became an unbounded
+    # CPU/memory/DB blowup.
+    import pytest
+
+    from world.core import World
+
+    x = {"v": 1}
+    for _ in range(24):
+        x = {"a": x, "b": x}
+    world = World("dag", dir=tmp_path)
+    with pytest.raises(ValueError, match="expanded|too large|budget"):
+        world.update({"root": x})
+    assert world.read() == ({}, 0)
+    # Ordinary sharing still works.
+    shared = {"v": 1}
+    world.update({"a": shared, "b": shared})
+    assert world.state() == {"a": {"v": 1}, "b": {"v": 1}}
