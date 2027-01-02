@@ -525,3 +525,17 @@ def test_update_many_idempotency_key_cap_matches_update(tmp_path):
     assert w.version == 0
     assert w.update_many([{"a": 1}],
                          idempotency_keys=["k" * 200]) == [1]
+
+
+def test_state_version_zero_is_genesis_document(tmp_path):
+    # read() on an empty world returns ({}, 0) and
+    # expected_version=0 works, but feeding 0 back into
+    # state(version=0) raised KeyError.
+    from world.core import World
+
+    w = World("genesis", dir=tmp_path)
+    assert w.read() == ({}, 0)
+    assert w.state(version=0) == {}
+    w.update({"a": 1})
+    assert w.state(version=0) == {}
+    assert w.state(version=1) == {"a": 1}

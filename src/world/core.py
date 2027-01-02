@@ -1762,6 +1762,11 @@ class World:
             version = _require_lookup_seq(version, "version")
         if checkpoint is not None:
             return self._checkpoint_state(checkpoint)[0]
+        if version == 0:
+            # Genesis: read() reports version 0 for an empty
+            # world, so state(version=0) must answer the empty
+            # document instead of KeyError.
+            return {}
         with closing(self._connect()) as cx:
             if version is None:
                 row = self._latest_committed(cx)
