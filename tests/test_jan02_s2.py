@@ -522,3 +522,25 @@ def test_signed_event_identity_cached(monkeypatch):
                        prev_hash=GENESIS_PREV_HASH,
                        timestamp="2027-01-02T00:00:00Z")
     assert ev != fresh
+
+
+def test_registry_approver_must_be_the_caller(tmp_path):
+    # With a registry, naming another approver attested approval
+    # by someone who never acted.
+    from world import transactions as tx
+    from world.actors import Actor, ActorRegistry, Role
+    from world.core import World
+
+    registry = ActorRegistry()
+    registry.register(Actor("proposer", roles={Role.CONTRIBUTOR}))
+    registry.register(Actor("carol", roles={Role.APPROVER}))
+    registry.register(Actor("dave", roles={Role.APPROVER}))
+    w = World("w", dir=tmp_path)
+    tx.propose(w, "t1", "pay", {"requires_approval": True},
+               actor="proposer", registry=registry)
+    with pytest.raises(tx.TransactionError, match="approver"):
+        tx.authorize(w, "t1", actor="carol", approver="dave",
+                     registry=registry)
+    out = tx.authorize(w, "t1", actor="carol", approver="carol",
+                       registry=registry)
+    assert out["approver"] == "carol"

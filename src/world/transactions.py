@@ -1057,6 +1057,14 @@ def authorize(
         registry.require(actor, Permission.APPROVE)
         if approver is not None and approver != actor:
             registry.require(approver, Permission.APPROVE)
+            # With a registry the caller is the gated identity, so
+            # naming a different approver attests approval by
+            # someone who never acted. Without a registry the
+            # approver stays a recorded claim, as documented.
+            raise TransactionError(
+                "approver must be the authorizing actor when a "
+                "registry is supplied"
+            )
     w = _coerce_world(world)
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
