@@ -38,3 +38,16 @@ def test_spec_text_canonicalized_and_blank_lookalikes_rejected():
                       (TestContract("a", "x"),))
     assert spec.title == "café title"
     assert spec.requirements == ("café req",)
+
+
+def test_handoff_ids_reject_format_chars_and_non_nfc():
+    # Padded ids were rejected as second identities, but Cf and
+    # decomposed variants read as the same id and passed.
+    from world.handoff import AgentState, Decision, validate_state
+
+    with pytest.raises(ValueError, match="id"):
+        validate_state(AgentState("o", decisions=[
+            Decision("x", id="a"), Decision("y", id="a\u200b")]))
+    with pytest.raises(ValueError, match="id"):
+        validate_state(AgentState("o", decisions=[
+            Decision("x", id="café"), Decision("y", id="cafe\u0301")]))

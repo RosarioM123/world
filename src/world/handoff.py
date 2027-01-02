@@ -39,6 +39,7 @@ import hashlib
 import json
 import math
 import re
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
@@ -1079,6 +1080,20 @@ def validate_state(state: AgentState) -> None:
                 raise ValueError(
                     f"{section} id {item_id!r} has surrounding "
                     "whitespace"
+                )
+            if item_id and (
+                unicodedata.normalize("NFC", item_id) != item_id
+                or any(
+                    unicodedata.category(ch) in ("Cf", "Cc")
+                    for ch in item_id
+                )
+            ):
+                # Cf/decomposed variants are the same second
+                # identity as padding: they read as the plain id
+                # while bypassing duplicate-id guards.
+                raise ValueError(
+                    f"{section} id {item_id!r} is not in canonical "
+                    "form (format/control characters or non-NFC)"
                 )
     decision_ids: set[str] = set()
     for d in state.decisions:
