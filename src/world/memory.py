@@ -623,23 +623,32 @@ class MemoryStore:
         now = self._now()
         _require_finite_time("now", now)
         with self._conn:
+            # Only rows valid now are the current belief. A
+            # scheduled or historical row recorded beside it is
+            # not withdrawn, and must not be reported as the
+            # retracted fact just because it has the latest id.
             row = self._conn.execute(
                 "SELECT id FROM facts WHERE subject=? AND predicate=?"
-                " AND superseded_at IS NULL ORDER BY id DESC LIMIT 1",
-                (subject, predicate),
+                " AND superseded_at IS NULL"
+                " AND valid_from <= ?"
+                " AND (valid_to IS NULL OR valid_to > ?)"
+                " ORDER BY recorded_at DESC, id DESC LIMIT 1",
+                (subject, predicate, now, now),
             ).fetchone()
             if row is None:
                 return None
             fact_id = int(row["id"])
-            # Withdraw every current row, mirroring remember(): a
-            # second current row (concurrent writer, restored
-            # backup) otherwise resurrects as the belief the moment
-            # the latest row is retracted.
+            # Withdraw every currently-valid row, mirroring
+            # remember(): a second current row (concurrent writer,
+            # restored backup) otherwise resurrects as the belief
+            # the moment the latest row is retracted.
             self._conn.execute(
                 "UPDATE facts SET superseded_at=?"
                 " WHERE subject=? AND predicate=?"
-                " AND superseded_at IS NULL",
-                (now, subject, predicate),
+                " AND superseded_at IS NULL"
+                " AND valid_from <= ?"
+                " AND (valid_to IS NULL OR valid_to > ?)",
+                (now, subject, predicate, now, now),
             )
             self._append_ledger(
                 "retract",

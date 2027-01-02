@@ -24,3 +24,27 @@ def test_bounded_current_write_keeps_scheduled_fact():
                         as_of_recorded=0)
     assert later is not None and later.object == "Tokyo"
     assert m.verify_ledger()
+
+
+def test_retract_only_withdraws_currently_valid_belief():
+    # retract() stamped every unsuperseded row and returned the
+    # latest id, so retracting the current belief also destroyed a
+    # scheduled future fact and reported it as the retracted one.
+    from world.memory import MemoryStore
+
+    now = [0.0]
+    m = MemoryStore(now_fn=lambda: now[0])
+    m.remember("bob", "city", "Paris", "Bob in Paris", valid_from=0)
+    m.remember("bob", "city", "Tokyo", "Bob in Tokyo later",
+               valid_from=100, valid_to=200)
+    gone = m.retract("bob", "city")
+    assert gone is not None and gone.object == "Paris"
+    by_object = {f.object: f for f in m.history("bob", "city")}
+    assert by_object["Tokyo"].superseded_at is None
+    assert m.current("bob", "city") is None
+    # Nothing currently valid left: a second retract is a no-op
+    # and still leaves the scheduled fact alone.
+    assert m.retract("bob", "city") is None
+    by_object = {f.object: f for f in m.history("bob", "city")}
+    assert by_object["Tokyo"].superseded_at is None
+    assert m.verify_ledger()
