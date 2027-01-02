@@ -695,3 +695,42 @@ def test_bodyless_route_rejects_chunked_body(tmp_path, monkeypatch):
             headers={"Content-Type": "application/json"},
         )
         assert r.status_code == 400, r.text
+
+
+def test_embedding_sidecar_concurrent_add_keeps_one_dim(tmp_path):
+    # add() checked the sidecar dim on one connection and
+    # inserted on another with no transaction: two racing adds
+    # of different dims both succeeded and search then raised
+    # "corrupt embedding" forever.
+    import threading
+
+    from world_sdk.index import EmbeddingSidecar
+
+    for trial in range(10):
+        sidecar = EmbeddingSidecar(tmp_path / f"idx{trial}.db")
+        barrier = threading.Barrier(2)
+        errors: list[Exception] = []
+
+        def add(height, vec, barrier=barrier, sidecar=sidecar,
+                errors=errors):
+            barrier.wait()
+            try:
+                sidecar.add(height, vec)
+            except ValueError as exc:
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=add, args=(1, [1.0, 0.0])),
+            threading.Thread(
+                target=add, args=(2, [1.0, 0.0, 0.0])
+            ),
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert len(errors) == 1, f"trial {trial}: {errors}"
+        dim = sidecar._dim()
+        assert dim in (2, 3)
+        # Searchable with the winning dim, not corrupt.
+        assert sidecar.search([1.0] * dim)

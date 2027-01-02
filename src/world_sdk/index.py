@@ -173,19 +173,31 @@ class EmbeddingSidecar:
         if not 1 <= block_height <= 2**63 - 1:
             raise ValueError("block_height must be >= 1.")
         vec = _as_vector(vector, "vector")
-        existing_dim = self._dim()
-        if existing_dim is not None and len(vec) != existing_dim:
-            raise ValueError(
-                f"Dimension mismatch: sidecar holds dim {existing_dim}, "
-                f"got dim {len(vec)}."
-            )
         with closing(self._connect()) as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO embeddings "
-                "(block_height, dim, vector) VALUES (?, ?, ?)",
-                (block_height, len(vec), _pack(vec)),
-            )
-            conn.commit()
+            # Dim check and insert in one write transaction:
+            # checking on a separate connection let two racing
+            # adds of different dims both land, corrupting the
+            # sidecar for every later search.
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT dim FROM embeddings LIMIT 1"
+                ).fetchone()
+                existing_dim = int(row[0]) if row else None
+                if existing_dim is not None and len(vec) != existing_dim:
+                    raise ValueError(
+                        f"Dimension mismatch: sidecar holds dim "
+                        f"{existing_dim}, got dim {len(vec)}."
+                    )
+                conn.execute(
+                    "INSERT OR REPLACE INTO embeddings "
+                    "(block_height, dim, vector) VALUES (?, ?, ?)",
+                    (block_height, len(vec), _pack(vec)),
+                )
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
 
     def search(
         self, query_vector: Sequence[Any], k: int = 5
