@@ -124,3 +124,19 @@ def test_memory_surrogates_raise_named_value_error():
             m.remember(**kwargs)
     with pytest.raises(ValueError, match="surrogates"):
         m.current("bad\ud800", "p")
+
+
+def test_bounded_write_keeps_future_belief_resuming_after_bound():
+    # Future open-ended belief starting inside a bounded write's
+    # window was stamped superseded, leaving a gap after valid_to.
+    from world.memory import MemoryStore
+
+    now = [1000.0]
+    m = MemoryStore(now_fn=lambda: now[0])
+    m.remember("a", "p", "future", "future fact", valid_from=2000)
+    m.remember("a", "p", "bounded", "bounded fact",
+               valid_from=1000, valid_to=2500)
+    now[0] = 2600.0
+    cur = m.current("a", "p")
+    assert cur is not None and cur.object == "future"
+    assert m.verify_ledger()
