@@ -12,6 +12,7 @@ helpers apply to every matching leaf in the document.
 from __future__ import annotations
 
 import math
+import unicodedata
 from collections.abc import Iterator
 from typing import Any
 
@@ -669,6 +670,23 @@ def respect_locks(lock_key: str = "_locks") -> Invariant:
                 raise InvariantViolation(
                     f"respect_locks: lock patterns must be nonempty "
                     f"strings, got {pattern!r:.80}"
+                )
+            try:
+                pattern.encode("utf-8")
+            except UnicodeEncodeError:
+                raise InvariantViolation(
+                    "respect_locks: lock pattern must not contain "
+                    "lone surrogates"
+                ) from None
+            if pattern != pattern.strip() or any(
+                unicodedata.category(ch) in ("Cf", "Cc")
+                for ch in pattern
+            ):
+                # A pattern that can never name the stored key it
+                # looks like silently disarms the lock.
+                raise InvariantViolation(
+                    f"respect_locks: lock pattern {pattern!r:.80} "
+                    "is padded or carries format/control characters"
                 )
             old_vals = dict(_resolve(old, pattern.split(".")))
             new_vals = dict(_resolve(new, pattern.split(".")))

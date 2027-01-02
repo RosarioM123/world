@@ -99,3 +99,14 @@ def test_renamed_world_db_refuses_writes(tmp_path):
         r.update({"a": 2})
     # Original still writable.
     assert w.update({"a": 2}) == 2
+
+
+def test_respect_locks_malformed_pattern_cannot_disarm():
+    # Surrogate/Cf/padded lock patterns matched nothing, so the
+    # locked field changed freely with no warning.
+    from world.invariants import InvariantViolation, respect_locks
+
+    for bad in ("a\ud800", "a\u200b", " a "):
+        with pytest.raises(InvariantViolation, match="respect_locks"):
+            respect_locks()({"_locks": [bad], "a": 1},
+                            {"_locks": [bad], "a": 2})
