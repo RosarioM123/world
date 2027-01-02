@@ -592,3 +592,38 @@ def test_abort_reason_capped_and_display_safe(tmp_path):
         tx.abort(w, "t1", actor="alice", reason="x" * 100_001)
     out = tx.abort(w, "t1", actor="alice", reason="changed mind\nreally")
     assert out["abort_reason"] == "changed mind\nreally"
+
+
+def test_long_saga_step_id_compensation_lifecycle_works(tmp_path):
+    # A 180-char step id was accepted at declaration, then
+    # begin_compensation raised raw idempotency_key-too-long and
+    # the saga was stuck with no API path out.
+    from world import sagas
+    from world import transactions as tx
+    from world.core import World
+
+    w = World("w", dir=tmp_path)
+    step = "s" * 180
+    sagas.create_saga(w, "saga1", [
+        {"tx_id": step, "kind": "reserve", "payload": {},
+         "compensation": {"kind": "release", "payload": {}}},
+        {"tx_id": "charge", "kind": "charge", "payload": {}},
+    ], actor="alice")
+    tx.authorize(w, step, actor="alice")
+    key = tx.begin_execution(w, step, actor="alice")
+    tx.record_observation(
+        w, step, {"idempotency_key": key, "status": "done"},
+        actor="alice")
+    tx.verify(w, step, lambda r, p: True, actor="alice")
+    tx.commit(w, step, actor="alice")
+    tx.abort(w, "charge", actor="alice", reason="failed")
+    plan = sagas.begin_compensation(w, "saga1", actor="alice")
+    assert plan
+    # Over-long identities reject cleanly at declaration.
+    with pytest.raises((ValueError, tx.TransactionError)):
+        tx.propose(w, "t" * 201, "pay", {}, actor="alice")
+    with pytest.raises((ValueError, sagas.SagaError)):
+        sagas.create_saga(w, "saga2", [
+            {"tx_id": "u" * 195, "kind": "k", "payload": {},
+             "compensation": {"kind": "undo", "payload": {}}},
+        ], actor="alice")

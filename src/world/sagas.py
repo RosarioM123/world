@@ -31,6 +31,7 @@ so an aborted orphan id collides forever.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import time
 import unicodedata
@@ -110,6 +111,8 @@ def _require_canonical(value: Any, label: str) -> str:
     # control/format characters, NFC only, so a zero-width or
     # decomposed spelling cannot mint a second identity.
     value = str.__str__(value)
+    if len(value) > 200:
+        raise ValueError(f"{label} is too long (max 200)")
     if not value.strip() or value != value.strip():
         raise ValueError(
             f"{label} must be a nonempty string without surrounding whitespace"
@@ -122,6 +125,13 @@ def _require_canonical(value: Any, label: str) -> str:
     if value != unicodedata.normalize("NFC", value):
         raise ValueError(f"{label} must be in NFC normalized form")
     return value
+
+
+def _derived_key(key: str) -> str:
+    """Saga idempotency key within core's 200 cap (see tx layer)."""
+    if len(key) <= 200:
+        return key
+    return "derived:" + hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
 def _records(doc: dict[str, Any]) -> dict[str, Any]:
@@ -222,6 +232,14 @@ def _validate_steps(steps: Any, *, stored: bool = False) -> list[dict[str, Any]]
                     f"step {i} compensation payload uses reserved keys "
                     f"{sorted(reserved)}"
                 )
+        if compensation is not None and len(tx_id) > 187:
+            # Compensation id is f"{tx_id}:compensate" (plus a
+            # retry suffix); past 187 it exceeds the identity cap
+            # and compensation becomes impossible after acceptance.
+            raise ValueError(
+                f"step {i} tx_id is too long for a compensation "
+                "id (max 187 with compensation declared)"
+            )
         clean.append(
             {
                 "tx_id": tx_id,
@@ -332,7 +350,7 @@ def create_saga(
                     actor=actor,
                     note=f"create saga {saga_id}",
                     expected_version=version,
-                    idempotency_key=key_override or f"saga:{saga_id}:created",
+                    idempotency_key=_derived_key(key_override or f"saga:{saga_id}:created"),
                     _allow_reserved={SAGA_KEY},
                 )
             except IdempotencyConflictError:
@@ -1301,7 +1319,7 @@ def _record_compensator(
                 actor=actor,
                 note=f"record compensator for saga {saga_id}",
                 expected_version=version,
-                idempotency_key=(
+                idempotency_key=_derived_key(
                     f"saga:{saga_id}:compensator:{actor}:{version}"
                 ),
                 _allow_reserved={SAGA_KEY},
@@ -1491,7 +1509,7 @@ def begin_compensation(
                     actor=actor,
                     note=f"begin compensation for saga {saga_id}",
                     expected_version=version,
-                    idempotency_key=key_override or f"saga:{saga_id}:compensating",
+                    idempotency_key=_derived_key(key_override or f"saga:{saga_id}:compensating"),
                     _allow_reserved={SAGA_KEY},
                 )
             except IdempotencyConflictError:

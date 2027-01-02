@@ -53,6 +53,7 @@ Guarantees and limits, stated plainly:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import time
@@ -174,6 +175,10 @@ def _require_str(value: Any, label: str) -> str:
     # or control character must not mint a second identity that
     # displays as an existing actor, approver, or transaction.
     value = str.__str__(value)
+    if len(value) > 200:
+        # Core caps actor/idempotency_key at 200; an identity
+        # longer than that was accepted here and stranded later.
+        raise ValueError(f"{label} is too long (max 200)")
     if not value.strip():
         raise ValueError(f"{label} must not be empty")
     if value != value.strip():
@@ -188,6 +193,19 @@ def _require_str(value: Any, label: str) -> str:
         # would be a second identity beside the composed one.
         raise ValueError(f"{label} must be in NFC normalized form")
     return value
+
+
+def _derived_key(key: str) -> str:
+    """Idempotency key within core's 200 cap, deterministically.
+
+    Derived keys embed tx/saga ids; a long-but-legal id pushed
+    the key past 200 and stranded the lifecycle mid-flight.
+    Hashing the whole key keeps it deterministic and unique.
+    """
+    if len(key) <= 200:
+        return key
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    return f"derived:{digest}"
 
 
 def _require_reason(reason: Any) -> str:
@@ -213,15 +231,19 @@ def _require_reason(reason: Any) -> str:
     return reason
 
 
-def _is_canonical_identity(value: Any) -> bool:
+def _is_canonical_identity(value: Any, *, max_len: int = 200) -> bool:
     """Stored-record form of the _require_str identity policy."""
-    if type(value) is not str:
+    if type(value) is not str or len(value) > max_len:
         return False
-    try:
-        _require_str(value, "identity")
-    except (TypeError, ValueError):
+    if not value.strip() or value != value.strip():
         return False
-    return True
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+        return False
+    return all(
+        unicodedata.category(char) not in ("Cc", "Cf", "Zl", "Zp")
+        and char not in "\u2800\u3164\uffa0\u115f\u1160"
+        for char in value
+    ) and value == unicodedata.normalize("NFC", value)
 
 
 def _recheck_permission(
@@ -559,9 +581,15 @@ def _validate_record(record: Any, tx_id: str) -> dict[str, Any]:
         problems.append("payload must be a mapping")
     if not _is_canonical_identity(tx_id):
         problems.append("tx_id must be a canonical string")
-    for field_name in ("kind", "actor", "idempotency_key"):
+    for field_name in ("kind", "actor"):
         if not _is_canonical_identity(record.get(field_name)):
             problems.append(f"{field_name} must be a canonical string")
+    # The record key embeds world_id + tx_id and is presented to
+    # the external system; it is not core's capped update key.
+    if not _is_canonical_identity(
+        record.get("idempotency_key"), max_len=512
+    ):
+        problems.append("idempotency_key must be a canonical string")
     approver = record.get("approver")
     if approver is not None and not _is_canonical_identity(approver):
         problems.append("approver must be a canonical string")
@@ -892,8 +920,9 @@ def _mutate(
         new_records[tx_id] = updated
         new_doc = dict(doc)
         new_doc[TX_KEY] = new_records
-        key = key_override or (
-            f"tx:{tx_id}:{updated['status']}:{updated['transitions']}"
+        key = _derived_key(
+            key_override
+            or f"tx:{tx_id}:{updated['status']}:{updated['transitions']}"
         )
         try:
             seq = world.update(
@@ -1049,7 +1078,7 @@ def propose(
                 actor=actor,
                 note=f"propose transaction {tx_id}",
                 expected_version=version,
-                idempotency_key=key_override or f"tx:{tx_id}:proposed:0",
+                idempotency_key=_derived_key(key_override or f"tx:{tx_id}:proposed:0"),
                 _allow_reserved={TX_KEY},
             )
         except IdempotencyConflictError:
