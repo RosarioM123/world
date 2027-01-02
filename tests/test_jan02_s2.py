@@ -332,3 +332,34 @@ def test_langgraph_tuple_updated_channels_normalized(tmp_path):
     assert out["configurable"]["checkpoint_id"] == "c1"
     got = cp.get_tuple({"configurable": {"thread_id": "t1"}})
     assert got["checkpoint"]["updated_channels"] == ["a", "b"]
+
+
+def _ledger_row(tx_id=1, entity="e1", action="ACT", payload=None,
+                previous_hash=None, timestamp="2027-01-02T00:00:00Z"):
+    import json
+
+    from world_sdk.ledger import _hash_record
+
+    body = json.dumps(payload or {}, sort_keys=True)
+    return {
+        "transaction_id": tx_id,
+        "timestamp": timestamp,
+        "entity_id": entity,
+        "action": action,
+        "payload": body,
+        "previous_hash": previous_hash,
+        "record_hash": _hash_record(
+            timestamp, entity, action, body, previous_hash, "COMMITTED"),
+        "status": "COMMITTED",
+    }
+
+
+def test_sdk_import_non_dict_intent_rejected_before_landing(tmp_path):
+    from world_sdk.ledger import LocalLedger
+
+    ledger = LocalLedger(tmp_path / "l.db")
+    row = _ledger_row(payload={"intent": "oops", "target_capacity": 1})
+    with pytest.raises(ValueError, match="intent"):
+        ledger.import_ledger_rows([row])
+    assert ledger.verify_chain() == (True, None)
+    assert ledger.get_ledger() == []

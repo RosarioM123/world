@@ -744,6 +744,10 @@ class LocalLedger:
                     }
                 continue
             intent = payload.get("intent") or {}
+            if not isinstance(intent, dict):
+                raise ValueError(
+                    "corrupt ledger row: intent is not an object"
+                )
             entity = state.get(intent.get("entity_id", ""))
             if entity is None:
                 continue
@@ -820,6 +824,10 @@ class LocalLedger:
                     "payload entity_id must match row entity_id"
                 )
             intent = parsed_payload.get("intent")
+            if intent is not None and not isinstance(intent, dict):
+                # A string intent landed, then crashed rebuild and
+                # every later replay permanently.
+                raise ValueError("payload intent must be an object")
             if isinstance(intent, dict):
                 intent_entity = intent.get("entity_id")
                 if (
