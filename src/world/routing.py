@@ -143,6 +143,10 @@ class TaskProfile:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or int.__int__(value) < 0:
                 raise ValueError(f"{label} must be an int >= 0")
+            if int.__int__(value) > 10**15:
+                # Same cap estimate_cost enforces: a profile that
+                # constructs must not crash every Router call.
+                raise ValueError(f"{label} is implausibly large")
         for label, cap in (
             ("max_latency_ms", self.max_latency_ms),
             ("max_cost", self.max_cost),

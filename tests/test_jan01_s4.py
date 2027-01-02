@@ -217,3 +217,18 @@ def test_executor_error_body_read_is_bounded(monkeypatch):
     else:
         raise AssertionError("expected RuntimeError")
     assert reads and all(0 < n <= 8192 for n in reads), reads
+
+
+def test_task_profile_rejects_implausible_token_estimates():
+    # TaskProfile accepted est_input_tokens=10**400, then every
+    # Router entry point crashed in estimate_cost instead of the
+    # profile failing validation at construction.
+    import pytest
+
+    from world.routing import TaskProfile
+
+    with pytest.raises(ValueError):
+        TaskProfile(est_input_tokens=10**400)
+    with pytest.raises(ValueError):
+        TaskProfile(est_output_tokens=10**15 + 1)
+    TaskProfile(est_input_tokens=10**15)  # boundary still allowed
