@@ -351,6 +351,8 @@ limitations with named evidence are in
 
 ## CLI: `world`
 
+Also runnable as `python -m world` (the `__main__` module).
+
 Global flags: `--dir` (storage dir), `--version` (prints
 `world 0.1.0`). Commands: `list`, `init`, `update`,
 `update-many`, `state`, `read`, `checkpoint`, `resume`,

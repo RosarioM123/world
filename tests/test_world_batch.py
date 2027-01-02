@@ -13,7 +13,11 @@ from world.invariants import monotonic
 
 
 def _history_no_ts(w):
-    return [{k: v for k, v in row.items() if k != "timestamp"} for row in w.history()]
+    # hash covers the timestamp, so it differs across worlds too.
+    return [
+        {k: v for k, v in row.items() if k not in ("timestamp", "hash")}
+        for row in w.history()
+    ]
 
 
 def _sequential(dir, states, *, invariants=(), actor="a", note="n", keys=None):
