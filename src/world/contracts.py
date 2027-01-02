@@ -69,6 +69,8 @@ class TestContract:
             raise ValueError("acceptance test name must not be empty")
         if not isinstance(self.check, str) or not self.check.strip():
             raise ValueError("acceptance test check must not be empty")
+        _reject_surrogates("acceptance test name", self.name)
+        _reject_surrogates("acceptance test check", self.check)
         # " a" and "a " are one test identity, not two tests whose
         # results dict keys differ only by padding.
         # NFC + drop format chars, as tier names do: composed vs
