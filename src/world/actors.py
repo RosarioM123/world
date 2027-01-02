@@ -141,6 +141,10 @@ def _validate_actor_id(value: Any) -> str:
         raise ValueError("actor_id must be nonempty")
     if plain != plain.strip():
         raise ValueError("actor_id must not have surrounding whitespace")
+    if len(plain) > 200:
+        # Core caps actor strings at 200 on every write; a longer
+        # registered identity could never act.
+        raise ValueError("actor_id is too long (max 200)")
     for char in plain:
         if 0xD800 <= ord(char) <= 0xDFFF:
             raise ValueError("actor_id must not contain lone surrogates")

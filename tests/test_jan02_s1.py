@@ -685,3 +685,17 @@ def test_actor_record_missing_fields_is_malformed():
     restored = ActorRegistry.from_dict(registry.to_dict())
     assert restored.get("alice").revoked
     assert not restored.can("alice", Permission.ADMIN)
+
+
+def test_actor_id_length_capped_at_registration():
+    # Actor ids over 200 chars registered and saved, but core
+    # rejects actor strings over 200 on every write, so the
+    # identity could never act.
+    import pytest
+
+    from world.actors import Actor, ActorRegistry, Role
+
+    with pytest.raises(ValueError, match="200"):
+        Actor("a" * 201, frozenset({Role.ADMIN}))
+    registry = ActorRegistry()
+    registry.register(Actor("a" * 200, frozenset({Role.ADMIN})))
