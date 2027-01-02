@@ -956,9 +956,24 @@ def decisions_for_source(
     _by_unique_id(state.evidence, "evidence")
     _by_unique_id(state.claims, "claim")
     _by_unique_id(state.decisions, "decision")
-    if not any(e.source == source for e in state.evidence):
+    # Evidence also links first-class via source_id -> Source.id;
+    # matching only the free-text source made modern evidence
+    # invisible by both id and reference (impact_of_source
+    # already resolves the link).
+    source_ids = {
+        src.id
+        for src in state.sources
+        if src.id and (src.id == source or src.reference == source)
+    }
+
+    def _from_source(e: Any) -> bool:
+        return e.source == source or (
+            bool(e.source_id) and e.source_id in source_ids
+        )
+
+    if not any(_from_source(e) for e in state.evidence):
         raise KeyError(f"no evidence from source {source!r} in world {w.name!r}")
-    linked = {e.id for e in state.evidence if e.id and e.source == source}
+    linked = {e.id for e in state.evidence if e.id and _from_source(e)}
     claim_ids = {
         c.id
         for c in state.claims

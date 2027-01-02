@@ -494,3 +494,29 @@ def test_locked_spec_rejects_lone_surrogates():
         LockedSpec("spec", "ti\ud800tle", ("req",), tests)
     with pytest.raises(ValueError, match="surrogate"):
         LockedSpec("spec", "title", ("re\ud800q",), tests)
+
+
+def test_decisions_for_source_resolves_source_id_links(tmp_path):
+    # Evidence linked the modern way (source_id -> Source.id, free
+    # text empty) was invisible to decisions_for_source by both id
+    # and reference, while impact_of_source resolved it: a
+    # false-negative provenance answer.
+    from world.core import World
+    from world.provenance import decisions_for_source
+
+    world = World("prov", dir=tmp_path)
+    world.update({"handoff": {
+        "objective": "x",
+        "sources": [{"id": "S1", "reference": "teardown.pdf"}],
+        "evidence": [{"id": "E1", "claim": "c", "source": "",
+                      "source_id": "S1", "stance": "supports"}],
+        "claims": [{"id": "C1", "text": "t",
+                    "evidence_ids": ["E1"], "status": "asserted"}],
+        "decisions": [{"id": "D1", "text": "decide",
+                       "claim_ids": ["C1"],
+                       "evidence_ids": ["E1"]}],
+    }})
+    assert [d["id"] for d in
+            decisions_for_source(world, "S1")] == ["D1"]
+    assert [d["id"] for d in
+            decisions_for_source(world, "teardown.pdf")] == ["D1"]
