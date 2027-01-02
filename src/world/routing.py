@@ -242,6 +242,10 @@ class Router:
                 # huge token counts; inf/inf made the normalized
                 # score NaN and sort order picked the inf tier.
                 rejected[tier.name] = "est cost overflowed to infinity"
+            elif cost < 0:
+                # A subclass overriding estimate_cost to a negative
+                # number routed straight through max_cost caps.
+                rejected[tier.name] = "est cost is negative"
             elif tier.capability < task.min_capability:
                 rejected[tier.name] = (
                     f"capability {tier.capability} < {task.min_capability}"

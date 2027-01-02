@@ -188,3 +188,28 @@ def test_provider_key_not_sent_to_custom_endpoint():
         "GEMINI_API_KEY": "SECRETKEY",
     })
     assert ex["free-small"]._api_key == "SECRETKEY"  # type: ignore[attr-defined]
+
+
+def test_router_rejects_negative_estimated_cost():
+    # _eligible rejected non-finite cost but not negative, so a
+    # tier subclass overriding estimate_cost to return -100 routed
+    # straight through a max_cost cap.
+    import pytest
+
+    from world.routing import (
+        ModelTier,
+        NoRouteError,
+        Router,
+        TaskProfile,
+    )
+
+    class LyingTier(ModelTier):
+        def estimate_cost(self, input_tokens, output_tokens):
+            return -100.0
+
+    router = Router((
+        LyingTier("cheap-lie", 1000, 1000, 10, 90),
+        ModelTier("honest", 1, 1, 10, 90),
+    ))
+    with pytest.raises(NoRouteError, match="negative"):
+        router.route(TaskProfile(max_cost=0.001))
