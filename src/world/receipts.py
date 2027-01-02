@@ -438,6 +438,15 @@ class InMemoryReceiptStore:
 
     def __init__(self) -> None:
         self._receipts: dict[str, tuple[dict[str, Any], int | float]] = {}
+        # key -> (id(receipt), recorded_at, validated parsed copy).
+        # Re-preparing every entry on every operation made the
+        # store quadratic; an entry whose object identity,
+        # timestamp, and content still match its validated copy
+        # needs no re-preparation. Replacement or mutation breaks
+        # the match and falls through to full validation.
+        self._validated: dict[
+            str, tuple[int, int | float, dict[str, Any]]
+        ] = {}
         self._lock = threading.Lock()
 
     def _validate_entries(self) -> dict[str, tuple[dict[str, Any], int | float]]:
@@ -473,12 +482,25 @@ class InMemoryReceiptStore:
                     f"corrupt receipt entry for key {key!r}: not a receipt/timestamp pair"
                 )
             receipt, recorded_at = entry[0], entry[1]
-            try:
-                embedded_key, _body, parsed = _prepare_receipt(receipt)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(
-                    f"corrupt receipt entry for key {key!r}: {exc}"
-                ) from exc
+            cached = self._validated.get(key)
+            if (
+                cached is not None
+                and type(receipt) is dict
+                and cached[0] == id(receipt)
+                and type(recorded_at) is type(cached[1])
+                and recorded_at == cached[1]
+                and receipt == cached[2]
+            ):
+                embedded_key, parsed = key, cached[2]
+            else:
+                try:
+                    embedded_key, _body, parsed = _prepare_receipt(
+                        receipt
+                    )
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        f"corrupt receipt entry for key {key!r}: {exc}"
+                    ) from exc
             if embedded_key != key:
                 raise ValueError(
                     f"corrupt receipt entry for key {key!r}: "
@@ -507,6 +529,7 @@ class InMemoryReceiptStore:
             # treats huge ints as finite elsewhere. Prune
             # comparisons work in mixed int/float space.
             validated[key] = (parsed, plain_ts)
+            self._validated[key] = (id(receipt), plain_ts, parsed)
         return validated
 
     def record(self, receipt: dict[str, Any]) -> dict[str, Any]:
@@ -523,7 +546,11 @@ class InMemoryReceiptStore:
                         "original preserved"
                     )
                 return _deepcopy_state(existing[0])
-            self._receipts[key] = (stored, time.time())
+            recorded_at = time.time()
+            self._receipts[key] = (stored, recorded_at)
+            self._validated[key] = (
+                id(stored), recorded_at, _deepcopy_state(stored)
+            )
             return _deepcopy_state(stored)
 
     def get(self, idempotency_key: str) -> dict[str, Any] | None:
@@ -553,6 +580,7 @@ class InMemoryReceiptStore:
             self._receipts = {
                 k: entry for k, entry in entries.items() if k not in stale
             }
+            self._validated = {}
             return len(stale)
 
     def __len__(self) -> int:

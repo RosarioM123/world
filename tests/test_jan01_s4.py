@@ -369,3 +369,36 @@ def test_max_wall_secs_gates_retry_backoff(tmp_path):
     assert not run.accepted
     assert sum(sleeps) <= 10, sleeps
     assert clock[0] <= 10
+
+
+def test_inmemory_receipt_get_does_not_revalidate_every_entry(
+    monkeypatch,
+):
+    # Every record/get/len re-prepared (snapshot + canonicalize +
+    # reparse) every stored receipt: O(n^2) to build a store,
+    # 800 receipts took ~16s to record and ~34s to read back.
+    import world.receipts as receipts_mod
+    from world.receipts import InMemoryReceiptStore
+
+    store = InMemoryReceiptStore()
+    for i in range(50):
+        store.record({"idempotency_key": f"k{i}", "amt": i})
+    calls = []
+    real = receipts_mod._prepare_receipt
+
+    def counting(receipt):
+        calls.append(1)
+        return real(receipt)
+
+    monkeypatch.setattr(receipts_mod, "_prepare_receipt", counting)
+    assert store.get("k49")["amt"] == 49
+    assert len(store) == 50
+    assert calls == [], f"revalidated {len(calls)} entries"
+    # Planted corruption still fails closed.
+    store._receipts["k1"] = (
+        {"idempotency_key": "other", "amt": 999}, "notime",
+    )
+    import pytest
+
+    with pytest.raises(ValueError, match="corrupt receipt"):
+        store.get("k49")
