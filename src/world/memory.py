@@ -559,46 +559,41 @@ class MemoryStore:
                 valid_to is None or valid_to > now
             )
             # The named predecessor must be a row this write
-            # actually supersedes (overlapping window); naming a
-            # scheduled fact left supersedes_id pointing at a row
-            # that was never stamped, breaking verify_ledger.
+            # actually supersedes; naming a scheduled fact left
+            # supersedes_id pointing at a row that was never
+            # stamped, breaking verify_ledger.
             prior = self._conn.execute(
                 "SELECT id FROM facts WHERE subject=? AND predicate=?"
                 " AND superseded_at IS NULL"
                 " AND valid_from < ?"
-                " AND (valid_to IS NULL OR valid_to > ?)"
                 " ORDER BY recorded_at DESC, id DESC LIMIT 1",
                 (
                     subject, predicate,
                     valid_to if valid_to is not None else float("inf"),
-                    valid_from,
                 ),
             ).fetchone()
             supersedes_id = (
                 prior["id"] if prior and valid_now else None
             )
             if valid_now:
-                # Supersede every current row whose valid window
-                # overlaps this write, not just the latest: if two
-                # current rows exist (concurrent writers, restored
-                # backup), the older one otherwise stays current
-                # forever and surfaces in recall beside its
-                # replacement. Rows outside the window (a scheduled
-                # future fact, a historical one) are not replaced
-                # by a bounded write that never overlaps them;
-                # stamping them destroyed the scheduled belief
-                # before its window opened.
+                # Supersede every current row except one scheduled
+                # to start at/after this write's valid_to: a
+                # bounded write must not destroy a future belief
+                # whose window it never overlaps. Historical and
+                # predecessor rows still supersede (succession:
+                # analyst-from-500 replaces intern-until-500), and
+                # superseding every such row, not just the latest,
+                # keeps a second current row (concurrent writers,
+                # restored backup) from resurfacing in recall.
                 self._conn.execute(
                     "UPDATE facts SET superseded_at=?"
                     " WHERE subject=? AND predicate=?"
                     " AND superseded_at IS NULL"
-                    " AND valid_from < ?"
-                    " AND (valid_to IS NULL OR valid_to > ?)",
+                    " AND valid_from < ?",
                     (
                         now, subject, predicate,
                         valid_to if valid_to is not None
                         else float("inf"),
-                        valid_from,
                     ),
                 )
             cur = self._conn.execute(
