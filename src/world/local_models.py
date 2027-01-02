@@ -246,6 +246,16 @@ def _plain_spec(spec: ModelSpec) -> ModelSpec:
         raise ValueError(f"ModelSpec record is malformed: {exc}") from exc
 
 
+def _require_cache_dir(cache_dir: Path | str | None) -> None:
+    if cache_dir is not None and not isinstance(cache_dir, (str, Path)):
+        raise ValueError("cache_dir must be a path or None")
+    if cache_dir is not None and not str(cache_dir).strip():
+        # "" meant home cache in one entry point and cwd in
+        # another; empty is unset configuration, never a place
+        # to silently download ~57MB.
+        raise ValueError("cache_dir must not be empty")
+
+
 def ensure_model_files(
     spec: ModelSpec, cache_dir: Path | None = None
 ) -> tuple[Path, Path]:
@@ -253,10 +263,11 @@ def ensure_model_files(
     if not isinstance(spec, ModelSpec):
         raise ValueError("spec must be a ModelSpec")  # noqa: TRY004  # noqa: TRY004
     spec = _plain_spec(spec)
-    if cache_dir is not None and not isinstance(cache_dir, (str, Path)):
-        raise ValueError("cache_dir must be a path or None")
+    _require_cache_dir(cache_dir)
     base = (
-        Path(cache_dir).expanduser() if cache_dir else model_cache_dir()
+        Path(cache_dir).expanduser()
+        if cache_dir is not None
+        else model_cache_dir()
     ) / spec.name
     onnx = _download(spec.onnx_url, base / "model_quantized.onnx")
     tokenizer = _download(spec.tokenizer_url, base / "tokenizer.json")
@@ -341,10 +352,7 @@ class _OnnxModel:
             raise ValueError("max_length must be a positive int")
         if not isinstance(spec, ModelSpec):
             raise ValueError("spec must be a ModelSpec")  # noqa: TRY004
-        if cache_dir is not None and not isinstance(
-            cache_dir, (str, Path)
-        ):
-            raise ValueError("cache_dir must be a path or None")
+        _require_cache_dir(cache_dir)
         if (session is None) != (tokenizer is None):
             # Partial injection was silently discarded and a real
             # download attempted instead.

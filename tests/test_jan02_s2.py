@@ -284,3 +284,15 @@ def test_router_rejects_mutated_nan_tier():
     router = Router((StrCost("c", 1, 1, 100, 90),))
     with pytest.raises(NoRouteError):
         router.route(TaskProfile())
+
+
+def test_empty_cache_dir_rejected_everywhere():
+    # "" routed ensure_model_files to the home cache while
+    # Path("")/OnnxEmbedder used cwd: same value, two dirs.
+    from world.local_models import EMBEDDER_SPEC, OnnxEmbedder, ensure_model_files
+
+    for bad in ("", "   "):
+        with pytest.raises(ValueError, match="cache_dir"):
+            ensure_model_files(EMBEDDER_SPEC, bad)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="cache_dir"):
+            OnnxEmbedder(cache_dir=bad)  # type: ignore[arg-type]
