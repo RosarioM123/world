@@ -164,3 +164,27 @@ def test_export_import_preserves_caller_embedding():
     assert [h.fact.subject for h in
             restored.recall("zzzqqq", embedding=vec)] == ["a"]
     assert restored.verify_ledger()
+
+
+def test_provider_key_not_sent_to_custom_endpoint():
+    # WORLD_FREE_BASE_URL pointing anywhere else silently inherited
+    # GEMINI_API_KEY/GROQ_API_KEY, leaking the provider key to a
+    # custom/third-party endpoint in the Authorization header.
+    from world.kernel import free_executors_from_env
+
+    ex = free_executors_from_env({
+        "WORLD_FREE_BASE_URL": "https://example.invalid/v1",
+        "WORLD_MODEL_SMALL": "m",
+        "GEMINI_API_KEY": "SECRETKEY",
+        "GROQ_API_KEY": "SECRETKEY2",
+    })
+    assert ex["free-small"]._api_key is None  # type: ignore[attr-defined]
+    # The provider's own endpoint still gets its key when the user
+    # configured the URL manually.
+    ex = free_executors_from_env({
+        "WORLD_FREE_BASE_URL":
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+        "WORLD_MODEL_SMALL": "m",
+        "GEMINI_API_KEY": "SECRETKEY",
+    })
+    assert ex["free-small"]._api_key == "SECRETKEY"  # type: ignore[attr-defined]

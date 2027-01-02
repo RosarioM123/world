@@ -534,8 +534,16 @@ def free_executors_from_env(
     api_key = _clean("WORLD_FREE_API_KEY")
     if base_url and not api_key:
         # A provider key beside a manually configured endpoint was
-        # silently ignored, surfacing later as an auth failure.
-        api_key = _clean("GEMINI_API_KEY") or _clean("GROQ_API_KEY")
+        # silently ignored, surfacing later as an auth failure --
+        # but inheriting it unconditionally sent the Gemini/Groq
+        # key to any custom endpoint in the Authorization header.
+        # Inherit only when the endpoint is that provider's own
+        # host; a custom/local endpoint gets no provider key.
+        host = urllib.parse.urlparse(base_url).hostname or ""
+        if host == "generativelanguage.googleapis.com":
+            api_key = _clean("GEMINI_API_KEY")
+        elif host == "api.groq.com":
+            api_key = _clean("GROQ_API_KEY")
     if not base_url and _clean("GEMINI_API_KEY"):
         base_url = (
             "https://generativelanguage.googleapis.com/v1beta/openai"
