@@ -503,10 +503,51 @@ class SignedEvent:
             object.__setattr__(
                 self, "world_id", _require_str("world_id", self.world_id)
             )
+        # Cache canonical identity once: __eq__/__hash__ rebuilt it
+        # per call, O(payload) per set/dict operation. The
+        # fingerprint (scalar fields + payload identity; payload
+        # is deep-frozen) invalidates the cache if a field is
+        # mutated after construction.
+        object.__setattr__(
+            self,
+            "_identity_cache",
+            (
+                _canonical_bytes(
+                    self.actor_id,
+                    self.event_type,
+                    self.payload,
+                    self.prev_hash,
+                    self.timestamp,
+                    self.world_id,
+                ),
+                self.signature_hex,
+            ),
+        )
+        object.__setattr__(self, "_identity_fingerprint", self._fingerprint())
+
+    def _fingerprint(self) -> tuple:
+        fields = vars(self)
+        return (
+            fields.get("actor_id"),
+            fields.get("event_type"),
+            id(fields.get("payload")),
+            fields.get("prev_hash"),
+            fields.get("timestamp"),
+            fields.get("world_id"),
+            fields.get("signature_hex"),
+        )
 
     def _identity(self) -> tuple[bytes, str] | None:
         """Canonical signed bytes plus signature, or None if the
         stored fields no longer form a valid event."""
+        cache = vars(self).get("_identity_cache")
+        if cache is not None and vars(self).get(
+            "_identity_fingerprint"
+        ) == self._fingerprint():
+            return cache
+        return self._compute_identity()
+
+    def _compute_identity(self) -> tuple[bytes, str] | None:
         plain = _plain_event(self)
         if plain is None:
             return None

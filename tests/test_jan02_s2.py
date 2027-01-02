@@ -490,3 +490,35 @@ def test_save_registry_caches_last_verified_key(tmp_path, monkeypatch):
     save_registry(world, registry, actor="alice")
     # First event may scan retired keys; the rest hit the cache.
     assert len(calls) <= 10 + 5
+
+
+def test_signed_event_identity_cached(monkeypatch):
+    # __eq__/__hash__ rebuilt canonical bytes every call: O(payload)
+    # per set/dict operation.
+    from world import signed_events
+    from world.signed_events import GENESIS_PREV_HASH, sign_event
+
+    ev = sign_event(actor_id="alice", secret_key=bytes(range(32)),
+                    event_type="note", payload={"blob": "x" * 5000},
+                    prev_hash=GENESIS_PREV_HASH,
+                    timestamp="2027-01-02T00:00:00Z")
+    calls = []
+    real = signed_events._canonical_bytes
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(signed_events, "_canonical_bytes", counting)
+    for _ in range(50):
+        hash(ev)
+    assert ev == ev
+    assert len(calls) <= 1
+    # Post-construction mutation must not be masked by the cache.
+    object.__setattr__(ev, "event_type", "tampered")
+    monkeypatch.undo()
+    fresh = sign_event(actor_id="alice", secret_key=bytes(range(32)),
+                       event_type="note", payload={"blob": "x" * 5000},
+                       prev_hash=GENESIS_PREV_HASH,
+                       timestamp="2027-01-02T00:00:00Z")
+    assert ev != fresh
