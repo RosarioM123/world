@@ -146,3 +146,21 @@ def test_short_query_embedding_rejected_not_truncated_cosine():
     # produced a vector from {1, 2}.
     with pytest.raises(ValueError, match="embedding"):
         quantize_embedding({1: "a", 2: "b"})  # type: ignore[arg-type]
+
+
+def test_export_import_preserves_caller_embedding():
+    # Facts written with an explicit embedding lost it on
+    # export/import (recomputed from text), so semantic recall
+    # against that vector returned nothing after a restore.
+    from world.memory import MemoryStore
+
+    m = MemoryStore(now_fn=lambda: 10.0)
+    vec = [1.0] + [0.0] * 255
+    m.remember("a", "x", "O", "alpha fact", embedding=vec)
+    assert [h.fact.subject for h in
+            m.recall("zzzqqq", embedding=vec)] == ["a"]
+    restored = MemoryStore(now_fn=lambda: 10.0)
+    restored.import_facts(m.export_facts())
+    assert [h.fact.subject for h in
+            restored.recall("zzzqqq", embedding=vec)] == ["a"]
+    assert restored.verify_ledger()

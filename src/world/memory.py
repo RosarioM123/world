@@ -745,7 +745,10 @@ class MemoryStore:
 
         The audit/backup view: history() is per-belief, this is the
         whole store in recorded order, optionally one subject.
-        Embeddings are omitted; they are derived from text.
+        The stored embedding rides along (dequantized): a
+        caller-supplied vector is not derivable from text, and
+        dropping it silently broke semantic recall after a
+        restore.
         """
         if subject is not None:
             subject = _canonical_id("subject", subject)
@@ -770,6 +773,11 @@ class MemoryStore:
                 "recorded_at": r["recorded_at"],
                 "superseded_at": r["superseded_at"],
                 "supersedes_id": r["supersedes_id"],
+                "embedding": (
+                    _dequantize(r["embedding"], r["embedding_scale"])
+                    if r["embedding"] is not None
+                    else None
+                ),
             }
             for r in rows
         ]
@@ -781,7 +789,9 @@ class MemoryStore:
 
         Backup was one-way until now: export existed, restore did
         not. Both time axes and the supersedes chain are preserved
-        (ids remapped), embeddings are recomputed from text, and a
+        (ids remapped), embeddings restore from the export when
+        present (older exports without them recompute from
+        text), and a
         ledger ``remember`` entry is written per fact so the
         restored store passes :meth:`verify_ledger`. Restore
         semantics: the target must be empty, so a merge can never
@@ -806,7 +816,7 @@ class MemoryStore:
         allowed = {
             "id", "subject", "predicate", "object", "text",
             "valid_from", "valid_to", "recorded_at",
-            "superseded_at", "supersedes_id",
+            "superseded_at", "supersedes_id", "embedding",
         }
         cleaned: list[dict[str, object]] = []
         seen_ids: set[int] = set()
@@ -873,6 +883,17 @@ class MemoryStore:
                     f"{where}.supersedes_id {supersedes!r} does not "
                     "reference an earlier record"
                 )
+            emb = record.get("embedding")
+            if emb is not None:
+                if isinstance(emb, (str, bytes, dict)) or not isinstance(
+                    emb, Sequence
+                ):
+                    raise ValueError(
+                        f"{where}.embedding must be a list of numbers"
+                    )
+                # Quantize now so a malformed vector fails during
+                # validation, not mid-transaction.
+                quantize_embedding(emb)
             record = {
                 **record,
                 "subject": _canonical_id(
@@ -927,7 +948,9 @@ class MemoryStore:
         with self._conn:  # one transaction: all facts or none
             for record in cleaned:
                 packed, scale = quantize_embedding(
-                    self._embedder.embed(record["text"])  # type: ignore[arg-type]
+                    record["embedding"]  # type: ignore[arg-type]
+                    if record.get("embedding") is not None
+                    else self._embedder.embed(record["text"])  # type: ignore[arg-type]
                 )
                 supersedes = record.get("supersedes_id")
                 new_supersedes = (
