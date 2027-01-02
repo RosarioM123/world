@@ -216,6 +216,15 @@ def quantize_embedding(
 
 
 def _dequantize(packed: bytes, scale: float) -> list[float]:
+    if not isinstance(packed, (bytes, bytearray)) or not _is_finite_number(
+        scale
+    ):
+        # A corrupt stored row (text embedding, NULL scale) crashed
+        # recall/export with TypeError; name the corruption.
+        raise ValueError(
+            "stored embedding is corrupt: expected bytes and a "
+            "finite embedding_scale"
+        )
     return [v * scale for v in struct.unpack(f"{len(packed)}b", packed)]
 
 
@@ -415,6 +424,18 @@ class MemoryStore:
                     (payload["fact_id"],),
                 ).fetchone()
                 if fact is None:
+                    return False
+                if not isinstance(fact["text"], str) or (
+                    fact["embedding"] is not None
+                    and not isinstance(
+                        fact["embedding"], (bytes, bytearray)
+                    )
+                ) or (
+                    fact["embedding"] is not None
+                    and not _is_finite_number(fact["embedding_scale"])
+                ):
+                    # Type-corrupt rows are tampering to report,
+                    # not a crash in the verifier itself.
                     return False
                 if hashlib.sha256(
                     fact["text"].encode("utf-8")

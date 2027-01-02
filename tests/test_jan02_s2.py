@@ -140,3 +140,31 @@ def test_bounded_write_keeps_future_belief_resuming_after_bound():
     cur = m.current("a", "p")
     assert cur is not None and cur.object == "future"
     assert m.verify_ledger()
+
+
+def test_memory_corrupt_fact_rows_fail_cleanly(tmp_path):
+    # verify_ledger crashed on the corruption it exists to detect;
+    # recall/export crashed on rows verification had flagged.
+    import sqlite3
+
+    from world.memory import MemoryStore
+
+    path = tmp_path / "m.db"
+    m = MemoryStore(path)
+    m.remember("a", "p", "o", "hello world")
+    cx = sqlite3.connect(path)
+    cx.execute("UPDATE facts SET text=X'00ff'")
+    cx.commit()
+    assert m.verify_ledger() is False
+    cx.execute("UPDATE facts SET text='hello world', embedding='abc'")
+    cx.commit()
+    assert m.verify_ledger() is False
+    with pytest.raises(ValueError, match="embedding"):
+        m.export_facts()
+    cx.execute(
+        "UPDATE facts SET embedding=X'0102', embedding_scale=NULL")
+    cx.commit()
+    cx.close()
+    assert m.verify_ledger() is False
+    with pytest.raises(ValueError, match="embedding"):
+        m.recall("hello")
