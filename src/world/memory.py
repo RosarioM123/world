@@ -485,6 +485,26 @@ class MemoryStore:
                 return False
         return True
 
+    def _write_now(self) -> float:
+        """Write timestamp, monotonic against the stored ledger.
+
+        A wall clock stepping backwards (NTP correction, VM
+        restore) otherwise stamps a successor recorded before its
+        predecessor, with superseded_at before recorded_at; the
+        export then fails to re-import. Clamp to the latest stamp
+        already stored so recorded order never inverts.
+        """
+        now = self._now()
+        _require_finite_time("now", now)
+        row = self._conn.execute(
+            "SELECT MAX(MAX(recorded_at),"
+            " COALESCE(MAX(superseded_at), 0)) AS latest FROM facts"
+        ).fetchone()
+        latest = row["latest"] if row else None
+        if latest is not None and now < latest:
+            return float(latest)
+        return float(now)
+
     # -- writes ------------------------------------------------------
     def remember(
         self,
@@ -509,8 +529,7 @@ class MemoryStore:
         predicate = _canonical_id("predicate", predicate)
         for label, value in (("object", object_), ("text", text)):
             _require_text(label, value)
-        now = self._now()
-        _require_finite_time("now", now)
+        now = self._write_now()
         valid_from = now if valid_from is None else valid_from
         _require_finite_time("valid_from", valid_from)
         if valid_to is not None:
@@ -620,8 +639,7 @@ class MemoryStore:
         """
         subject = _canonical_id("subject", subject)
         predicate = _canonical_id("predicate", predicate)
-        now = self._now()
-        _require_finite_time("now", now)
+        now = self._write_now()
         with self._conn:
             # Only rows valid now are the current belief. A
             # scheduled or historical row recorded beside it is

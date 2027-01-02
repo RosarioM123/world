@@ -48,3 +48,28 @@ def test_retract_only_withdraws_currently_valid_belief():
     by_object = {f.object: f for f in m.history("bob", "city")}
     assert by_object["Tokyo"].superseded_at is None
     assert m.verify_ledger()
+
+
+def test_clock_skew_keeps_recorded_at_monotonic():
+    # A wall clock stepping backwards stamped the successor
+    # recorded_at=50 after a predecessor at 100, with
+    # superseded_at before the predecessor's recorded_at; export
+    # then failed to re-import and verify_ledger stayed green.
+    from world.memory import MemoryStore
+
+    now = [100.0]
+    m = MemoryStore(now_fn=lambda: now[0])
+    m.remember("alice", "city", "Paris", "Alice in Paris",
+               valid_from=0)
+    now[0] = 50.0
+    m.remember("alice", "city", "Rome", "Alice in Rome")
+    hist = m.history("alice", "city")
+    assert [f.object for f in hist] == ["Paris", "Rome"]
+    assert hist[1].recorded_at >= hist[0].recorded_at
+    assert hist[0].superseded_at is not None
+    assert hist[0].superseded_at >= hist[0].recorded_at
+    restored = MemoryStore(now_fn=lambda: 200.0)
+    restored.import_facts(m.export_facts())
+    assert restored.verify_ledger()
+    cur = restored.current("alice", "city")
+    assert cur is not None and cur.object == "Rome"
