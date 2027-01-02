@@ -241,3 +241,53 @@ def test_kernel_tiny_tier_estimate_does_not_overflow_max_calls():
         profile=TaskProfile(),
     ))
     assert run.accepted
+
+
+def test_huge_estimates_saturate_instead_of_inf_totals():
+    # Finite per-tier estimates summed to inf in total_est_cost
+    # and plan(), producing "est $inf" summaries and non-JSON
+    # Infinity in to_state().
+    import json
+    import math
+
+    from world.contracts import LockedSpec, TestContract
+    from world.kernel import Attempt, Kernel, KernelRun, KernelTask
+    from world.memory import MemoryStore
+    from world.routing import ModelTier, Router, TaskProfile
+
+    run = KernelRun(
+        spec_id="s", spec_hash="h", accepted=True,
+        final_output="x",
+        attempts=(
+            Attempt(tier="a", output="x", results={},
+                    accepted=True, reasons=(), latency_ms=1.0,
+                    est_cost=1e308),
+            Attempt(tier="b", output="x", results={},
+                    accepted=True, reasons=(), latency_ms=1.0,
+                    est_cost=1e308),
+        ),
+        recalled=(), checkpoint=None, checkpoint_seq=None,
+    )
+    assert math.isfinite(run.total_est_cost)
+    assert "inf" not in run.summary()
+
+    spec = LockedSpec(
+        spec_id="s", title="t", requirements=("r",),
+        acceptance_tests=(TestContract("basic", "True"),),
+    ).lock()
+    tiers = (
+        ModelTier("a", 5e307, 0, 10, 90),
+        ModelTier("b", 5e307, 0, 10, 95),
+    )
+    kernel = Kernel(
+        memory=MemoryStore(),
+        executors={"a": lambda *a: "x", "b": lambda *a: "x"},
+        router=Router(tiers),
+    )
+    plan = kernel.plan(KernelTask(
+        spec=spec, check=lambda out: {"basic": out is not None},
+        profile=TaskProfile(est_input_tokens=2000,
+                            est_output_tokens=0),
+    ))
+    assert math.isfinite(plan["est_cost_if_all_tiers_run"])
+    json.dumps(plan, allow_nan=False)

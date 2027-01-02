@@ -30,6 +30,7 @@ import json
 import math
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -81,6 +82,21 @@ class KernelTask:
             raise ValueError("recall_query must be a string")  # noqa: TRY004
 
 
+def _saturating_total(values: Any) -> float:
+    """Sum estimates, saturating at the largest finite float.
+
+    Finite per-tier estimates (1e308 each) summed to inf, which
+    leaked into summaries ("est $inf") and non-JSON Infinity in
+    serialized state. Saturation keeps totals finite and ordered.
+    """
+    total = 0.0
+    for value in values:
+        total += value
+        if not math.isfinite(total):
+            return sys.float_info.max
+    return total
+
+
 @dataclass(frozen=True)
 class Attempt:
     tier: str
@@ -123,7 +139,7 @@ class KernelRun:
 
     @property
     def total_est_cost(self) -> float:
-        return sum(a.est_cost for a in self.attempts)
+        return _saturating_total(a.est_cost for a in self.attempts)
 
     @property
     def tiers_tried(self) -> tuple[str, ...]:
@@ -797,13 +813,14 @@ class Kernel:
                 task.profile.est_input_tokens,
                 task.profile.est_output_tokens,
             )
-            cumulative += est
+            cumulative = _saturating_total((cumulative, est))
             tiers.append(
                 {
                     "tier": tier.name,
                     "est_cost": est,
-                    "max_est_cost_with_retries": est
-                    * (self.executor_retries + 1),
+                    "max_est_cost_with_retries": _saturating_total(
+                        [est] * (self.executor_retries + 1)
+                    ),
                     "cumulative_est_cost": cumulative,
                     # Whether run() would actually reach this tier
                     # under the configured budget.
