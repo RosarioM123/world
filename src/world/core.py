@@ -2070,12 +2070,21 @@ class World:
             raise ValueError(
                 f"idempotency_keys length {len(keys)} != states length {len(items)}"
             )
+        plain_keys: list[str | None] = []
         for key in keys:
-            _require_optional_str(key, "idempotency_key")
+            key = _require_optional_str(key, "idempotency_key")
             if key is not None:
                 _reject_surrogates(key, "idempotency_key")
                 if not key:
                     raise ValueError("idempotency_key must not be empty")
+                if len(key) > 200:
+                    # Same cap as update(): a batch-committed key
+                    # must stay replayable through the single path.
+                    raise ValueError(
+                        "idempotency_key is too long (max 200)"
+                    )
+            plain_keys.append(key)
+        keys = plain_keys
         validated: list[tuple[dict[str, Any], str]] = []
         for state in items:
             if not isinstance(state, dict):

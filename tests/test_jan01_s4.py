@@ -509,3 +509,19 @@ def test_blank_glyph_identities_rejected():
             tx_require(blank, "actor")
         with pytest.raises(ValueError):
             saga_require(blank, "step")
+
+
+def test_update_many_idempotency_key_cap_matches_update(tmp_path):
+    # update() caps idempotency keys at 200 chars; update_many
+    # accepted a 5000-char key that could then never be replayed
+    # or checked through the single-update path.
+    import pytest
+
+    from world.core import World
+
+    w = World("keys", dir=tmp_path)
+    with pytest.raises(ValueError, match="too long"):
+        w.update_many([{"a": 1}], idempotency_keys=["k" * 201])
+    assert w.version == 0
+    assert w.update_many([{"a": 1}],
+                         idempotency_keys=["k" * 200]) == [1]
