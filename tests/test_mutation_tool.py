@@ -51,7 +51,7 @@ def test_every_invariants_mutant_applies_and_parses():
         Path(__file__).resolve().parent.parent / "src" / "world" / "invariants.py"
     ).read_text(encoding="utf-8")
     mutants = enumerate_mutants(source)
-    assert len(mutants) == 129  # +8 invariant-return/require_keys, Jan 2 s1
+    assert len(mutants) == 132  # +3 respect_locks pattern guard, Jan 2 s2
     baseline = ast.unparse(ast.parse(source)) + "\n"
     for mutant in mutants:
         mutated = apply_mutant(source, mutant)
