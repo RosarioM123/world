@@ -436,7 +436,9 @@ class OpenAICompatibleExecutor:
                     )
                 body = json.loads(raw.decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:500]
+            # Bounded read: only 500 chars are kept, so a huge
+            # error body must not be buffered whole first.
+            detail = exc.read(8192).decode("utf-8", "replace")[:500]
             raise RuntimeError(
                 f"{self.model} at {self.base_url} returned "
                 f"HTTP {exc.code}: {detail}"
