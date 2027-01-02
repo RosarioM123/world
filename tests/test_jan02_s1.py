@@ -126,3 +126,23 @@ def test_subject_identity_is_unicode_canonical():
     assert {s["subject"] for s in m.subjects()} == {
         "caf\u00e9", "alice",
     }
+
+
+def test_short_query_embedding_rejected_not_truncated_cosine():
+    # A 1-dim query against 256-dim stored vectors computed cosine
+    # over the first component only, giving a near-orthogonal fact
+    # vector rank 1. The sidecar rejects dim mismatch; memory must
+    # too (longer Matryoshka queries still truncate by design).
+    import pytest
+
+    from world.memory import MemoryStore, quantize_embedding
+
+    m = MemoryStore(now_fn=lambda: 10.0)
+    m.remember("a", "x", "O", "alpha fact",
+               embedding=[0.01, 1.0] + [0.0] * 254)
+    with pytest.raises(ValueError, match="embedding"):
+        m.recall("zzzqqq", embedding=[1.0])
+    # A dict is not a vector; quantizing its keys silently
+    # produced a vector from {1, 2}.
+    with pytest.raises(ValueError, match="embedding"):
+        quantize_embedding({1: "a", 2: "b"})  # type: ignore[arg-type]

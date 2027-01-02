@@ -177,7 +177,9 @@ def quantize_embedding(
         or not 0 < dim <= 65_536
     ):
         raise ValueError("dim must be a positive int <= 65536")
-    if isinstance(vec, (str, bytes)):
+    if isinstance(vec, (str, bytes, dict)):
+        # A dict iterates its keys: quantizing {1: "a", 2: "b"}
+        # silently built a vector from the keys.
         raise ValueError(  # noqa: TRY004 - layer validation
             "cannot quantize an empty embedding"
         )
@@ -1176,6 +1178,15 @@ class MemoryStore:
                 raise ValueError(
                     "query embedding must be non-empty and finite"
                 )
+            if len(embedding) < EMBEDDING_DIM:
+                # Cosine over a truncated prefix gave a
+                # near-orthogonal fact vector rank 1. Longer
+                # queries truncate (Matryoshka); shorter ones are
+                # a caller bug, as in the embedding sidecar.
+                raise ValueError(
+                    "query embedding must have at least "
+                    f"{EMBEDDING_DIM} dimensions"
+                )
         # A pool smaller than the requested limit can never fill
         # it; raise the effective pool instead of silently
         # returning fewer hits than asked for.
@@ -1260,7 +1271,9 @@ class MemoryStore:
         # Stored vectors are truncated to EMBEDDING_DIM at write time;
         # truncate the query the same way so cosine compares like
         # with like when the embedder is wider (BGE-small is 384).
-        query_vec = raw_query_vec[:EMBEDDING_DIM]
+        query_vec = raw_query_vec[:EMBEDDING_DIM] + [0.0] * max(
+            0, EMBEDDING_DIM - len(raw_query_vec)
+        )
         scored = []
         for fact_id, row in visible.items():
             if row["embedding"] is None:
