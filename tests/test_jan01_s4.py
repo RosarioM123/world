@@ -617,3 +617,21 @@ def test_import_long_note_round_trips(tmp_path, capsys):
     notes = [h["note"] for h in dst.history()]
     assert "n" * 9990 in notes[1]
     capsys.readouterr()
+
+
+def test_sdk_verify_chain_reports_blob_payload(tmp_path):
+    # A BLOB payload crashed SDK verify_chain with TypeError
+    # instead of reporting the bad row, unlike the engine.
+    import sqlite3
+
+    from world_sdk.ledger import LocalLedger
+
+    led = LocalLedger(tmp_path / "led.db")
+    led.register_entity("e1", 10, 10)
+    assert led.verify_chain() == (True, None)
+    db = sqlite3.connect(tmp_path / "led.db")
+    db.execute("UPDATE state_ledger SET payload=X'0001'")
+    db.commit()
+    db.close()
+    ok, bad = led.verify_chain()
+    assert not ok and bad is not None

@@ -462,6 +462,19 @@ class LocalLedger:
         expected_previous: str | None = None
         for row in rows:
             tx_id = row["transaction_id"]
+            # Mirror the engine: BLOBs in TEXT columns are a
+            # broken row to report, not a TypeError to raise.
+            if not all(
+                isinstance(row[field], str)
+                for field in (
+                    "timestamp", "entity_id", "action", "payload",
+                    "record_hash", "status",
+                )
+            ) or not (
+                row["previous_hash"] is None
+                or isinstance(row["previous_hash"], str)
+            ):
+                return False, tx_id
             if row["previous_hash"] != expected_previous:
                 return False, tx_id
             recomputed = _hash_record(
