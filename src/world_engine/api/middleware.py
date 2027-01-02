@@ -281,7 +281,16 @@ def install(app: FastAPI) -> None:
                 declared_len = int(declared) if declared is not None else 0
             except ValueError:
                 declared_len = 0
-            if declared_len > 0:
+            # Chunked encoding carries no Content-Length, so the
+            # header check alone let a body through. Inspect the
+            # stream itself: any non-empty chunk is a body.
+            has_body = declared_len > 0
+            if not has_body:
+                async for chunk in request.stream():
+                    if chunk:
+                        has_body = True
+                        break
+            if has_body:
                 return error_envelope(
                     "bad_request",
                     "this route takes no request body; "

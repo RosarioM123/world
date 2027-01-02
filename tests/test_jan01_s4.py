@@ -669,3 +669,29 @@ def test_pipe_in_entity_or_action_rejected(tmp_path, monkeypatch):
                 requested_delta_cash=0,
             )
         )
+
+
+def test_bodyless_route_rejects_chunked_body(tmp_path, monkeypatch):
+    # The bodyless-route guard only inspected Content-Length;
+    # chunked encoding has none, so a body naming another entity
+    # was silently ignored and the seed node attacked instead.
+    import pytest
+
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from world_engine.api.main import app
+
+    monkeypatch.setenv("WORLD_DB_PATH", str(tmp_path / "eng.db"))
+    monkeypatch.delenv("WORLD_API_KEY", raising=False)
+    with TestClient(app) as c:
+        r = c.post("/api/v1/rogue-attack",
+                   json={"entity_id": "x"})
+        assert r.status_code == 400
+        r = c.post(
+            "/api/v1/rogue-attack",
+            content=iter([b'{"entity_id": "x"}']),
+            headers={"Content-Type": "application/json"},
+        )
+        assert r.status_code == 400, r.text
