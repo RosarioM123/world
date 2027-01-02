@@ -734,3 +734,23 @@ def test_embedding_sidecar_concurrent_add_keeps_one_dim(tmp_path):
         assert dim in (2, 3)
         # Searchable with the winning dim, not corrupt.
         assert sidecar.search([1.0] * dim)
+
+
+def test_rebuild_timestamp_index_removes_bogus_rows(tmp_path):
+    # Rebuild only upserted: a bogus sidecar timestamp for a
+    # nonexistent height survived the "repair" and made
+    # state_at_time silently return the latest state.
+    from world_sdk.client import WorldClient
+
+    client = WorldClient(
+        ledger_path=tmp_path / "led.db",
+        index_path=tmp_path / "idx.db",
+    )
+    client.intent(
+        "node_rotterdam_hub", "ALLOCATE",
+        deltas={"capacity": -1.0},
+    )
+    client.record_timestamp(999, "2020-01-01T00:00:00+00:00")
+    recorded = client.rebuild_timestamp_index()
+    assert recorded >= 1
+    assert client.index.resolve("2021-01-01T00:00:00+00:00") is None

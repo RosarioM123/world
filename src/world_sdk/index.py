@@ -264,6 +264,43 @@ class EmbeddingSidecar:
             )
             conn.commit()
 
+    def replace_timestamps(
+        self, rows: Sequence[tuple[int, str | datetime]]
+    ) -> int:
+        """Atomically replace the whole timestamp index.
+
+        Rebuilds that only upsert leave bogus rows for heights
+        that never existed, and time-travel then resolves to
+        them. Returns rows recorded.
+        """
+        prepared = []
+        for block_height, block_time in rows:
+            if isinstance(block_height, bool) or not isinstance(
+                block_height, int
+            ):
+                raise ValueError(  # noqa: TRY004
+                    "block_height must be an integer."
+                )
+            if not 1 <= block_height <= 2**63 - 1:
+                raise ValueError("block_height must be >= 1.")
+            prepared.append(
+                (block_height, _normalize_time(block_time))
+            )
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute("DELETE FROM timestamps")
+                conn.executemany(
+                    "INSERT OR REPLACE INTO timestamps "
+                    "(block_height, block_time) VALUES (?, ?)",
+                    prepared,
+                )
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+        return len(prepared)
+
     def resolve(self, at_time: str | datetime) -> int | None:
         """Resolve a timestamp to the latest block at or before it.
 
