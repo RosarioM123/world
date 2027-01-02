@@ -39,3 +39,27 @@ def test_future_or_expired_fact_does_not_supersede_current_belief():
     assert restored.verify_ledger()
     cur = restored.current("alice", "city")
     assert cur is not None and cur.object == "NYC"
+
+
+def test_verify_ledger_catches_planted_superseded_at():
+    # Directly stamping superseded_at hid a current belief while
+    # verify_ledger stayed green: no ledger event explained it.
+    from world.memory import MemoryStore
+
+    m = MemoryStore(now_fn=lambda: 1000.0)
+    f = m.remember("carol", "city", "NYC", "carol in NYC",
+                   valid_from=0)
+    assert m.verify_ledger()
+    m._conn.execute(
+        "UPDATE facts SET superseded_at=1000 WHERE id=?", (f.id,)
+    )
+    m._conn.commit()
+    assert m.current("carol", "city") is None
+    assert not m.verify_ledger()
+    # Legitimate supersede and retract still verify.
+    m2 = MemoryStore(now_fn=lambda: 1000.0)
+    m2.remember("dan", "city", "NYC", "dan in NYC", valid_from=0)
+    m2.remember("dan", "city", "LA", "dan in LA", valid_from=0)
+    assert m2.verify_ledger()
+    m2.retract("dan", "city")
+    assert m2.verify_ledger()

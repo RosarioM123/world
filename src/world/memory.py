@@ -310,6 +310,10 @@ class MemoryStore:
     def verify_ledger(self) -> bool:
         prev = _GENESIS
         remembered_ids: set[int] = set()
+        # (subject, predicate, stamp, fact_id) events that can
+        # explain a superseded_at stamp on a fact row.
+        supersede_events: list[tuple[object, ...]] = []
+        legacy_payload = False
         for row in self._conn.execute(
             "SELECT * FROM memory_ledger ORDER BY seq"
         ):
@@ -349,12 +353,25 @@ class MemoryStore:
                 ).fetchone()
                 if fact is None or fact["superseded_at"] != superseded_at:
                     return False
+                supersede_events.append(
+                    ("retract", payload.get("subject"),
+                     payload.get("predicate"), superseded_at, fact_id)
+                )
             if row["event"] == "remember":
                 if not isinstance(_parsed.get("fact_id"), int) or isinstance(
                     _parsed.get("fact_id"), bool
                 ):
                     return False
                 remembered_ids.add(_parsed["fact_id"])
+                if "recorded_at" in _parsed:
+                    supersede_events.append(
+                        ("remember", _parsed.get("subject"),
+                         _parsed.get("predicate"),
+                         _parsed.get("recorded_at"),
+                         _parsed["fact_id"])
+                    )
+                else:
+                    legacy_payload = True
                 # Cross-check the fact row itself: editing facts.text
                 # directly must break verification, not just editing
                 # the ledger. Legacy payloads without a text hash
@@ -431,10 +448,33 @@ class MemoryStore:
         # Every fact row must trace to a remember entry: a planted
         # row inserted directly into facts surfaces in recall while
         # the chain itself stays intact.
-        fact_ids = {
-            r["id"] for r in self._conn.execute("SELECT id FROM facts")
-        }
-        return fact_ids == remembered_ids
+        fact_rows = self._conn.execute("SELECT * FROM facts").fetchall()
+        if {r["id"] for r in fact_rows} != remembered_ids:
+            return False
+        if legacy_payload:
+            return True
+        # Every superseded_at stamp must be explained by a ledger
+        # event for the same belief key at the same time (a
+        # successor remember, or a retract). Stamping it directly
+        # hid a current belief while verification stayed green.
+        # remember()/retract() stamp every current row for the key,
+        # not only the named fact, so the explaining event need
+        # not name this row.
+        for r in fact_rows:
+            stamp = r["superseded_at"]
+            if stamp is None:
+                continue
+            if not any(
+                subj == r["subject"] and pred == r["predicate"]
+                and at == stamp
+                # A fact's own remember entry cannot explain its
+                # supersession; a successor's can. A retract names
+                # one row but stamps every current row for the key.
+                and (kind == "retract" or fid != r["id"])
+                for kind, subj, pred, at, fid in supersede_events
+            ):
+                return False
+        return True
 
     # -- writes ------------------------------------------------------
     def remember(
