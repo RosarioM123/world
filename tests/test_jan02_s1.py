@@ -409,3 +409,29 @@ def test_shared_dag_expansion_is_budgeted(tmp_path):
     shared = {"v": 1}
     world.update({"a": shared, "b": shared})
     assert world.state() == {"a": {"v": 1}, "b": {"v": 1}}
+
+
+def test_invariant_returning_false_rejects(tmp_path):
+    # Predicate-style invariants (return False / a reason string)
+    # were silently ignored: _judge discarded the return value,
+    # so the guard the user installed did nothing.
+    import pytest
+
+    from world.core import InvariantViolation, World
+    from world.invariants import all_of
+
+    world = World("inv", dir=tmp_path,
+                  invariants=[lambda old, new: False])
+    with pytest.raises(InvariantViolation):
+        world.update({"a": 1})
+    world2 = World("inv2", dir=tmp_path,
+                   invariants=[lambda old, new: "nope"])
+    with pytest.raises(InvariantViolation, match="nope"):
+        world2.update({"a": 1})
+    with pytest.raises(InvariantViolation):
+        all_of(lambda o, n: False)({}, {"a": 1})
+    # Returning None (the documented contract) still passes.
+    world3 = World("inv3", dir=tmp_path,
+                   invariants=[lambda old, new: None])
+    world3.update({"a": 1})
+    assert world3.state() == {"a": 1}

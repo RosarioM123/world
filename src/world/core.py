@@ -1915,7 +1915,22 @@ class World:
                 # Judge copies: an invariant that mutates its
                 # arguments must not mutate the caller's dict or
                 # the document other invariants judge.
-                inv(_deepcopy_state(old), _deepcopy_state(state))
+                result = inv(
+                    _deepcopy_state(old), _deepcopy_state(state)
+                )
+                # Predicate-style invariants returning False (or a
+                # reason string) were silently ignored: the guard
+                # did nothing. Fail closed on any return that is
+                # not None/True.
+                if result is False:
+                    return "invariant returned False"
+                if isinstance(result, str) and result:
+                    return _sanitize_reason(result)
+                if result is not None and result is not True:
+                    return (
+                        "invariant returned "
+                        f"{type(result).__name__}, expected None"
+                    )
             except InvariantViolation as e:
                 return _sanitize_reason(e.reason)
         return None

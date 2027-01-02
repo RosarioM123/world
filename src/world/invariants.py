@@ -705,7 +705,19 @@ def all_of(*invs: Invariant) -> Invariant:
                 # Copy isolation: a sub-invariant that mutates its
                 # arguments must not change what later
                 # sub-invariants judge or the caller's dicts.
-                inv(_deepcopy_state(old), _deepcopy_state(new))
+                result = inv(_deepcopy_state(old), _deepcopy_state(new))
+                # Same fail-closed rule as the engine: a
+                # predicate-style False/reason-string return is a
+                # rejection, not a silent pass.
+                if result is False:
+                    reasons.append("invariant returned False")
+                elif isinstance(result, str) and result:
+                    reasons.append(result)
+                elif result is not None and result is not True:
+                    reasons.append(
+                        "invariant returned "
+                        f"{type(result).__name__}, expected None"
+                    )
             except InvariantViolation as e:
                 # A non-string reason used to crash the join with a
                 # raw TypeError, masking every real reason.
