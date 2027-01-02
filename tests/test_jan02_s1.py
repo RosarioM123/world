@@ -1,0 +1,26 @@
+"""Jan 2 session 1: probe-driven hardening and capability work."""
+
+from __future__ import annotations
+
+
+def test_bounded_current_write_keeps_scheduled_fact():
+    # A current write valid only until t=50 superseded every
+    # unsuperseded row, including a fact scheduled for t=100..200
+    # whose window it never overlaps; the scheduled belief was
+    # destroyed before its window opened.
+    from world.memory import MemoryStore
+
+    now = [0.0]
+    m = MemoryStore(now_fn=lambda: now[0])
+    m.remember("bob", "city", "Paris", "Bob in Paris", valid_from=0)
+    m.remember("bob", "city", "Tokyo", "Bob in Tokyo later",
+               valid_from=100, valid_to=200)
+    m.remember("bob", "city", "Rome", "Bob in Rome briefly",
+               valid_from=0, valid_to=50)
+    by_object = {f.object: f for f in m.history("bob", "city")}
+    assert by_object["Paris"].superseded_at is not None
+    assert by_object["Tokyo"].superseded_at is None
+    later = m.belief_at("bob", "city", as_of_valid=150,
+                        as_of_recorded=0)
+    assert later is not None and later.object == "Tokyo"
+    assert m.verify_ledger()
