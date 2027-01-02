@@ -339,3 +339,24 @@ def test_concurrent_downloads_do_not_share_part_file(tmp_path,
         t.join()
     assert errors == []
     assert dest.read_bytes() == payload
+
+
+def test_delete_for_runs_survives_unhashable_stored_run_id(tmp_path):
+    # put() stored metadata run_id as a list; any delete_for_runs
+    # then crashed with TypeError: unhashable type, poisoning run
+    # deletion for the whole store.
+    from world.adapters import LangGraphCheckpointer
+    from world.core import World
+
+    cp = LangGraphCheckpointer(World("ops", dir=tmp_path))
+    cp.put({"configurable": {"thread_id": "t1"}}, {"id": "c1"},
+           {"run_id": ["r1"]})
+    cp.put({"configurable": {"thread_id": "t2"}}, {"id": "c2"},
+           {"run_id": "r1"})
+    cp.delete_for_runs(["r1"])  # must not raise
+    # The well-formed r1 checkpoint is gone; the malformed one
+    # (never matching a string run id) survives.
+    assert cp.get_tuple(
+        {"configurable": {"thread_id": "t2"}}) is None
+    assert cp.get_tuple(
+        {"configurable": {"thread_id": "t1"}}) is not None

@@ -1140,6 +1140,13 @@ class LangGraphCheckpointer:
             raise TypeError("run_ids must be a list of run ids")
         wanted = {_require_id(run_id, "run_id") for run_id in run_ids}
 
+        def _matches(record: dict[str, Any]) -> bool:
+            # A stored run_id need not be a string (put() accepts
+            # arbitrary metadata); an unhashable one crashed the
+            # membership test and poisoned deletion store-wide.
+            run_id = record.get("metadata", {}).get("run_id")
+            return isinstance(run_id, str) and run_id in wanted
+
         def change(section: dict[str, Any]) -> tuple[dict[str, Any], None]:
             pending = _pending_map(section)
             for key in list(section):
@@ -1147,16 +1154,13 @@ class LangGraphCheckpointer:
                     continue
                 thread_id, _ = _split_section_key(key)
                 records = _validate_records(section[key], thread_id)
-                if not any(
-                    record.get("metadata", {}).get("run_id") in wanted
-                    for record in records
-                ):
+                if not any(_matches(record) for record in records):
                     continue
                 parents = _effective_parents(records)
                 surviving = {
                     record["checkpoint"]["id"]
                     for record in records
-                    if record.get("metadata", {}).get("run_id") not in wanted
+                    if not _matches(record)
                 }
                 kept_records = []
                 for record in records:
