@@ -749,6 +749,7 @@ class MemoryStore:
         seen_ids: set[int] = set()
         by_old_id: dict[int, dict[str, object]] = {}
         superseded_by: set[int] = set()
+        current_windows: dict[tuple[str, str], set[object]] = {}
         for i, record in enumerate(records):
             where = f"records[{i}]"
             if not isinstance(record, dict):
@@ -840,15 +841,26 @@ class MemoryStore:
                         f"{where}.supersedes_id already has a successor"
                     )
                 superseded_by.add(supersedes)
-            # Multiple unsuperseded rows per key are legitimate: a
-            # current belief plus a scheduled/historical fact
-            # recorded beside it (remember() only supersedes on a
-            # currently-valid write). Reads resolve by valid
-            # window, latest recorded first.
+            # Multiple unsuperseded rows per key are legitimate
+            # only across distinct valid windows: a current belief
+            # plus a scheduled/historical fact recorded beside it
+            # (remember() only supersedes on a currently-valid
+            # write). Two unsuperseded rows starting at the same
+            # valid_from are duplicate current beliefs.
+            if record.get("superseded_at") is None:
+                key = (str(record["subject"]), str(record["predicate"]))
+                windows = current_windows.setdefault(key, set())
+                if record["valid_from"] in windows:
+                    raise ValueError(
+                        f"{where} is a second current belief for "
+                        f"{key[0]}/{key[1]}"
+                    )
+                windows.add(record["valid_from"])
             if old_id is not None:
                 by_old_id[old_id] = record
             cleaned.append(record)
         id_map: dict[int, int] = {}
+        inserted: list[tuple[dict[str, object], int]] = []
         with self._conn:  # one transaction: all facts or none
             for record in cleaned:
                 packed, scale = quantize_embedding(
@@ -876,6 +888,7 @@ class MemoryStore:
                     ),
                 )
                 fact_id = int(cur.lastrowid or 0)
+                inserted.append((record, fact_id))
                 if record.get("id") is not None:
                     id_map[record["id"]] = fact_id  # type: ignore[index]
                 self._conn.execute(
@@ -906,6 +919,30 @@ class MemoryStore:
                         "supersedes_id": new_supersedes,
                     },
                 )
+            # A fact superseded by retract (no successor) needs a
+            # retract ledger entry in the restored store, or
+            # verify_ledger sees an unexplained superseded_at.
+            for record, fact_id in inserted:
+                stamp = record.get("superseded_at")
+                if stamp is None:
+                    continue
+                explained = any(
+                    other is not record
+                    and other["subject"] == record["subject"]
+                    and other["predicate"] == record["predicate"]
+                    and other["recorded_at"] == stamp
+                    for other in cleaned
+                )
+                if not explained:
+                    self._append_ledger(
+                        "retract",
+                        {
+                            "fact_id": fact_id,
+                            "subject": record["subject"],
+                            "predicate": record["predicate"],
+                            "superseded_at": stamp,
+                        },
+                    )
         return len(cleaned)
 
     def _get(self, fact_id: int) -> Fact:
