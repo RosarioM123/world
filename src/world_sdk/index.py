@@ -239,6 +239,14 @@ class EmbeddingSidecar:
                     f"corrupt embedding at block height {block_height}: "
                     f"dim {dim} does not match stored vector"
                 ) from exc
+            if not all(math.isfinite(v) for v in vec):
+                # add() rejects NaN/inf at write time, but a row
+                # already in the DB flowed into results as a NaN
+                # score (non-JSON, sort-order poison).
+                raise ValueError(
+                    f"corrupt embedding at block height "
+                    f"{block_height}: non-finite stored vector"
+                )
             scored.append((int(block_height), _cosine(query, vec)))
         scored.sort(key=lambda item: (-item[1], item[0]))
         return scored[:k]

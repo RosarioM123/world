@@ -360,3 +360,30 @@ def test_delete_for_runs_survives_unhashable_stored_run_id(tmp_path):
         {"configurable": {"thread_id": "t2"}}) is None
     assert cp.get_tuple(
         {"configurable": {"thread_id": "t1"}}) is not None
+
+
+def test_sidecar_search_rejects_stored_nan_vector(tmp_path):
+    # add() rejects NaN at write time, but a NaN row already in
+    # the DB (legacy/corrupt/other writer) flowed into search
+    # results as a NaN score, unlike the dim/blob corruption
+    # checks beside it.
+    import sqlite3
+    import struct
+
+    import pytest
+
+    from world_sdk.index import EmbeddingSidecar
+
+    path = tmp_path / "sidecar.db"
+    sidecar = EmbeddingSidecar(path)
+    sidecar.add(1, [1.0, 0.0])
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "INSERT INTO embeddings (block_height, dim, vector)"
+        " VALUES (?, ?, ?)",
+        (2, 2, struct.pack("<2d", float("nan"), 0.0)),
+    )
+    conn.commit()
+    conn.close()
+    with pytest.raises(ValueError, match="corrupt embedding"):
+        sidecar.search([1.0, 0.0], k=2)
