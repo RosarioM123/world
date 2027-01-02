@@ -7,6 +7,13 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Builder session 1, 2027-01-02 (suite 2985 to 3013): bounded
+  memory writes keep scheduled facts and recorded_at stays
+  monotonic under clock skew; provider API keys only go to the
+  provider's own host; shared-DAG state expansion is budgeted;
+  invariants returning False reject; CLI import pre-validates
+  actor/note and empty-world exports round-trip; only authorized
+  compensators' saga compensations count. Every fix test-first.
 - Builder session 4, 2027-01-01 (suite 2953 to 2985): bitemporal
   memory scheduled/historical writes no longer erase the current
   belief and planted supersession breaks ledger verification;
