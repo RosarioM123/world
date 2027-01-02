@@ -115,7 +115,7 @@ def _require_str(name: str, value: Any) -> str:
     for char in value:
         if 0xD800 <= ord(char) <= 0xDFFF:
             raise ValueError(f"{name} must not contain lone surrogates")
-        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
+        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") or char in "\u2800\u3164\uffa0\u115f\u1160":
             raise ValueError(f"{name} must not contain control or format characters")
     if value != unicodedata.normalize("NFC", value):
         # Same identity policy as actors/transactions: a

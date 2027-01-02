@@ -144,7 +144,7 @@ def _validate_actor_id(value: Any) -> str:
     for char in plain:
         if 0xD800 <= ord(char) <= 0xDFFF:
             raise ValueError("actor_id must not contain lone surrogates")
-        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
+        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") or char in "\u2800\u3164\uffa0\u115f\u1160":
             raise ValueError("actor_id must not contain control or format characters")
     if plain != unicodedata.normalize("NFC", plain):
         # Canonically equivalent spellings display identically

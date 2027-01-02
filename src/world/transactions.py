@@ -180,7 +180,7 @@ def _require_str(value: Any, label: str) -> str:
         raise ValueError(f"{label} must not have surrounding whitespace")
     _reject_surrogates(value, label)
     for char in value:
-        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
+        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") or char in "\u2800\u3164\uffa0\u115f\u1160":
             raise ValueError(f"{label} must not contain control or format characters")
     if value != unicodedata.normalize("NFC", value):
         # Canonically equivalent spellings display identically

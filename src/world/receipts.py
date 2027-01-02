@@ -53,7 +53,7 @@ def _require_canonical_key(plain: str) -> str:
     if any(0xD800 <= ord(char) <= 0xDFFF for char in plain):
         raise ValueError("idempotency_key must not contain lone surrogates")
     for char in plain:
-        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
+        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") or char in "\u2800\u3164\uffa0\u115f\u1160":
             raise ValueError(
                 "idempotency_key must not contain control or format characters"
             )

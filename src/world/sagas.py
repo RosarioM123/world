@@ -117,7 +117,7 @@ def _require_canonical(value: Any, label: str) -> str:
     if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
         raise ValueError(f"{label} must not contain lone surrogates")
     for char in value:
-        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
+        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") or char in "\u2800\u3164\uffa0\u115f\u1160":
             raise ValueError(f"{label} must not contain control or format characters")
     if value != unicodedata.normalize("NFC", value):
         raise ValueError(f"{label} must be in NFC normalized form")

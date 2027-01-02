@@ -477,3 +477,35 @@ def test_verify_chain_malformed_registry_fails_closed():
     registry._lock = object()
     report = verify_chain([event], registry)
     assert not report.ok
+
+
+def test_blank_glyph_identities_rejected():
+    # U+2800 braille blank / U+3164 hangul filler display as
+    # nothing but are not whitespace or format chars, so they
+    # minted visually blank or duplicate-looking identities.
+    import pytest
+
+    from world.actors import Actor
+    from world.receipts import InMemoryReceiptStore
+    from world.sagas import _require_canonical as saga_require
+    from world.signed_events import SignedEvent
+    from world.transactions import _require_str as tx_require
+
+    for blank in ("\u2800", "\u3164", "\uffa0", "alice\u2800",
+                  "\u2800alice"):
+        with pytest.raises(ValueError):
+            Actor(actor_id=blank)
+        with pytest.raises(ValueError):
+            SignedEvent(
+                actor_id=blank, event_type="note", payload={},
+                prev_hash="0" * 64,
+                timestamp="2027-01-01T00:00:00Z", signature_hex="00",
+            )
+        with pytest.raises(ValueError):
+            InMemoryReceiptStore().record(
+                {"idempotency_key": blank, "amt": 1}
+            )
+        with pytest.raises(ValueError):
+            tx_require(blank, "actor")
+        with pytest.raises(ValueError):
+            saga_require(blank, "step")
