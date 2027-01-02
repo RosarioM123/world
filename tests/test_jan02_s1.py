@@ -579,3 +579,30 @@ def test_empty_world_export_imports_back(tmp_path):
     blank.write_text("")
     assert main(["--dir", str(tmp_path), "import", "emptyw3",
                  "--file", str(blank)]) == 1
+
+
+def test_cli_broken_pipe_exits_quietly(tmp_path):
+    # `world history | head -1` printed an error line and exited
+    # 1, or rc 120 "Exception ignored" at shutdown flush. A
+    # closed downstream pipe is a normal Unix exit, not an error.
+    import subprocess
+    import sys
+
+    from world.core import World
+
+    world = World("pipew", dir=tmp_path)
+    for i in range(300):
+        world.update({"i": i, "pad": "x" * 200})
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "world", "--dir", str(tmp_path),
+         "history", "pipew"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    assert proc.stdout is not None
+    proc.stdout.readline()
+    proc.stdout.close()
+    stderr = proc.stderr.read() if proc.stderr else ""
+    rc = proc.wait(timeout=30)
+    assert rc == 0, f"rc={rc} stderr={stderr!r}"
+    assert "Broken pipe" not in stderr
+    assert "Exception ignored" not in stderr

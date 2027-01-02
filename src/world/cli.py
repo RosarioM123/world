@@ -1976,7 +1976,21 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        return args.func(args)
+        rc = args.func(args)
+        # Flush inside the try: buffered output otherwise breaks
+        # at interpreter shutdown as rc 120 "Exception ignored".
+        sys.stdout.flush()
+        return rc
+    except BrokenPipeError:
+        # `world history | head -1`: downstream closed the pipe.
+        # Normal Unix exit, not an error line. Point stdout at
+        # devnull so shutdown flush cannot re-raise.
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except OSError:
+            pass
+        return 0
     except (ValueError, TypeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
