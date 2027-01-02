@@ -362,7 +362,7 @@ class EvilRoles(list):
 
 
 def test_actor_from_dict_roles_snapshot_once():
-    actor = Actor.from_dict({"actor_id": "mallory", "roles": EvilRoles()})
+    actor = Actor.from_dict({"actor_id": "mallory", "roles": EvilRoles(), "public_key_hex": None, "revoked": False, "previous_public_key_hexes": []})
     assert actor.roles == frozenset({Role.VIEWER})
 
 

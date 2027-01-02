@@ -300,7 +300,7 @@ def test_non_nfc_actor_id_rejected_consistently():
         registry.register(Actor(decomposed, roles={Role.ADMIN}))
     assert registry.actor_ids() == ["caf\u00e9"]
     with pytest.raises(ValueError, match="NFC"):
-        Actor.from_dict({"actor_id": decomposed, "roles": ["admin"]})
+        Actor.from_dict({"actor_id": decomposed, "roles": ["admin"], "public_key_hex": None, "revoked": False, "previous_public_key_hexes": []})
 
 
 # --- 7: ActorRegistry constructor must not bypass registration checks ---

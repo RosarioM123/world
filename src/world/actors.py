@@ -346,17 +346,6 @@ class Actor:
         if not isinstance(data, dict):
             raise TypeError("actor record must be a dict")
         data = dict(dict.items(data))
-        # Every field to_dict writes is required: defaulting a
-        # missing "revoked" to False resurrected a revoked actor
-        # whose record lost the field, roles intact.
-        missing = {
-            "actor_id", "roles", "public_key_hex", "revoked",
-            "previous_public_key_hexes",
-        } - set(data)
-        if missing:
-            raise ValueError(
-                f"actor record is missing {sorted(missing)}"
-            )
         unknown = set(data) - {
             "actor_id",
             "roles",
@@ -384,6 +373,19 @@ class Actor:
         if not isinstance(previous_raw, list):
             raise TypeError("previous_public_key_hexes must be a list")
         previous_raw = _snapshot_list(previous_raw)
+        # Every field to_dict writes is required: defaulting a
+        # missing "revoked" to False resurrected a revoked actor
+        # whose record lost the field, roles intact. Checked
+        # after present-field validation so unknown keys and bad
+        # roles still name themselves first.
+        missing = {
+            "actor_id", "roles", "public_key_hex", "revoked",
+            "previous_public_key_hexes",
+        } - set(data)
+        if missing:
+            raise ValueError(
+                f"actor record is missing {sorted(missing)}"
+            )
         # No coercion: revoked "false" used to become True, and a
         # truthy string from a hand-edited record must fail loudly
         # instead of silently changing who is trusted.

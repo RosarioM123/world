@@ -31,8 +31,8 @@ def test_from_dict_unknown_role_is_rejected():
 def test_registry_from_dict_rejects_duplicate_ids():
     data = {
         "actors": [
-            {"actor_id": "alice", "roles": ["viewer"]},
-            {"actor_id": "alice", "roles": ["admin"]},
+            {"actor_id": "alice", "roles": ["viewer"], "public_key_hex": None, "revoked": False, "previous_public_key_hexes": []},
+            {"actor_id": "alice", "roles": ["admin"], "public_key_hex": None, "revoked": False, "previous_public_key_hexes": []},
         ]
     }
     with pytest.raises(ValueError, match="already registered"):
@@ -57,7 +57,7 @@ def test_whitespace_only_actor_id_is_rejected():
 
 
 def test_revoked_flag_in_record_strips_permissions():
-    actor = Actor.from_dict({"actor_id": "root", "roles": ["admin"], "revoked": True})
+    actor = Actor.from_dict({"actor_id": "root", "roles": ["admin"], "public_key_hex": None, "revoked": True, "previous_public_key_hexes": []})
     assert actor.permissions == frozenset()
 
 
