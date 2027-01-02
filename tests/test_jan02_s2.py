@@ -378,3 +378,21 @@ def test_sdk_import_non_contiguous_genesis_and_delimiter_rejected(tmp_path):
     # A clean genesis row still imports.
     assert ledger.import_ledger_rows([_ledger_row()]) == 1
     assert ledger.verify_chain() == (True, None)
+
+
+def test_fieldcrypto_key_id_bound_and_capped():
+    # Standalone key_id rode outside the MAC at any length, so a
+    # caller selecting a key by key_id could be misdirected.
+    from world import fieldcrypto
+
+    env = fieldcrypto.encrypt(b"K" * 32, b"secret", b"aad",
+                              key_id="key-1")
+    assert fieldcrypto.decrypt(b"K" * 32, env, b"aad") == b"secret"
+    forged = {**env, "key_id": "attacker-chosen"}
+    with pytest.raises(fieldcrypto.DecryptionError):
+        fieldcrypto.decrypt(b"K" * 32, forged, b"aad")
+    legacy = fieldcrypto.encrypt(b"K" * 32, b"secret", b"aad")
+    legacy["key_id"] = "x" * 100_000
+    assert fieldcrypto.is_full_envelope(legacy) is False
+    with pytest.raises(fieldcrypto.DecryptionError):
+        fieldcrypto.decrypt(b"K" * 32, legacy, b"aad")

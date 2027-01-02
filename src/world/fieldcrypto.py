@@ -81,11 +81,18 @@ def _subkey(master_key: bytes, label: bytes, *, legacy: bool = False) -> bytes:
 
 
 def _mac_input(
-    nonce: bytes, ct: bytes, aad: bytes, version: bytes = b"world-enc-v3"
+    nonce: bytes,
+    ct: bytes,
+    aad: bytes,
+    version: bytes = b"world-enc-v3",
+    key_id: bytes = b"",
 ) -> bytes:
     """Length-prefixed MAC input: field boundaries are unambiguous."""
     out = bytearray(version)
-    for part in (nonce, ct, aad):
+    parts = (nonce, ct, aad, key_id) if version == b"world-enc-v4" else (
+        nonce, ct, aad,
+    )
+    for part in parts:
         out += len(part).to_bytes(8, "big") + part
     return bytes(out)
 
@@ -147,8 +154,11 @@ def _annotation_error(envelope: dict) -> str | None:
     """
     if "key_id" in envelope:
         key_id = envelope["key_id"]
-        if type(key_id) is not str or not key_id:
-            return "malformed envelope: key_id must be a nonempty string"
+        if type(key_id) is not str or not key_id or len(key_id) > 200:
+            return (
+                "malformed envelope: key_id must be a nonempty "
+                "string of at most 200 characters"
+            )
         try:
             key_id.encode("utf-8")
         except UnicodeEncodeError:
@@ -164,8 +174,25 @@ def _annotation_error(envelope: dict) -> str | None:
     return None
 
 
-def encrypt(master_key: bytes, plaintext: bytes, aad: bytes) -> dict:
-    """Encrypt; returns a JSON-serializable envelope dict."""
+def encrypt(
+    master_key: bytes,
+    plaintext: bytes,
+    aad: bytes,
+    *,
+    key_id: str | None = None,
+) -> dict:
+    """Encrypt; returns a JSON-serializable envelope dict.
+
+    With ``key_id``, a v4 envelope binds the id into the MAC: a
+    standalone caller selecting a key by key_id cannot be
+    misdirected by a swapped annotation. Without it, v3 as
+    before (core binds its key_id through the AAD instead).
+    """
+    if key_id is not None:
+        probe = {"key_id": key_id}
+        error = _annotation_error(probe)
+        if error is not None:
+            raise ValueError(error)
     master = _require_key(master_key)
     if len(master) < 16:
         raise ValueError("master key must be at least 16 bytes")
@@ -175,6 +202,22 @@ def encrypt(master_key: bytes, plaintext: bytes, aad: bytes) -> dict:
     k_mac = _subkey(master, b"world-mac-v1")
     nonce = secrets.token_bytes(NONCE_BYTES)
     ct = bytes(a ^ b for a, b in zip(plain, _keystream(k_enc, nonce, len(plain))))
+    if key_id is not None:
+        tag = hmac.new(
+            k_mac,
+            _mac_input(
+                nonce, ct, aad_bytes, b"world-enc-v4",
+                key_id.encode("utf-8"),
+            ),
+            hashlib.sha256,
+        ).digest()
+        return {
+            "__enc": "world-enc-v4",
+            "nonce": _b64(nonce),
+            "ct": _b64(ct),
+            "tag": _b64(tag),
+            "key_id": key_id,
+        }
     tag = hmac.new(k_mac, _mac_input(nonce, ct, aad_bytes), hashlib.sha256).digest()
     return {
         "__enc": "world-enc-v3",
@@ -207,7 +250,9 @@ def decrypt(master_key: bytes, envelope: dict, aad: bytes) -> bytes:
             "authentication failed: key_fp does not match the decryption key"
         )
     version = envelope.get("__enc")
-    if version not in ("world-enc-v1", "world-enc-v2", "world-enc-v3"):
+    if version not in (
+        "world-enc-v1", "world-enc-v2", "world-enc-v3", "world-enc-v4",
+    ):
         raise DecryptionError("not a world-enc envelope")
     unknown = set(envelope) - {"__enc", "nonce", "ct", "tag", "key_id", "key_fp"}
     if unknown:
@@ -230,10 +275,19 @@ def decrypt(master_key: bytes, envelope: dict, aad: bytes) -> bytes:
         raise DecryptionError(f"malformed envelope: {e}") from e
     if len(nonce) != NONCE_BYTES or len(tag) != MAC_BYTES:
         raise DecryptionError("malformed envelope fields")
-    legacy = version != "world-enc-v3"
+    legacy = version not in ("world-enc-v3", "world-enc-v4")
     k_enc = _subkey(master, b"world-enc-v1", legacy=legacy)
     k_mac = _subkey(master, b"world-mac-v1", legacy=legacy)
-    if version in ("world-enc-v2", "world-enc-v3"):
+    if version == "world-enc-v4":
+        if "key_id" not in envelope:
+            raise DecryptionError(
+                "malformed envelope: v4 envelope must carry key_id"
+            )
+        mac_data = _mac_input(
+            nonce, ct, aad_bytes, b"world-enc-v4",
+            envelope["key_id"].encode("utf-8"),
+        )
+    elif version in ("world-enc-v2", "world-enc-v3"):
         mac_data = _mac_input(nonce, ct, aad_bytes, version.encode("ascii"))
     else:
         # Legacy v1 concatenation, accepted only for stored envelopes.
@@ -261,6 +315,7 @@ def is_envelope(value) -> bool:
         "world-enc-v1",
         "world-enc-v2",
         "world-enc-v3",
+        "world-enc-v4",
     )
 
 
