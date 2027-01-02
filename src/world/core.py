@@ -2672,7 +2672,7 @@ class World:
                 return []
         if not isinstance(tail, bool):
             raise TypeError("history tail must be a bool")
-        query = "SELECT seq, timestamp, actor, note, status FROM versions"
+        query = "SELECT seq, timestamp, actor, note, status, hash FROM versions"
         params_list: list[Any] = []
         if since_seq is not None:
             query += " WHERE seq > ?"
@@ -2691,6 +2691,7 @@ class World:
             _require_stored_text(row["actor"], "actor", nullable=True)
             _require_stored_text(row["note"], "note")
             _require_stored_text(row["status"], "status")
+            _require_stored_text(row["hash"], "hash")
         if tail and limit is not None:
             rows.reverse()
         return rows

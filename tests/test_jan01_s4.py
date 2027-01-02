@@ -810,3 +810,15 @@ def test_python_m_world_runs_cli(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "demo.db").exists()
+
+
+def test_history_rows_carry_hash(tmp_path):
+    # docs/API.md promised history rows carry hash; actual keys
+    # lacked it, so h["hash"] KeyErrored for doc followers.
+    from world.core import World
+
+    w = World("hist", dir=tmp_path)
+    w.update({"a": 1})
+    row = w.history()[0]
+    assert len(row["hash"]) == 64
+    int(row["hash"], 16)
