@@ -1024,12 +1024,17 @@ class MemoryStore:
         predicate = _canonical_id("predicate", predicate)
         now = self._now()
         _require_finite_time("now", now)
+        # Same visibility and ordering as belief_at(): recorded
+        # in the future (clock stepped back after the write) is
+        # not yet believed, and latest recorded wins, not
+        # latest id -- imported rows can disagree on the two.
         row = self._conn.execute(
             "SELECT * FROM facts WHERE subject=? AND predicate=?"
             " AND superseded_at IS NULL"
             " AND valid_from <= ? AND (valid_to IS NULL OR valid_to > ?)"
-            " ORDER BY id DESC LIMIT 1",
-            (subject, predicate, now, now),
+            " AND recorded_at <= ?"
+            " ORDER BY recorded_at DESC, id DESC LIMIT 1",
+            (subject, predicate, now, now, now),
         ).fetchone()
         return _row_to_fact(row) if row else None
 
@@ -1048,14 +1053,23 @@ class MemoryStore:
             "SELECT * FROM facts WHERE superseded_at IS NULL"
             " AND valid_from <= ?"
             " AND (valid_to IS NULL OR valid_to > ?)"
+            " AND recorded_at <= ?"
         )
-        params: list[object] = [now, now]
+        params: list[object] = [now, now, now]
         if subject is not None:
             sql += " AND subject=?"
             params.append(_canonical_id("subject", subject))
-        sql += " ORDER BY subject, predicate, id"
+        sql += " ORDER BY subject, predicate, recorded_at, id"
         rows = self._conn.execute(sql, params).fetchall()
-        return [_row_to_fact(row) for row in rows]
+        # One belief per key: overlapping unsuperseded rows (an
+        # import with distinct valid_from) collapse to the latest
+        # recorded, matching current().
+        by_key: dict[tuple[str, str], sqlite3.Row] = {}
+        for row in rows:
+            by_key[(row["subject"], row["predicate"])] = row
+        return [
+            _row_to_fact(by_key[key]) for key in sorted(by_key)
+        ]
 
     def history(self, subject: str, predicate: str) -> list[Fact]:
         """Every version of a belief, oldest first, superseded included."""

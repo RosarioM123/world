@@ -73,3 +73,38 @@ def test_clock_skew_keeps_recorded_at_monotonic():
     assert restored.verify_ledger()
     cur = restored.current("alice", "city")
     assert cur is not None and cur.object == "Rome"
+
+
+def test_current_agrees_with_belief_at_and_beliefs_dedupe():
+    # current() ordered by id while belief_at() orders by
+    # recorded_at, so an imported store with two overlapping
+    # unsuperseded rows gave two answers; current_beliefs()
+    # returned both rows for one key. current() also ignored
+    # recorded_at, surfacing facts recorded in the future after
+    # a clock step backwards.
+    from world.memory import MemoryStore
+
+    recs = [
+        dict(id=1, subject="d", predicate="city",
+             object="NewerRecorded", text="d newer", valid_from=0,
+             valid_to=None, recorded_at=90, superseded_at=None,
+             supersedes_id=None),
+        dict(id=2, subject="d", predicate="city",
+             object="OlderRecorded", text="d older", valid_from=10,
+             valid_to=None, recorded_at=10, superseded_at=None,
+             supersedes_id=None),
+    ]
+    m = MemoryStore(now_fn=lambda: 100.0)
+    m.import_facts(recs)
+    cur = m.current("d", "city")
+    assert cur is not None and cur.object == "NewerRecorded"
+    assert [f.object for f in m.current_beliefs()] == ["NewerRecorded"]
+
+    now = [100.0]
+    m2 = MemoryStore(now_fn=lambda: now[0])
+    m2.remember("alice", "city", "Paris", "Alice in Paris",
+                valid_from=0)
+    now[0] = 50.0
+    assert m2.current("alice", "city") is None
+    assert m2.current_beliefs() == []
+    assert m2.belief_at("alice", "city") is None
