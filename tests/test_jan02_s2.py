@@ -117,8 +117,8 @@ def test_memory_surrogates_raise_named_value_error():
 
     m = MemoryStore()
     for kwargs in (
-        dict(subject="bad\ud800", predicate="p", object_="o", text="hi"),
-        dict(subject="a", predicate="p", object_="o", text="hi\ud800"),
+        {"subject": "bad\ud800", "predicate": "p", "object_": "o", "text": "hi"},
+        {"subject": "a", "predicate": "p", "object_": "o", "text": "hi\ud800"},
     ):
         with pytest.raises(ValueError, match="must not contain lone surrogates"):
             m.remember(**kwargs)
@@ -207,7 +207,7 @@ def test_concurrent_remember_does_not_backdate(tmp_path):
     release.set()
     t.join(10)
     assert not t.is_alive()
-    a = holder["a"]
+    assert holder["a"] is not None
     rows = {f.object: f for f in b.history("s", "p")}
     assert rows["fast"].superseded_at is not None
     assert rows["fast"].superseded_at >= rows["fast"].recorded_at
@@ -426,7 +426,11 @@ def test_save_registry_refuses_broken_or_foreign_signed_log(tmp_path):
     # extend.
     from world import World, ed25519
     from world.actors import (
-        Actor, ActorRegistry, PermissionDenied, Role, save_registry,
+        Actor,
+        ActorRegistry,
+        PermissionDenied,
+        Role,
+        save_registry,
     )
     from world.signed_events import GENESIS_PREV_HASH, sign_event
 
@@ -454,8 +458,7 @@ def test_save_registry_refuses_broken_or_foreign_signed_log(tmp_path):
 def test_save_registry_caches_last_verified_key(tmp_path, monkeypatch):
     # Every event re-verified oldest-first against every retired
     # key: quadratic in keys x events with pure-Python Ed25519.
-    from world import World, ed25519
-    from world import signed_events
+    from world import World, ed25519, signed_events
     from world.actors import Actor, ActorRegistry, Role, save_registry
     from world.signed_events import GENESIS_PREV_HASH, sign_event
 
@@ -512,7 +515,7 @@ def test_signed_event_identity_cached(monkeypatch):
     monkeypatch.setattr(signed_events, "_canonical_bytes", counting)
     for _ in range(50):
         hash(ev)
-    assert ev == ev
+    assert ev in {ev}
     assert len(calls) <= 1
     # Post-construction mutation must not be masked by the cache.
     object.__setattr__(ev, "event_type", "tampered")
@@ -627,3 +630,14 @@ def test_long_saga_step_id_compensation_lifecycle_works(tmp_path):
             {"tx_id": "u" * 195, "kind": "k", "payload": {},
              "compensation": {"kind": "undo", "payload": {}}},
         ], actor="alice")
+
+
+def test_run_ineligible_task_still_raises_no_route():
+    # plan() explains ineligible tasks; run() must still raise
+    # NoRouteError, not a misleading no-executor RuntimeError.
+    from world.routing import ModelTier, NoRouteError
+
+    tiers = [ModelTier("cheap", 0.16, 0.16, 100, 50)]
+    kernel, task = _kernel_with_tiers(tiers, min_capability=99)
+    with pytest.raises(NoRouteError):
+        kernel.run(task)

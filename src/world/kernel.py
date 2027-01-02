@@ -950,16 +950,10 @@ class Kernel:
             # _record created, same as the normal path.
             return self._record(run)
 
-        route_error = None
-        try:
-            eligible = self.router.escalation_ladder(task.profile)
-        except NoRouteError as exc:
-            # A dry run must explain an ineligible task, not raise
-            # the error run() would raise.
-            eligible = ()
-            route_error = str(exc)
         ladder = [
-            tier for tier in eligible if tier.name in self.executors
+            tier
+            for tier in self.router.escalation_ladder(task.profile)
+            if tier.name in self.executors
         ]
         if not ladder:
             raise RuntimeError(

@@ -759,7 +759,7 @@ class LocalLedger:
                 continue
             intent = payload.get("intent") or {}
             if not isinstance(intent, dict):
-                raise ValueError(
+                raise ValueError(  # noqa: TRY004 - corrupt row
                     "corrupt ledger row: intent is not an object"
                 )
             entity = state.get(intent.get("entity_id", ""))
